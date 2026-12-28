@@ -90,6 +90,14 @@ module.exports = async function browse(browser, host) {
     await find('dialog[open]').waitFor({ state: 'detached' })
     assert.match(await page.inputValue('[name=topic]'), /轻盈跑鞋/)
     assert.equal(await find('.chosen-image').count(), 3)
+    await click('[data-tab=methods]')
+    await visible('.method-card')
+    await act('learn')
+    await visible('.pick-photo')
+    const direct = host + '/#photo/pitt/ef5e548996aaeb4f'
+    await page.goto(direct)
+    await visible('.detail-scroll')
+    assert.equal(page.url(), direct)
     assert.deepEqual(errors, [])
     console.log('手机端翻页、返回、刷新、收藏组合和跨搜索选图通过')
   } finally {

@@ -912,9 +912,9 @@ panel.addEventListener('click', (event) => {
 panel.addEventListener('close', () => {
   if (!panel.open) {
     detailSerial++
+    if (stack.length) leaveDetails()
     stack = []
     clearUpload()
-    leaveDetails()
     refreshSaved().catch(report)
   }
 })
@@ -967,6 +967,8 @@ async function route(firstPage) {
   // 从详情回到同一页不重建列表，也不打断正在编辑的表单。
   if (activePage !== entry.page) {
     activePage = entry.page
+    // 旧弹窗的 close 事件可能晚于新链接，不能借它退出下一页的详情。
+    stack = []
     clearTimeout(searchTimer)
     controller?.abort()
     if (panel.open) close()
