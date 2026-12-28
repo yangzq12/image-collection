@@ -271,8 +271,38 @@ async function run() {
     await waitForSel('pre', '3:4')
     await waitForSel('pre', '运动员')
     const [file] = await Promise.all([page.waitForEvent('download'), act('download')])
-    assert.ok(fs.readFileSync(await file.path(), 'utf8').includes('让动作留下图案'))
-    await act('close')
+    const downloaded = fs.readFileSync(await file.path(), 'utf8')
+    assert.ok(downloaded.includes('让动作留下图案'))
+    assert.ok(downloaded.startsWith(tag))
+    assert.ok(downloaded.includes(host + '/#method/C09'))
+    assert.ok(downloaded.includes(host + '/#photo/'))
+    assert.equal(await find('.doc-sources .read-images a').count(), 1)
+    assert.equal(await find('.doc-sources .doc-method').getAttribute('href'), '#method/C09')
+    await page.evaluate(() =>
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: (s) => {
+            window.lastCopy = s
+          },
+        },
+        configurable: true,
+      }),
+    )
+    await act('copy')
+    const copied = await page.evaluate(() => window.lastCopy)
+    assert.match(copied, /运动员/)
+    assert.doesNotMatch(copied, /#photo\//)
+    await page.evaluate(() => delete navigator.clipboard)
+    const printable = await page.pdf({ format: 'A4' })
+    assert.equal(printable.subarray(0, 5).toString(), '%PDF-')
+    assert.equal(await find('#print-document').count(), 0)
+    await click('.issue-fields button[data-key=design]')
+    await page.waitForFunction(() => document.activeElement?.name === 'design')
+    const quote = await page.evaluate(() => {
+      const f = document.activeElement
+      return f.value.slice(f.selectionStart, f.selectionEnd)
+    })
+    assert.match(quote, /10/)
     await page.reload()
     await visible('#editor')
     assert.equal(await find('[name=line]').inputValue(), '醒过来，动起来')

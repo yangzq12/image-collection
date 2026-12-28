@@ -112,15 +112,25 @@ class Studio:
             for key, label in [("line", "主文案"), ("design", "构图与表现"), ("confirm", "制作前核对")]:
                 if data[key]:
                     prompt += "\n" + label + "　" + data[key]
+        # 复制制作文字时不把站内图片编号或方法说明当作上版文字。
+        instructions = prompt
+        if data["title"]:
+            prompt = data["title"] + "\n\n" + prompt
         if data["methods"]:
-            prompt += "\n\n设计方法\n" + "\n".join(
-                self.library.names[k] + "　" + self.library.methods[k]["why"] for k in data["methods"]
+            prompt += "\n\n设计方法\n" + "\n\n".join(
+                self.library.names[k] + "　" + self.library.methods[k]["how"] + "\n#method/" + k
+                for k in data["methods"]
             )
         if data["images"]:
-            prompt += "\n\n参考图（仅供站内查阅）\n" + "\n".join(
-                self.library.rows[k]["title"] + "　" + k for k in data["images"]
+            prompt += "\n\n参考图（站内查阅）\n" + "\n\n".join(
+                self.library.rows[k]["title"] + "\n#photo/" + k for k in data["images"]
             )
-        return {"prompt": prompt, "notes": result["notes"], "complete": bool(data["picture"])}
+        return {
+            "prompt": prompt,
+            "instructions": instructions,
+            "notes": result["notes"],
+            "complete": bool(data["picture"]),
+        }
 
     def _get(self, key):
         row = self.db.first(
@@ -167,13 +177,15 @@ class Studio:
         with self.db.transaction():
             record = self._check(body, True)
             project = record["id"]
+            link = self.db.first("SELECT key FROM shared_plans WHERE project=?", (project,))
+            if "previous" in body and body["previous"] != (link["key"] if link else None):
+                raise Busy("另一个窗口已更改分享状态，请重新打开方案核对")
             if body.get("publish") is False:
                 self.db.rows("DELETE FROM shared_plans WHERE project=?", (project,))
                 return {"key": None}
             if body.get("publish") is not True or record["archived"]:
                 raise ValueError("请确认要分享的方案")
             snapshot = {k: record[k] for k in (*FIELDS, "methods", "images")}
-            link = self.db.first("SELECT key FROM shared_plans WHERE project=?", (project,))
             key = link["key"] if link else secrets.token_hex(16)
             self.db.rows(
                 """INSERT INTO shared_plans VALUES(?,?,?,?) ON CONFLICT(project) DO UPDATE SET
@@ -277,7 +289,8 @@ class Studio:
                 record = self._check(body)
             else:
                 record = {"id": secrets.token_hex(16), "archived": False, "revision": 0}
-            self._write({**record, **data})
+            if not record["revision"] or any(record[k] != v for k, v in data.items()):
+                self._write({**record, **data})
             if "id" not in body:
                 self.db.rows("INSERT INTO project_spaces VALUES(?,?)", (record["id"], self.space))
         return self.get(record["id"])
@@ -290,6 +303,12 @@ class Studio:
             if body["archived"] and any(r["state"] in ACTIVE for r in self._runs(record["id"])):
                 raise Busy("请先结束正在进行的写作")
             if body["archived"]:
+                if "shared" in body:
+                    link = self.db.first(
+                        "SELECT revision FROM shared_plans WHERE project=?", (record["id"],)
+                    )
+                    if link and link["revision"] != body["shared"]:
+                        raise Busy("分享状态刚刚改变，请刷新后确认是否仍要归档")
                 self.db.rows("DELETE FROM shared_plans WHERE project=?", (record["id"],))
             self._write({**record, "archived": body["archived"]})
         return self.get(record["id"])

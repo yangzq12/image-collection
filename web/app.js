@@ -606,7 +606,7 @@ async function runAction(btn) {
     close()
     return
   }
-  if (act === 'copy-link') return copy(location.origin + location.pathname + '#' + key)
+  if (act === 'copy-link') return copy(location.origin + location.pathname + '#' + key, btn)
   if (act === 'pick-saved') {
     selection = selection ? null : { images: [], methods: [] }
     return syncSelection()
@@ -637,7 +637,7 @@ async function runAction(btn) {
       <p>${e(data.prompt)}</p>`
     return
   }
-  if (act === 'copy-prompt') return copy(btn.closest('.local-prompt').querySelector('p').textContent)
+  if (act === 'copy-prompt') return copy(btn.closest('.local-prompt').querySelector('p').textContent, btn)
   if (act === 'reload') return loadPage()
   if (act === 'more') return loadPage(true)
   if (act === 'clear-all') {

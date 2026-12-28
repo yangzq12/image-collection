@@ -24,7 +24,15 @@ import {
 import { renamePage } from './navigation.js'
 import { methodField } from './methods.js'
 import { pickImages, combine, limits } from './picker.js'
-import { delivery, shareOptions, sharedView } from './delivery.js'
+import {
+  delivery,
+  shareOptions,
+  sharedView,
+  exportText,
+  printPlan,
+  preparePrint,
+  fixIssue,
+} from './delivery.js'
 
 import {
   nameOf,
@@ -50,7 +58,7 @@ let record = null,
   activeRun = null,
   revision = 0
 let pollTimer, recomputeTimer
-let lastPrompt = '',
+let preview = null,
   recommendations = [],
   suggestions = [],
   autoSearch,
@@ -81,6 +89,7 @@ function saveState() {
     save.hidden = !!(record && !dirty)
     save.textContent = record ? '保存修改' : '保存方案'
     const exportButton = $('.plan-toolbar [data-act=export]')
+    exportButton.disabled = pendingWrite
     exportButton.classList.toggle('accent', save.hidden)
     exportButton.classList.toggle('plain', !save.hidden)
   }
@@ -283,6 +292,11 @@ function scheduleTips() {
   }, 400)
 }
 
+window.addEventListener('beforeprint', () => {
+  if (state.view === 'plan' && draft && $('#editor')) preparePrint(draft)
+})
+window.addEventListener('afterprint', () => $('#print-document')?.remove())
+
 function positionSidebar() {
   const side = $('#sidebar'),
     dest = $('#mobile-references')
@@ -374,6 +388,8 @@ export function leaveWorkspace() {
   suggestions = []
   autoSearch?.abort()
   activeRun = null
+  preview = null
+  picked = null
   pendingWrite = false
 }
 export async function workspace(view, id) {
@@ -474,23 +490,42 @@ async function saveDraft() {
     }
   }
 }
-async function exportDraft(expand = false) {
+async function exportDraft() {
   validateDraft()
   const mark = revision
-  const result = await api('preview', payload())
-  if (mark !== revision) return
-  lastPrompt = result.prompt
-  delivery(result, record?.share, dirty || record?.share?.revision !== record?.revision)
-  if (expand) shareOptions()
+  const body = payload()
+  show(`<div class="dialog-bar"><h2 id="panel-name">正在检查…</h2>${panelClose}</div>`)
+  const loading = panel.firstElementChild
+  try {
+    const result = await api('preview', body)
+    if (mark !== revision || !loading.isConnected || !panel.open) return
+    preview = result
+    showExport()
+  } catch (err) {
+    if (loading.isConnected) close()
+    throw err
+  }
+}
+function showExport() {
+  delivery(preview, draft, record?.share, dirty || record?.share?.revision !== record?.revision)
 }
 async function changeSharing(publish) {
   const mark = revision
+  const box = $('#sharing')
+  const previous = record?.share?.key ?? null
   if (publish && (!record || dirty) && !(await saveDraft())) return
-  const result = await api('share', { ...entry(record), publish })
+  if (!box.isConnected || !panel.open || revision !== mark) return
+  const result = await api('share', { ...entry(record), publish, previous })
   if (revision !== mark) return
   record.share = result.key ? result : null
-  await exportDraft(publish)
-  toast(publish ? '已更新只读链接' : '已取消分享，原链接失效')
+  if (box.isConnected && panel.open) {
+    showExport()
+    if (publish) {
+      shareOptions()
+      return
+    }
+  }
+  toast(publish ? '已分享方案' : '已取消分享，原链接失效')
 }
 function selector() {
   const source = draft
@@ -733,6 +768,10 @@ export async function planAction(btn) {
       break
     case 'export':
       return exportDraft()
+    case 'fix':
+      return fixIssue(key, btn.dataset.quote)
+    case 'print-plan':
+      return printPlan(draft)
     case 'print':
       return window.print()
     case 'save-shared': {
@@ -746,14 +785,14 @@ export async function planAction(btn) {
     case 'share-options':
       return shareOptions()
     case 'copy-share':
-      return copy($('#sharing input').value)
+      return copy($('#sharing input').value, btn)
     case 'publish':
     case 'revoke':
       return changeSharing(act === 'publish')
     case 'copy':
-      return copy(lastPrompt)
+      return copy(preview.instructions, btn)
     case 'download':
-      return download(lastPrompt, nameOf(draft))
+      return download(exportText(preview, draft), nameOf(draft))
     case 'drop-image':
       draft.images = draft.images.filter((k) => k !== key)
       markDirty()
@@ -791,7 +830,7 @@ export async function planAction(btn) {
     case 'read-run':
       return readRun(key)
     case 'copy-idea':
-      return copy(activeRun.result.ideas.find((idea) => idea['编号'].endsWith('-' + key))['制作说明'])
+      return copy(activeRun.result.ideas.find((idea) => idea['编号'].endsWith('-' + key))['制作说明'], btn)
     case 'adopt':
       if (key !== '0' && [draft.picture, draft.line, draft.design, draft.confirm].some(Boolean)) {
         show(`<div class="dialog-bar"><h2 id="panel-name">使用这一稿？</h2>${panelClose}</div>

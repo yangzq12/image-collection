@@ -173,7 +173,7 @@ export async function archive(p, to) {
   if (to && local) throw new Error('这份方案还有本机修改，请打开后保存或放弃修改再归档')
   if (to && p.shared && !confirm('归档后，现有分享链接会失效。仍要归档这份方案吗？')) return
   const page = seq
-  await api('archive', { ...entry(p), archived: to })
+  await api('archive', { ...entry(p), archived: to, shared: p.shared ?? null })
   if (page !== seq) return
   toast(to ? '已移到归档' : '已恢复方案')
   if (state.view === 'plans') await fetchPlans()

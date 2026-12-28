@@ -30,6 +30,7 @@ const paths = {
   grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
   columns: 'M4 4h6v9H4zM14 4h6v5h-6zM4 17h6v3H4zM14 13h6v7h-6z',
   upload: 'M12 15V3M7 8l5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4',
+  print: 'M6 8V3h12v5M6 17H3V9a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v8h-3M6 14h12v7H6zM17 11h1',
   save: 'M5 3h12l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M7 3v6h9V3M7 21v-8h10v8',
   download: 'M12 3v12M7 10l5 5 5-5M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2',
   copy: 'M10 8h9q2 0 2 2v9q0 2-2 2h-9q-2 0-2-2v-9q0-2 2-2zM15 5V4q0-1-2-1H5Q3 3 3 5v8q0 2 2 2',
@@ -198,7 +199,8 @@ export function download(text, name) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 1500)
 }
-export async function copy(text) {
+const feedback = new WeakMap()
+export async function copy(text, button) {
   try {
     if (!navigator.clipboard) throw new Error()
     await navigator.clipboard.writeText(text)
@@ -207,11 +209,28 @@ export async function copy(text) {
     editor.value = text
     editor.className = 'copy-source'
     ;(panel.open ? panel : document.body).append(editor)
-    editor.focus()
-    editor.select()
-    const ok = document.execCommand('copy')
-    editor.remove()
-    if (!ok) throw new Error('浏览器未允许复制，请选中文字手动复制')
+    try {
+      editor.focus()
+      editor.select()
+      if (!document.execCommand('copy')) throw new Error()
+    } catch {
+      throw new Error('浏览器未允许复制，请选中文字手动复制')
+    } finally {
+      editor.remove()
+      button?.focus({ preventScroll: true })
+    }
   }
-  toast('已复制到剪贴板')
+  if (!button?.isConnected) return toast('已复制到剪贴板')
+  const status = feedback.get(button) || { html: button.innerHTML, label: button.getAttribute('aria-label') }
+  clearTimeout(status.timer)
+  const iconOnly = button.classList.contains('icon')
+  button.innerHTML = iconOnly ? icon('check') : `${icon('check', 15)} 已复制`
+  button.setAttribute('aria-label', '已复制到剪贴板')
+  status.timer = setTimeout(() => {
+    button.innerHTML = status.html
+    if (status.label) button.setAttribute('aria-label', status.label)
+    else button.removeAttribute('aria-label')
+    feedback.delete(button)
+  }, 1900)
+  feedback.set(button, status)
 }
