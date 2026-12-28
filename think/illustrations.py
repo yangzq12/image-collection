@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS illustrations(
  created INTEGER NOT NULL, updated INTEGER NOT NULL, width INTEGER, height INTEGER, review TEXT,
  content BLOB, thumb BLOB
 );
+CREATE TABLE IF NOT EXISTS review_requests(
+ request TEXT PRIMARY KEY, token TEXT NOT NULL REFERENCES illustrations(token)
+);
 CREATE INDEX IF NOT EXISTS artwork_by_project ON illustrations(project,created DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS painting ON illustrations(project)
     WHERE state IN ('queued','running','stopping');
@@ -146,6 +149,37 @@ class Illustrations:
             raise KeyError("图片暂未就绪")
         return row[0]
 
+    def _capacity(self, space):
+        if self.db.first(
+            f"""SELECT 1 FROM illustrations a JOIN project_spaces p ON p.id=a.project
+                             WHERE p.space=? AND a.{RUNNING}""",
+            (space,),
+        ):
+            raise Busy("上一次生图仍在进行，请等待或先停止")
+        if len(self.active()) >= 4:
+            raise Busy("当前等待生图的任务较多，请稍后再试")
+        codex_client.config()
+
+    def review_again(self, token, space, request):
+        """仅复核已保存的同一张图。一次确认最多排队一次，即使本次复核也失败。"""
+        with self.db.transaction():
+            current = self.status(token, space)
+            if not current["ready"]:
+                raise Busy("图片尚未保存，暂时无法校对")
+            previous = self.db.first("SELECT token FROM review_requests WHERE request=?", (request,))
+            if previous:
+                if previous[0] != token:
+                    raise Busy("本次校对已用于其他图片")
+                return current
+            if current["review"] or current["state"] != "done":
+                return current
+            self._capacity(space)
+            self.db.rows("INSERT INTO review_requests VALUES(?,?)", (request, token))
+            self.db.rows("UPDATE illustrations SET owner=? WHERE token=?", (self.owner, token))
+            self._set(token, "queued", phase="reviewing")
+        self.pool.submit(self._execute, token, space, review_only=True)
+        return self.status(token, space)
+
     def start(self, record, space, token, source, number, spec, *, parent="", previous=None):
         key = record["id"]
         with self.db.transaction():
@@ -180,15 +214,7 @@ class Illustrations:
                 # 选图和编辑可能在不同窗口同时发生，不能将新产品套到旧手稿上。
                 if any(prior[k] != spec[k] for k in ("products", "ratio", "instructions")):
                     raise Busy("素材或制图说明已经变化，请先按当前方案重新生图")
-            if self.db.first(
-                f"""SELECT 1 FROM illustrations a JOIN project_spaces p ON p.id=a.project
-                                 WHERE p.space=? AND a.{RUNNING}""",
-                (space,),
-            ):
-                raise Busy("上一次生图仍在进行，请等待或先停止")
-            if len(self.active()) >= 4:
-                raise Busy("当前等待生图的任务较多，请稍后再试")
-            codex_client.config()
+            self._capacity(space)
             now = int(time.time())
             self.db.rows(
                 """INSERT INTO illustrations
@@ -214,7 +240,7 @@ class Illustrations:
         with self.db.transaction():
             current = self.status(token, space)
             if current["state"] == "queued":
-                self._set(token, "stopped")
+                self._failed(token, "", "stopped")
             elif current["state"] == "running":
                 self._set(token, "stopping")
             return self.status(token, space)
@@ -231,7 +257,26 @@ class Illustrations:
         else:
             self._set(token, state, message)
 
-    def _execute(self, token, space):
+    def _render(self, token, space, spec, parent, photos, check, event):
+        inputs = list(photos)
+        if parent:
+            prior = self.file(parent, space, False)
+            inputs.append(image_files(prior)[0])
+        png = codex_client.draw(paint_prompt(spec, bool(parent)), inputs, check=check, event=event)
+        with Image.open(BytesIO(png), formats=["PNG"]) as im:
+            width, height = im.size
+            im.verify()
+        view, thumb = image_files(png)
+        with self.db.transaction():
+            check()
+            self.db.rows(
+                "UPDATE illustrations SET content=?,thumb=?,width=?,height=? WHERE token=?",
+                (png, thumb, width, height, token),
+            )
+            event("reviewing")
+        return view
+
+    def _execute(self, token, space, *, review_only=False):
         def check():
             if self.db.first("SELECT state FROM illustrations WHERE token=?", (token,))[0] == "stopping":
                 raise Stopped()
@@ -246,27 +291,15 @@ class Illustrations:
                 row = self._find(token, space, "a.state,a.spec,a.parent")
                 if row["state"] != "queued":
                     return
-                self._set(token, "running", phase="preparing")
+                self._set(token, "running", phase="reviewing" if review_only else "preparing")
             spec = json.loads(row["spec"])
             photos = [materials.image(self.db, space, k) for k in spec["products"]]
-            inputs = list(photos)
-            if row["parent"]:
-                prior = self.file(row["parent"], space, False)
-                inputs.append(image_files(prior)[0])
-            png = codex_client.draw(
-                paint_prompt(spec, bool(row["parent"])), inputs, check=check, event=event
-            )
-            with Image.open(BytesIO(png), formats=["PNG"]) as im:
-                width, height = im.size
-                im.verify()
-            view, thumb = image_files(png)
-            with self.db.transaction():
-                check()
-                self.db.rows(
-                    "UPDATE illustrations SET content=?,thumb=?,width=?,height=? WHERE token=?",
-                    (png, thumb, width, height, token),
-                )
-                event("reviewing")
+            check()
+            if review_only:
+                view = image_files(self.file(token, space, False))[0]
+            else:
+                view = self._render(token, space, spec, row["parent"], photos, check, event)
+            check()
             review = codex_client.ask(
                 "成图校对",
                 REVIEW,

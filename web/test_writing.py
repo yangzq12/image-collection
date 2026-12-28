@@ -56,7 +56,11 @@ def main():
         patch.object(codex_client, "health", return_value=(True, "offline-writing-example")),
         patch.object(codex_client, "config", return_value="never-run"),
         patch.object(codex_client, "draw", return_value=sample(43)) as paint,
-        patch.object(codex_client, "ask", return_value=REVIEW) as review,
+        patch.object(
+            codex_client,
+            "ask",
+            side_effect=[codex_client.ProviderError(codex_client.LIMIT), REVIEW, REVIEW, REVIEW],
+        ) as review,
         patch.object(
             codex_client, "connect", side_effect=AssertionError("外部接口不应收到请求")
         ) as provider,
@@ -90,7 +94,7 @@ def main():
                 provider.assert_not_called()
                 if not rt.written:
                     raise AssertionError("样本记录不符")
-                assert paint.call_count == 3 and review.call_count == 3
+                assert paint.call_count == 3 and review.call_count == 4
                 assert any(photos for task, _, photos in rt.written if task["stage"] == "资料")
                 for task, _, photos in rt.written:
                     text = task["input"]

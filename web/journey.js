@@ -15,6 +15,7 @@ import {
   toast,
   cut,
   options,
+  unique,
 } from './ui.js'
 import { active, sameBrief, rememberChoice, confirmCreation, requestRun } from './writing.js'
 import { entry, nameOf, readDraft, displayTopic } from './drafts.js'
@@ -56,7 +57,10 @@ function otherTask(m) {
   if (job) return { run: job.token, message: '另一条创作记录正在生成思路' }
   const art = m.record.art.find((a) => active(a) && a.source !== (m.job?.token || ''))
   if (art)
-    return { run: art.source || 'manual', message: art.source ? '另一条创作记录正在生图' : '手稿正在生图' }
+    return {
+      run: art.source || 'manual',
+      message: art.ready ? '另一条记录正在校对成图' : art.source ? '另一条创作记录正在生图' : '手稿正在生图',
+    }
 }
 const waiting = (m) => active(m.job) || !!withImage(m) || !!otherTask(m)
 const manual = (m) => m.record.art.filter((a) => !a.source)
@@ -129,7 +133,10 @@ function progress(m) {
       : []
   const [title, note] = recording
     ? descriptions[job.stage] || ['准备创作', '正在安排岗位。']
-    : [phases[art.phase], '图片将保存在本方案中，可离开后再回来。']
+    : [
+        phases[art.phase],
+        art.ready ? '成图已保存，校对期间也可以查看和下载。' : '图片将保存在本方案中，可离开后再回来。',
+      ]
   const stopping = running.state === 'stopping'
   const another = !recording && art.number !== m.selected
   const previous = !recording && !another && m.art?.token !== art.token
@@ -140,8 +147,8 @@ function progress(m) {
      </div>
      <div class="progress-controls">
       ${another ? `<button type="button" class="text-link" data-act="journey-direction" data-key="${art.number}">看方向 ${art.number}</button>` : ''}
-      ${previous ? `<button type="button" class="text-link" data-act="journey-image" data-key="${art.token}">看新一版</button>` : ''}
-      ${!m.demo && !another && !previous ? `<button class="subtle" type="button" data-act="journey-stop" ${stopping ? 'disabled' : ''}>停止${recording ? '创作' : '生图'}</button>` : ''}
+      ${previous ? `<button type="button" class="text-link" data-act="journey-image" data-key="${art.token}">${art.ready ? '看校对进度' : '看新一版'}</button>` : ''}
+      ${!m.demo && !another && !previous ? `<button class="subtle" type="button" data-act="journey-stop" ${stopping ? 'disabled' : ''}>停止${recording ? '创作' : art.ready ? '校对' : '生图'}</button>` : ''}
      </div></div>`
 }
 
@@ -403,9 +410,10 @@ export async function open(view, id, token) {
     m.record = await api('plan/' + id)
     if (current !== m) return
     const latest = m.record.runs[0]
-    const image = m.record.art[0]
+    const image = m.record.art.find(active) || m.record.art[0]
     const live = m.record.runs.find(active)
-    const recent = image?.created >= latest?.created && !live ? image.source || 'manual' : latest?.token
+    const recent =
+      (active(image) || image?.created >= latest?.created) && !live ? image.source || 'manual' : latest?.token
     const run = token || live?.token || recent
     if (run && run !== 'manual') {
       const row = m.record.runs.find((r) => r.token === run)
@@ -424,7 +432,7 @@ export async function open(view, id, token) {
     m.selected = saved.selected
     m.pinned = true
   } else if (m.job) {
-    const last = m.record.art.find((a) => a.source === m.job.token)
+    const last = withImage(m) || m.record.art.find((a) => a.source === m.job.token)
     const adopted = m.record.adoption
     if (last || adopted?.token === m.job.token) {
       m.selected = last?.number || adopted.number
@@ -432,7 +440,7 @@ export async function open(view, id, token) {
     }
   }
   m.focus = saved?.node || ''
-  m.image = saved?.image
+  m.image = saved?.image || (saved?.selected ? undefined : withImage(m)?.token)
   m.all = !!saved?.all
   present(m)
   poll(m)
@@ -581,6 +589,31 @@ export async function action(btn, navigate) {
     if (waiting(m) || j.state !== 'done') return
     if (readDraft(p.id)) throw new Error('请先保存或放弃此方案的本机草稿')
     return confirmCreation(p, null, { job: j, number: m.selected, picture: selectedIdea(m)['创意']['画面'] })
+  }
+  if (act === 'journey-proof' || act === 'journey-confirm-proof') {
+    if (!art?.ready || art.review || !art.error || p.art.some(active)) return
+    if (readDraft(p.id)) throw new Error('请先保存或放弃此方案的本机草稿')
+    if (act === 'journey-proof') {
+      show(`<div class="dialog-bar"><h2 id="panel-name">只补校对</h2>${panelClose}</div>
+        <div class="form-pad"><p class="prose">Codex 将对照本版成图、制图说明和当时的素材，检查文字和画面细节。使用本站的 ChatGPT 额度，保留原图，不会重新生图。</p>
+          <div class="dialog-foot"><button type="button" class="btn plain" data-act="close">取消</button>
+          <button type="button" class="btn accent" data-act="journey-confirm-proof" data-key="${e(art.token)}" data-request="${unique()}">开始校对</button></div></div>`)
+      return
+    }
+    if (key !== art.token) return
+    const updated = await api('painting', {
+      ...entry(p),
+      token: key,
+      action: 'review',
+      confirmed: true,
+      request: btn.dataset.request,
+    })
+    if (m !== current) return
+    Object.assign(art, updated)
+    if (btn.isConnected && panel.open) close()
+    present(m)
+    poll(m, 600)
+    return
   }
   if (act === 'journey-paint' || act === 'journey-revise-advice') {
     return paintForm(p, {

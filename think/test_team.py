@@ -554,6 +554,66 @@ class CreativeSpace(unittest.TestCase):
         self.assertTrue(info["ready"])
         self.assertIsNone(info["review"])
 
+    def test_retry_only_proof_never_redraws_or_repeats_request(self):
+        p = self.plan(picture="钥匙")
+        req = self.request(p)
+        self.review.side_effect = codex_client.ProviderError(codex_client.INTERRUPTED)
+        self.post("paint", req)
+        before = self.wait(req, "painting")
+        self.assertTrue(before["ready"])
+        original = self.a.get("/api/art/" + req["token"] + "?full=1").content
+        first = self.review.call_args
+        retry = {**req, "action": "review", "request": secrets.token_hex(16)}
+        self.post("painting", retry, 404, self.b)
+        self.post("painting", {**retry, "confirmed": 1}, 400)
+        self.post("painting", {**retry, "revision": 777}, 409)
+        self.post("painting", {**retry, "request": "x"}, 400)
+        self.review.assert_called_once()
+        self.post("painting", retry)
+        again = self.wait(req, "painting")
+        self.assertEqual(again["review"], None)
+        self.assertEqual(self.post("painting", retry), again)
+        self.assertEqual(self.review.call_count, 2)
+        self.review.side_effect = None
+        req2 = {**retry, "request": secrets.token_hex(16)}
+        self.post("painting", req2)
+        finished = self.wait(req, "painting")
+        self.assertEqual(finished["review"], REVIEW)
+        self.assertEqual(self.post("painting", req2), finished)
+        self.assertEqual(self.post("painting", {**req2, "request": secrets.token_hex(16)}), finished)
+        self.assertEqual(self.review.call_count, 3)
+        self.assertEqual(first.args, self.review.call_args.args)
+        self.assertEqual(first.kwargs["photos"], self.review.call_args.kwargs["photos"])
+        self.assertEqual(self.a.get("/api/art/" + req["token"] + "?full=1").content, original)
+        self.assertEqual(len(self.a.get("/api/plan/" + p["id"]).json()["art"]), 1)
+        self.draw.assert_called_once()
+
+    def test_cancel_proof_while_queued_keeps_image(self):
+        p = self.plan(picture="一串钥匙")
+        req = self.request(p)
+        self.review.side_effect = codex_client.ProviderError(codex_client.LIMIT)
+        self.post("paint", req)
+        self.wait(req, "painting")
+        newer = self.request(p, previous=req["token"])
+        self.post("paint", newer)
+        self.wait(newer, "painting")
+        allow = Event()
+        hold = self.rt.illustrations.pool.submit(allow.wait, 6)
+        try:
+            self.post("painting", {**req, "action": "review", "request": secrets.token_hex(16)})
+            self.assertEqual(
+                self.post("progress", {"ids": [p["id"]]})["projects"][0]["paintPhase"], "reviewing"
+            )
+            stopped = self.post("painting", {**req, "action": "stop"})
+            self.assertTrue(stopped["ready"])
+            self.assertEqual(stopped["state"], "done")
+            self.assertIn("校对未完成", stopped["error"])
+        finally:
+            allow.set()
+            hold.result()
+        self.assertEqual(self.review.call_count, 2)
+        self.assertEqual(self.draw.call_count, 2)
+
     def test_stop_prevents_extra_calls_and_blocks_archive(self):
         wait = Event()
         began = Event()

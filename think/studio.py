@@ -245,7 +245,8 @@ class Studio:
                   LEFT JOIN sessions s ON s.sid=j.sid
                   LEFT JOIN illustrations a ON a.token=(
                       SELECT token FROM illustrations WHERE project=p.id
-                      ORDER BY created DESC,rowid DESC LIMIT 1)
+                      ORDER BY (state IN ('queued','running','stopping')) DESC,
+                               created DESC,rowid DESC LIMIT 1)
                   WHERE ps.space=? AND p.id IN (SELECT value FROM json_each(?))""",
             (self.space, pack(ids)),
         )
@@ -630,4 +631,10 @@ class Studio:
             return info
         if op == "stop":
             return self.rt.illustrations.stop(token, self.space)
-        raise ValueError("请检查生图操作")
+        if op == "review" and body.get("confirmed") is True:
+            with self.db.transaction():
+                self._check(body)
+                return self.rt.illustrations.review_again(
+                    token, self.space, identifier(body.get("request"))
+                )
+        raise ValueError("请检查图片操作并确认是否使用 Codex")

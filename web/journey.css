@@ -1812,3 +1812,13 @@
 .other-matches[open] summary {
   margin-bottom: 9px;
 }
+
+.proof-retry {
+  font-size: 14px;
+  line-height: 1.65;
+  margin-top: 12px;
+}
+.proof-retry button {
+  margin-top: 4px;
+  min-height: 32px;
+}

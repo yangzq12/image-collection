@@ -73,7 +73,13 @@ export function pictureFrame(model) {
 
 export function proofCard(art, allowEdit) {
   if (!art?.ready) return ''
-  if (!art.review) return art.error ? `<p class="warning">${e(art.error)}</p>` : ''
+  if (!art.review)
+    return art.error
+      ? `<div class="warning proof-retry">
+       <p>${e(art.error)}</p>
+       ${allowEdit && !active(art) && state.info.codex ? '<button class="text-link" type="button" data-act="journey-proof">只补校对</button>' : ''}
+     </div>`
+      : ''
   const r = art.review
   const points = (title, items) =>
     items?.length ? `<div><b>${title}</b><ul>${items.map((s) => `<li>${e(s)}</li>`).join('')}</ul></div>` : ''
