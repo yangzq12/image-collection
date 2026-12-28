@@ -1,0 +1,89 @@
+/* 试用工作台 */
+.visit-six {font-size:12px}
+.six {max-width:1070px;margin:34px auto 70px;overflow-wrap:anywhere;min-width:0}
+.six h1 {font:750 clamp(25px,3vw,36px)/1.48 var(--serif);margin:22px 0 15px;letter-spacing:-.03em}
+.six-intro {display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.4fr);gap:7%;padding:48px 0 46px;align-items:start}
+.six-intro h1 {font-size:clamp(44px,5vw,68px);line-height:1.24;margin:10px 0 20px;letter-spacing:-.05em}
+.six-intro em {color:var(--accent);font-style:normal;margin-left:.05em}
+.six-intro .intro {max-width:23em;font-size:17px;color:var(--ink)}
+.six-intro p.minor {margin-top:15px}
+.six-intro p.minor+.actions {margin-top:18px;gap:22px}
+.six-compose,.six-step,.six-explanation {min-width:0}
+.six-compose .controls {flex-wrap:wrap}
+.six-compose .micro {margin-top:7px}
+.six-compose .hint-line {margin-top:14px}
+.six-compose .hint-line button {text-align:left}
+.six-examples,.six-methods {display:grid;gap:16px;margin:18px 0;grid-template-columns:repeat(2,minmax(0,1fr))}
+.six-example,.six-answer,.six-reason {padding:23px 25px;border:1px solid var(--line);border-radius:var(--radius);background:var(--white)}
+.six-example,.six-method {text-align:left;transition:border-color .15s}
+.six-example h3 {font-size:21px;letter-spacing:-.025em;margin:8px 0}
+.six-example svg {color:var(--accent)}
+.six-example:hover,.six-method:hover {border-color:var(--orange)}
+.six-preview {display:flex;justify-content:center;gap:8px;background:var(--paper);margin:16px 0;border-radius:12px;overflow:hidden}
+.six-preview img {height:clamp(162px,18vw,230px);min-width:0;object-fit:contain}
+.six-versions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:20px 0 10px}
+.six-version h4 {margin:0 0 10px 1px}
+.six-horizontal .poster-example {display:grid;grid-template-columns:minmax(0,1.8fr) minmax(0,1fr);align-items:center;gap:28px;margin-top:20px}
+.six-horizontal .finished-poster img {height:auto;aspect-ratio:3/2}
+@media(max-width:870px){
+  .six-version .poster-example,.six-horizontal .poster-example {display:block}
+}
+@media(max-width:660px){
+  .six-versions {grid-template-columns:1fr}
+}
+.six-kit {margin-top:38px}
+.six-methods {grid-template-columns:repeat(3,minmax(0,1fr))}
+.six-method {display:grid;grid-template-columns:85px minmax(0,1fr);gap:15px;align-items:center;background:white;padding:10px;border:1px solid var(--line);border-radius:14px;min-height:108px}
+.six-method img,.six-method .blank-photo {width:85px;height:85px;object-fit:contain;background:var(--shade);border-radius:8px}
+.six-method h4 {line-height:1.5;font-size:15px;margin:3px 0}
+.six-prefs,.six-explanation,.six-checks {padding:8px 0 18px;line-height:1.8}
+.six-prefs label {display:flex;align-items:center;gap:8px}
+.six-prefs input {accent-color:var(--accent)}
+.six-score>div {display:grid;grid-template-columns:86px 55px 90px minmax(0,1fr) 40px;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line);font-size:13px}
+.six-score>div.selected b {color:var(--green)}
+.six-score {margin-top:14px}
+.six-score .tag {justify-self:start}
+.six-stage-list {display:flex;flex-wrap:wrap;font-size:13px;margin:13px 0}
+.six-stage-list span+span:before {content:"→";margin:0 9px;color:var(--accent)}
+.six-log {display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line);padding:20px 0}
+.six-log h3 {margin-top:7px;font-size:16px}
+.six-log:hover h3 {color:var(--accent)}
+.six-answer {margin:20px 0}
+.six-reason {margin:16px 0}
+.six-reason .notes {margin:8px 0 18px}
+.six-order {padding-bottom:10px}
+.six-ranked {width:100%;display:grid;grid-template-columns:28px minmax(0,1fr) 18px;gap:10px;align-items:center;padding:12px 0}
+.six-ranked+.six-ranked {border-top:1px solid var(--line)}
+.six-ranked .mono,.six-ranked:hover {color:var(--accent)}
+.six-ranked strong {font-size:14px}
+.six-reading {padding-top:15px;margin-top:15px;border-top:1px solid var(--line)}
+.six-reading p {margin:8px 0;line-height:1.8}
+.six-reading>.fold {margin-top:4px}
+.six-checks .tag {margin-right:7px}
+.six-pick[aria-pressed=true] {color:var(--green);border-color:var(--green)}
+.six-step {max-width:850px}
+.six-answer .long-copy {font-size:14px;white-space:pre-wrap;max-height:380px;overflow:auto}
+.six-answer textarea {width:100%;border:1px solid var(--line);background:var(--paper);padding:14px;color:var(--ink);border-radius:10px;resize:vertical;font:14px/1.6 var(--mono);margin-top:12px}
+.six-answer .row-head,.six .row-head {flex-wrap:wrap;gap:12px}
+@media(max-width:870px) {
+  .six-intro {gap:4%;grid-template-columns:minmax(0,1fr) minmax(0,1.45fr)}
+  .six-methods {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:760px) {
+  .six {margin:23px auto 42px}
+  .six-intro {display:block;padding:28px 0 32px}
+  .six-compose {margin-top:18px}
+  .six-intro h1 {margin:6px 0 10px;font-size:42px}
+  .six-intro .intro {font-size:16px;max-width:none}
+  .six-intro p.minor {margin-top:7px}
+  .six-examples {grid-template-columns:1fr;gap:10px}
+  .six-answer,.six-example,.six-reason {padding:16px}
+  .six-score>div {grid-template-columns:1.25fr 1fr 1fr .7fr;gap:6px}
+  .six-score .micro {grid-column:1/-1;grid-row:2}
+}
+@media(max-width:560px) {
+  .six-methods {grid-template-columns:1fr;gap:10px}
+  .six-compose .controls {align-items:stretch;gap:12px}
+  .six-compose .actions {width:100%;gap:8px}
+  .six-compose .actions button {flex:1;justify-content:center;padding:0 9px}
+}

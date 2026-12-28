@@ -1,0 +1,76 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>图片知识库</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/think/brand.css">
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;font:15px/1.65 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;color:#35424f;background:#f5f7f9}
+button,input,select{font:inherit;color:inherit}button{cursor:pointer}h2,h3,p{margin:0}
+header{position:sticky;top:0;z-index:2;background:#fff;border-bottom:1px solid #e2e8ee;padding:10px 20px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+nav{display:flex;gap:4px}nav button{border:0;background:none;border-radius:8px;padding:6px 12px}nav button.on{background:#eef5fc;color:#2169b5}
+form{display:flex;flex:1;min-width:260px;max-width:760px;gap:8px}form input:focus{outline:2px solid #8fbbe8;outline-offset:0}form input{flex:1;min-width:0;border:1px solid #d5dde5;border-radius:10px;padding:8px 12px;background:#fff}form button{border:0;border-radius:10px;background:#2f7dd1;color:#fff;width:46px}form button:disabled{opacity:.5}
+main{max-width:1240px;margin:0 auto;padding:18px 20px 60px}.hard{background:#fff8e8;border-radius:12px;padding:12px 16px;margin-bottom:16px}
+.way{background:#fff;border-radius:14px;padding:16px 18px;margin-bottom:12px;box-shadow:0 1px 3px #4a607822}.way h3{font-size:17px;margin-bottom:4px}.way h3 small{font-weight:400;color:#8593a1;margin-right:8px}.way p{max-width:62em}.when{color:#6b7a89}.eg{color:#6b7a89;font-size:14px;margin:6px 0 0;padding-left:1.2em}
+.strip{display:flex;gap:8px;overflow-x:auto;padding:10px 0 2px}.strip button{flex:none;padding:0;border:0;border-radius:8px;overflow:hidden;background:#edf1f5}.strip img{display:block;height:128px}
+#pics{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}#pics button{display:flex;flex-direction:column;text-align:left;padding:0;border:0;border-radius:12px;background:#fff;overflow:hidden;box-shadow:0 1px 3px #4a607822}#pics img{width:100%;height:200px;object-fit:contain;background:#edf1f5}#pics span{padding:8px 10px;font-size:13px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;align-items:center;color:#6b7a89}.tools button{border:1px solid #d5dde5;border-radius:999px;background:#fff;padding:5px 14px}.tools button.on{background:#eef5fc;border-color:#8fbbe8;color:#2169b5}.tools select{border:1px solid #d5dde5;border-radius:8px;background:#fff;padding:6px 8px}
+.pair{background:#fff;border-radius:14px;padding:14px 18px;margin-bottom:14px;box-shadow:0 1px 3px #4a607822}.pair>div{display:flex;gap:14px;margin-top:10px;align-items:flex-start}.pair figure{margin:0;flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start}.pair figure:first-child{align-items:flex-end}.pair img{max-width:100%;max-height:560px;border-radius:8px;display:block;border:3px solid transparent}.pair figure button{display:block;padding:0;border:0;background:none;max-width:100%}.pair .mine img{border-color:#2f7dd1}.pair figcaption{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:#6b7a89;margin:2px 3px 0}.pair figcaption a{flex:none;width:30px;height:28px;border-radius:8px;color:#6b7a89;text-align:center;text-decoration:none;font-size:16px;line-height:28px}.pair figcaption a:hover{background:#eef5fc}.pair figcaption span{padding-top:3px}
+.bar{position:sticky;bottom:14px;width:max-content;margin:0 auto;display:flex;gap:12px;align-items:center;background:#fff;border:1px solid #d5dde5;border-radius:999px;padding:6px 8px 6px 18px;box-shadow:0 2px 10px #4a607833}.bar button{border:0;border-radius:999px;background:#2f7dd1;color:#fff;padding:5px 16px}.bar button:disabled{opacity:.45;cursor:default}
+dialog{border:0;padding:0;width:min(1160px,96vw);max-height:94vh;border-radius:14px;color:inherit}dialog::backdrop{background:#6f8296aa}.view{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,440px)}.view>div{background:#edf1f5;display:flex;align-items:center;justify-content:center;min-height:0}.view>div{position:relative}.view img{max-width:100%;max-height:94vh}#flip{position:absolute;left:12px;bottom:12px;border:1px solid #d5dde5;border-radius:8px;background:#ffffffe8;padding:4px 12px}.view article{padding:18px;overflow:auto;max-height:94vh}.view h2{font-size:18px;padding-right:36px}.view dt{color:#8593a1;font-size:13px;margin-top:10px}.view dd{margin:0}
+#close{z-index:2;position:absolute;right:12px;top:12px;width:34px;height:34px;border:1px solid #d5dde5;border-radius:8px;background:#fff}
+@media(max-width:760px){.view{grid-template-columns:1fr}.view img{max-height:46vh}.pair>div{gap:8px}.pair{padding:12px}main{padding:12px}#pics{grid-template-columns:repeat(2,1fr)}}
+.ideas-home{flex:none;display:flex;gap:7px;align-items:center;text-decoration:none;font-weight:650;color:#21241f;padding:6px 10px 6px 4px;border-right:1px solid #e3e6e1;margin-right:3px}.ideas-home:hover{color:#b44221}
+.strip.text-cases{flex-wrap:wrap}
+.strip.text-cases button{padding:5px 10px;text-align:left;line-height:1.5}
+.view.text-record{display:block;max-width:680px;margin:auto}
+.view.text-record>div{display:none}
+dialog:has(.text-record){width:min(680px,96vw)}
+</style>
+<header><a class="ideas-home" href="/think"><i class="brand-mark" aria-hidden="true"></i>想画面</a><nav id="nav"></nav><form id="ask"><input id="need" maxlength="300" placeholder="想让谁明白什么？一句话写下来" aria-label="需求"><button title="找办法" aria-label="找办法">➜</button></form></header>
+<main id="main"></main>
+<dialog id="dialog"><button id="close" title="关闭" aria-label="关闭">×</button><div class="view"><div><img id="big" alt=""><button id="flip" title="在原图和按还原提示词重画的图之间切换" hidden></button></div><article id="record"></article></div></dialog>
+<script>
+const $=q=>document.querySelector(q),el=(n,p={},...k)=>{const e=Object.assign(document.createElement(n),p);e.append(...k.filter(x=>x!=null));return e}
+const SRC={jd:'京东主图',pitt:'平面广告',cgl:'信息流广告',pku:'电商海报',pexels:'摄影图','pexels-ads':'商业摄影',chasm:'社交图'},TABS=[['ways','全部办法'],['pics','图片和记录'],['pairs','有没有用']]
+const KIND=[['场面','演一场戏'],['证据','摆出证据'],['变形','拼成一样'],['文字','玩文字和格式']]
+let D,found=null,way='',src='',kind='',shown=60,seen=false
+const pic=(p,small)=>`/${small?'small':'big'}/${p}.jpg`
+const strip=(ids,n)=>!D.photos?
+  el('div',{className:'strip text-cases'},...ids.slice(0,3).map(p=>el('button',{onclick:()=>open(p),textContent:'读案例 · '+(D.records[p]?.[0]||p)}))):
+  el('div',{className:'strip'},...ids.slice(0,n).map(p=>el('button',{title:D.records[p]?.[0]||'',onclick:()=>open(p)},el('img',{src:pic(p,1),loading:'lazy',alt:D.records[p]?.[0]||''}))))
+const card=(c,i,cases)=>el('section',{className:'way'},el('h3',{},el('small',{textContent:i}),c.name),el('p',{className:'when',textContent:c.when}),el('p',{textContent:c.how}),el('ul',{className:'eg'},...c.examples.map(t=>el('li',{textContent:t}))),strip(cases,14))
+const byName=n=>D.cards.find(c=>c.name===n)
+async function open(p){const r=await fetch('/api/record/'+p).then(r=>r.json()),row=(t,v)=>v&&v.length?[el('dt',{textContent:t}),...[v].flat().map(x=>el('dd',{textContent:x}))]:[]
+$('.view').classList.toggle('text-record',!D.photos)
+if(D.photos)$('#big').src=pic(p);
+$('#big').alt=r.core;$('#flip').hidden=!D.records[p][2];$('#flip').textContent='只凭文字重画';$('#flip').onclick=()=>{const b=$('#flip'),on=b.textContent==='原图';b.textContent=on?'只凭文字重画':'原图';$('#big').src=on?pic(p):`/again/${p}.jpg`};$('#record').replaceChildren(el('h2',{textContent:r.core}),el('dl',{},...row('创意',r.idea),...row('关键处理',r.keys.map(k=>`${k.see}${k.why?'　'+k.why:''}`)),...r.cards.flatMap(c=>row('可以借用的办法：'+c.name,[c.when,c.how])),...row('还说了',r.also),...row('目的',r.purpose),...row('靠什么',[r.way,r.strength].filter(Boolean).join(' · ')),...row('拿不准',r.unsure),...row('还原提示词',r.restore_prompt),...row('来源',SRC[p.split('/')[0]])));if(!$('#dialog').open)$('#dialog').showModal();$('#record').scrollTop=0}
+// 盲选：左右次序在 show.py 里打乱，各占一半；挑之前不出现任何标签
+function duel(m){const rows=D.pairs.rows,id=r=>r.with+'-'+r.without,got=r=>D.picks[id(r)],top=el('p',{className:'hard',role:'status'}),n=el('span'),go=el('button',{onclick:()=>{seen=!seen;fresh();scrollTo(0,0)}}),sides=[]
+const fresh=bad=>{const done=rows.filter(got),count=f=>done.filter(f).length;n.textContent=`${done.length} / ${rows.length}`;go.textContent=seen?'接着挑':'看结果';go.disabled=!done.length
+top.textContent=bad?'刚才那一下没存上，请再点一次':seen?`你挑了 ${done.length} 组，用知识库的更好 ${count(r=>got(r)==='with')} 组。和模型评判挑得一样的 ${count(r=>got(r)===r.won)} 组。${D.pairs.note}`:'每组两张图画的是同一个需求，点你更愿意用的那张。两张都先想了四个画面再画，只有一张查过知识库；是哪张，挑完再看。'
+for(const[r,k,f,t]of sides){f.classList.toggle('mine',got(r)===k);t.textContent=seen&&got(r)?k==='with'?`用了知识库 · ${r.way} · 模型评判 ${r.votes}`:'没用知识库':''}}
+const pick=async(r,k)=>{if(seen&&got(r))return;const old=got(r);D.picks[id(r)]=k;fresh();const ok=await fetch('/api/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({with:r.with,without:r.without,pick:k})}).then(x=>x.ok).catch(()=>false);if(!ok){if(old)D.picks[id(r)]=old;else delete D.picks[id(r)];fresh(true)}}
+const side=(r,k)=>{const t=el('span'),f=el('figure',{},el('button',{title:'更愿意用这张',onclick:()=>pick(r,k)},el('img',{src:'/drawn/'+r[k]+'.jpg',loading:'lazy',alt:'更愿意用这张'})),el('figcaption',{},el('a',{href:'/drawn/'+r[k]+'.jpg',target:'_blank',title:'放大',ariaLabel:'放大',textContent:'⤢'}),t));sides.push([r,k,f,t]);return f}
+m.replaceChildren(top,...rows.map(r=>el('section',{className:'pair'},el('p',{textContent:r.need}),el('div',{},...(r.left==='with'?['with','without']:['without','with']).map(k=>side(r,k))))),el('div',{className:'bar'},n,go));fresh()}
+function draw(tab){for(const b of $('#nav').children)b.classList.toggle('on',b.dataset.tab===tab);const m=$('#main');location.hash=tab
+if(tab==='find')m.replaceChildren(el('p',{className:'hard',textContent:found.难处||(found.办法.length?'这次没能说出难在哪里，下面只按意思远近排':'这张图只要查得到、看得清就好，直接把信息摆清楚，不用绕弯')}),...found.办法.map((c,i)=>card(c,i+1,[...new Set([...c.near,...(byName(c.name)?.cases||[])])])))
+if(tab==='ways'){const on=D.cards.filter(c=>!kind||c.kind===kind);m.replaceChildren(el('div',{className:'tools'},...KIND.map(([k,n])=>el('button',{textContent:n,title:D.cards.filter(c=>c.kind===k).length+' 个办法',className:kind===k?'on':'',onclick:()=>{kind=kind===k?'':k;draw('ways')}}))),...on.map((c,i)=>card(c,i+1,c.cases)))}
+if(tab==='pics'){const ids=Object.keys(D.records).filter(p=>(!way||D.records[p][1]===way)&&(!src||p.startsWith(src+'/'))),pick=(v,all,opts,set)=>{const s=el('select',{ariaLabel:all,onchange:()=>{set(s.value);shown=60;draw('pics')}},el('option',{value:'',textContent:all}),...opts.map(([k,n])=>el('option',{value:k,textContent:n})));s.value=v;return s}
+m.replaceChildren(el('div',{className:'tools'},pick(way,'怎么说服人',['展示','讲解','证明','巧思','感染'].map(x=>[x,x]),v=>way=v),pick(src,'全部来源',Object.entries(SRC).filter(([k])=>Object.keys(D.records).some(p=>p.startsWith(k+'/'))),v=>src=v),`${ids.length} 张`),el('div',{id:'pics'},...ids.slice(0,shown).map(p=>el('button',{onclick:()=>open(p)},D.photos?el('img',{src:pic(p,1),loading:'lazy',alt:''}):null,el('span',{textContent:D.records[p][0]})))));if(ids.length>shown)new IntersectionObserver((e,o)=>{if(e[0].isIntersecting){o.disconnect();shown+=60;const y=scrollY;draw('pics');scrollTo(0,y)}}).observe($('#pics').lastChild)}
+if(tab==='pairs')duel(m)
+if(!D.photos && tab!=='pairs')m.prepend(el('p',{className:'hard',textContent:'本机尚未导入观察原图。可以按需求查找办法，点开案例阅读观察记录。'}))
+scrollTo(0,0)}
+$('#ask').onsubmit=async e=>{e.preventDefault();const b=$('#ask button'),need=$('#need').value.trim();if(!need)return;b.disabled=true;const r=await fetch('/api/find',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({need})}).then(r=>r.ok?r.json():null).catch(()=>null);b.disabled=false
+if(!r){$('#main').replaceChildren(el('p',{className:'hard',textContent:'这次没查到，请再试一次'}));return}found=r;draw('find')}
+$('#close').onclick=()=>$('#dialog').close();$('#dialog').onclick=e=>{if(e.target===$('#dialog'))$('#dialog').close()}
+function fromHash(){
+  if(!D)return
+  const t=location.hash.slice(1)
+  if(t==='find'&&found){
+    if($('#nav button.on'))draw('find')
+    return
+  }
+  const tab=TABS.some(([k])=>k===t)&&(t!=='pairs'||D.pairs.rows.length)?t:'ways'
+  if($('#nav button.on')?.dataset.tab!==tab){shown=60;draw(tab)}
+}
+addEventListener('hashchange',fromHash)
+fetch('/api/library').then(r=>r.json()).then(d=>{D=d;$('#nav').replaceChildren(...TABS.filter(([k])=>k!=='pairs'||D.pairs.rows.length).map(([k,n])=>{const b=el('button',{textContent:n,onclick:()=>{shown=60;draw(k)}});b.dataset.tab=k;return b}));fromHash()})
+</script></html>

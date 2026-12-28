@@ -1,0 +1,13 @@
+{
+  "name": "image-collection-ui-checks",
+  "private": true,
+  "scripts": {
+    "test": "node test-ui.cjs --report",
+    "test:text": "node test-text.cjs",
+    "test:guide": "../.venv/bin/python -IB test-guide.py",
+    "test:live": "node test-ui.cjs --live --report"
+  },
+  "devDependencies": {
+    "playwright": "1.65.1"
+  }
+}

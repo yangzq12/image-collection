@@ -1,0 +1,167 @@
+{
+ "strategy": "标注与字体-1",
+ "batch": "b3",
+ "eligible": 651,
+ "selection": {
+  "R01": {
+   "pic": "pitt/aab80fb6bf5a1f0f",
+   "purpose": "E5"
+  },
+  "R02": {
+   "pic": "pitt/f750dfb4b43d1eb4",
+   "purpose": "E5"
+  },
+  "R03": {
+   "pic": "pitt/a9431f9bf8b7a67d",
+   "purpose": "E5"
+  },
+  "R04": {
+   "pic": "pitt/b983b4cbac6b6b4a",
+   "purpose": "E5"
+  },
+  "R05": {
+   "pic": "jd/086c2b1e205b3d10",
+   "purpose": "E5"
+  },
+  "R06": {
+   "pic": "pitt/cfb1bd5f1d4bf321",
+   "purpose": "E5"
+  },
+  "R07": {
+   "pic": "pitt/4ea1293e1b28dd17",
+   "purpose": "E5"
+  },
+  "R08": {
+   "pic": "pitt/a2aacd61c852fd75",
+   "purpose": "E5"
+  },
+  "R09": {
+   "pic": "pitt/eeeb15dbebaf44ac",
+   "purpose": "E5"
+  },
+  "R10": {
+   "pic": "pitt/09ac2c06ce5ae1d5",
+   "purpose": "E5"
+  },
+  "R11": {
+   "pic": "pitt/889218d76ed87ce9",
+   "purpose": "E5"
+  },
+  "R12": {
+   "pic": "jd/b55943317a5380da",
+   "purpose": "E5"
+  },
+  "R13": {
+   "pic": "pitt/5e54f4ef812ca980",
+   "purpose": "E5"
+  },
+  "R14": {
+   "pic": "pitt/e30331d51217805a",
+   "purpose": "E5"
+  },
+  "R15": {
+   "pic": "pitt/18f648ca2ed0e7fd",
+   "purpose": "E5"
+  },
+  "R16": {
+   "pic": "cgl/e78dbb6d4d9d2af8",
+   "purpose": "E5"
+  },
+  "R17": {
+   "pic": "pitt/dcfbe223d9f2f2d0",
+   "purpose": "P5"
+  },
+  "R18": {
+   "pic": "pitt/4d9db83395c0e3cf",
+   "purpose": "P5"
+  },
+  "R19": {
+   "pic": "pitt/4444c16e66e9cf28",
+   "purpose": "P5"
+  },
+  "R20": {
+   "pic": "pitt/947e3bc80509a906",
+   "purpose": "P5"
+  },
+  "R21": {
+   "pic": "jd/4aace2ad3fcfc48c",
+   "purpose": "P5"
+  },
+  "R22": {
+   "pic": "pitt/30b6a5b290719a45",
+   "purpose": "P5"
+  },
+  "R23": {
+   "pic": "pitt/9893233190fc869e",
+   "purpose": "P5"
+  },
+  "R24": {
+   "pic": "pitt/aea7df170faf21e8",
+   "purpose": "P5"
+  },
+  "R25": {
+   "pic": "jd/61e3b1ee7a5aa602",
+   "purpose": "P5"
+  },
+  "R26": {
+   "pic": "pitt/1ea4424e8fb2e5b1",
+   "purpose": "P5"
+  },
+  "R27": {
+   "pic": "pitt/cf5dc71631aaa6ad",
+   "purpose": "P5"
+  },
+  "R28": {
+   "pic": "pitt/b4809714c1507661",
+   "purpose": "P5"
+  },
+  "R29": {
+   "pic": "pitt/e803e541b3ce15d5",
+   "purpose": "P5"
+  },
+  "R30": {
+   "pic": "pitt/6b37d2066c954194",
+   "purpose": "P5"
+  },
+  "R31": {
+   "pic": "pitt/7993d90119ee6965",
+   "purpose": "P5"
+  },
+  "R32": {
+   "pic": "pitt/4a127c4c8ee91067",
+   "purpose": "P5"
+  },
+  "R33": {
+   "pic": "pitt/bfc542b3a9cd1692",
+   "purpose": "开放"
+  },
+  "R34": {
+   "pic": "pitt/a15ddbae3c2996a1",
+   "purpose": "开放"
+  },
+  "R35": {
+   "pic": "pitt/340b0a381dfe4ec0",
+   "purpose": "开放"
+  },
+  "R36": {
+   "pic": "pitt/41e0da0127a7910d",
+   "purpose": "开放"
+  },
+  "R37": {
+   "pic": "pitt/b5fbdb009f85a787",
+   "purpose": "开放"
+  },
+  "R38": {
+   "pic": "pitt/714f62f0379315d8",
+   "purpose": "开放"
+  },
+  "R39": {
+   "pic": "pitt/0648f65a2f50c7d0",
+   "purpose": "开放"
+  },
+  "R40": {
+   "pic": "pitt/ab0c5b28b7cd9550",
+   "purpose": "开放"
+  }
+ }
+}

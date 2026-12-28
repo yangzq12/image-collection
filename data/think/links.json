@@ -1,0 +1,488 @@
+{
+ "D1>E1": {
+  "prior": 2,
+  "learn": 0,
+  "labels": 2,
+  "note": "学习图 0 次，旧标注样本 2 次"
+ },
+ "D1>E2": {
+  "prior": 7,
+  "learn": 3,
+  "labels": 4,
+  "note": "学习图 3 次，旧标注样本 4 次"
+ },
+ "D1>E3": {
+  "prior": 4,
+  "learn": 1,
+  "labels": 3,
+  "note": "学习图 1 次，旧标注样本 3 次"
+ },
+ "D1>E4": {
+  "prior": 9,
+  "learn": 2,
+  "labels": 7,
+  "note": "学习图 2 次，旧标注样本 7 次"
+ },
+ "D1>E5": {
+  "prior": 1,
+  "learn": 0,
+  "labels": 1,
+  "note": "学习图 0 次，旧标注样本 1 次"
+ },
+ "D1>P1": {
+  "prior": 4,
+  "learn": 3,
+  "labels": 1,
+  "note": "学习图 3 次，旧标注样本 1 次"
+ },
+ "D1>P2": {
+  "prior": 3,
+  "learn": 2,
+  "labels": 1,
+  "note": "学习图 2 次，旧标注样本 1 次"
+ },
+ "D1>P3": {
+  "prior": 1,
+  "learn": 0,
+  "labels": 1,
+  "note": "学习图 0 次，旧标注样本 1 次"
+ },
+ "D1>P4": {
+  "prior": 1,
+  "learn": 0,
+  "labels": 1,
+  "note": "学习图 0 次，旧标注样本 1 次"
+ },
+ "D1>P5": {
+  "prior": 3,
+  "learn": 2,
+  "labels": 1,
+  "note": "学习图 2 次，旧标注样本 1 次"
+ },
+ "D2>E1": {
+  "prior": 15,
+  "learn": 3,
+  "labels": 12,
+  "note": "学习图 3 次，旧标注样本 12 次"
+ },
+ "D2>E2": {
+  "prior": 4,
+  "learn": 2,
+  "labels": 2,
+  "note": "学习图 2 次，旧标注样本 2 次"
+ },
+ "D2>E3": {
+  "prior": 6,
+  "learn": 0,
+  "labels": 6,
+  "note": "学习图 0 次，旧标注样本 6 次"
+ },
+ "D2>E4": {
+  "prior": 23,
+  "learn": 1,
+  "labels": 22,
+  "note": "学习图 1 次，旧标注样本 22 次"
+ },
+ "D2>E5": {
+  "prior": 6,
+  "learn": 2,
+  "labels": 4,
+  "note": "学习图 2 次，旧标注样本 4 次"
+ },
+ "D2>P1": {
+  "prior": 7,
+  "learn": 2,
+  "labels": 5,
+  "note": "学习图 2 次，旧标注样本 5 次"
+ },
+ "D2>P2": {
+  "prior": 6,
+  "learn": 0,
+  "labels": 6,
+  "note": "学习图 0 次，旧标注样本 6 次"
+ },
+ "D2>P3": {
+  "prior": 3,
+  "learn": 2,
+  "labels": 1,
+  "note": "学习图 2 次，旧标注样本 1 次"
+ },
+ "D2>P5": {
+  "prior": 3,
+  "learn": 0,
+  "labels": 3,
+  "note": "学习图 0 次，旧标注样本 3 次"
+ },
+ "D3>E1": {
+  "prior": 3,
+  "learn": 3,
+  "labels": 0,
+  "note": "学习图 3 次，旧标注样本 0 次"
+ },
+ "D3>E2": {
+  "prior": 9,
+  "learn": 3,
+  "labels": 6,
+  "note": "学习图 3 次，旧标注样本 6 次"
+ },
+ "D3>E3": {
+  "prior": 8,
+  "learn": 3,
+  "labels": 5,
+  "note": "学习图 3 次，旧标注样本 5 次"
+ },
+ "D3>E4": {
+  "prior": 29,
+  "learn": 11,
+  "labels": 18,
+  "note": "学习图 11 次，旧标注样本 18 次"
+ },
+ "D3>E5": {
+  "prior": 4,
+  "learn": 3,
+  "labels": 1,
+  "note": "学习图 3 次，旧标注样本 1 次"
+ },
+ "D3>P1": {
+  "prior": 8,
+  "learn": 8,
+  "labels": 0,
+  "note": "学习图 8 次，旧标注样本 0 次"
+ },
+ "D3>P2": {
+  "prior": 6,
+  "learn": 0,
+  "labels": 6,
+  "note": "学习图 0 次，旧标注样本 6 次"
+ },
+ "D3>P4": {
+  "prior": 4,
+  "learn": 0,
+  "labels": 4,
+  "note": "学习图 0 次，旧标注样本 4 次"
+ },
+ "D3>P5": {
+  "prior": 4,
+  "learn": 2,
+  "labels": 2,
+  "note": "学习图 2 次，旧标注样本 2 次"
+ },
+ "D3>P6": {
+  "prior": 5,
+  "learn": 4,
+  "labels": 1,
+  "note": "学习图 4 次，旧标注样本 1 次"
+ },
+ "D4>E1": {
+  "prior": 14,
+  "learn": 9,
+  "labels": 5,
+  "note": "学习图 9 次，旧标注样本 5 次"
+ },
+ "D4>E2": {
+  "prior": 15,
+  "learn": 11,
+  "labels": 4,
+  "note": "学习图 11 次，旧标注样本 4 次"
+ },
+ "D4>E3": {
+  "prior": 26,
+  "learn": 11,
+  "labels": 15,
+  "note": "学习图 11 次，旧标注样本 15 次"
+ },
+ "D4>E4": {
+  "prior": 38,
+  "learn": 18,
+  "labels": 20,
+  "note": "学习图 18 次，旧标注样本 20 次"
+ },
+ "D4>E5": {
+  "prior": 3,
+  "learn": 1,
+  "labels": 2,
+  "note": "学习图 1 次，旧标注样本 2 次"
+ },
+ "D4>P1": {
+  "prior": 13,
+  "learn": 9,
+  "labels": 4,
+  "note": "学习图 9 次，旧标注样本 4 次"
+ },
+ "D4>P2": {
+  "prior": 9,
+  "learn": 9,
+  "labels": 0,
+  "note": "学习图 9 次，旧标注样本 0 次"
+ },
+ "D4>P3": {
+  "prior": 7,
+  "learn": 3,
+  "labels": 4,
+  "note": "学习图 3 次，旧标注样本 4 次"
+ },
+ "D4>P4": {
+  "prior": 11,
+  "learn": 11,
+  "labels": 0,
+  "note": "学习图 11 次，旧标注样本 0 次"
+ },
+ "D4>P5": {
+  "prior": 2,
+  "learn": 1,
+  "labels": 1,
+  "note": "学习图 1 次，旧标注样本 1 次"
+ },
+ "D4>P6": {
+  "prior": 24,
+  "learn": 23,
+  "labels": 1,
+  "note": "学习图 23 次，旧标注样本 1 次"
+ },
+ "D5>E1": {
+  "prior": 1,
+  "learn": 0,
+  "labels": 1,
+  "note": "学习图 0 次，旧标注样本 1 次"
+ },
+ "D5>E2": {
+  "prior": 15,
+  "learn": 4,
+  "labels": 11,
+  "note": "学习图 4 次，旧标注样本 11 次"
+ },
+ "D5>E3": {
+  "prior": 9,
+  "learn": 4,
+  "labels": 5,
+  "note": "学习图 4 次，旧标注样本 5 次"
+ },
+ "D5>E4": {
+  "prior": 15,
+  "learn": 2,
+  "labels": 13,
+  "note": "学习图 2 次，旧标注样本 13 次"
+ },
+ "D5>E5": {
+  "prior": 1,
+  "learn": 1,
+  "labels": 0,
+  "note": "学习图 1 次，旧标注样本 0 次"
+ },
+ "D5>P1": {
+  "prior": 2,
+  "learn": 1,
+  "labels": 1,
+  "note": "学习图 1 次，旧标注样本 1 次"
+ },
+ "D5>P2": {
+  "prior": 5,
+  "learn": 3,
+  "labels": 2,
+  "note": "学习图 3 次，旧标注样本 2 次"
+ },
+ "D5>P5": {
+  "prior": 1,
+  "learn": 0,
+  "labels": 1,
+  "note": "学习图 0 次，旧标注样本 1 次"
+ },
+ "D5>P6": {
+  "prior": 3,
+  "learn": 2,
+  "labels": 1,
+  "note": "学习图 2 次，旧标注样本 1 次"
+ },
+ "E1>P1": {
+  "prior": 5,
+  "learn": 5,
+  "labels": 0,
+  "note": "学习图 5 次，旧标注样本 0 次"
+ },
+ "E1>P2": {
+  "prior": 8,
+  "learn": 8,
+  "labels": 0,
+  "note": "学习图 8 次，旧标注样本 0 次"
+ },
+ "E1>P3": {
+  "prior": 2,
+  "learn": 2,
+  "labels": 0,
+  "note": "学习图 2 次，旧标注样本 0 次"
+ },
+ "E1>P4": {
+  "prior": 8,
+  "learn": 8,
+  "labels": 0,
+  "note": "学习图 8 次，旧标注样本 0 次"
+ },
+ "E1>P5": {
+  "prior": 1,
+  "learn": 1,
+  "labels": 0,
+  "note": "学习图 1 次，旧标注样本 0 次"
+ },
+ "E2>P1": {
+  "prior": 5,
+  "learn": 5,
+  "labels": 0,
+  "note": "学习图 5 次，旧标注样本 0 次"
+ },
+ "E2>P2": {
+  "prior": 12,
+  "learn": 12,
+  "labels": 0,
+  "note": "学习图 12 次，旧标注样本 0 次"
+ },
+ "E2>P3": {
+  "prior": 3,
+  "learn": 3,
+  "labels": 0,
+  "note": "学习图 3 次，旧标注样本 0 次"
+ },
+ "E2>P4": {
+  "prior": 6,
+  "learn": 6,
+  "labels": 0,
+  "note": "学习图 6 次，旧标注样本 0 次"
+ },
+ "E2>P6": {
+  "prior": 5,
+  "learn": 5,
+  "labels": 0,
+  "note": "学习图 5 次，旧标注样本 0 次"
+ },
+ "E3>P1": {
+  "prior": 6,
+  "learn": 6,
+  "labels": 0,
+  "note": "学习图 6 次，旧标注样本 0 次"
+ },
+ "E3>P2": {
+  "prior": 9,
+  "learn": 9,
+  "labels": 0,
+  "note": "学习图 9 次，旧标注样本 0 次"
+ },
+ "E3>P3": {
+  "prior": 3,
+  "learn": 3,
+  "labels": 0,
+  "note": "学习图 3 次，旧标注样本 0 次"
+ },
+ "E3>P4": {
+  "prior": 13,
+  "learn": 13,
+  "labels": 0,
+  "note": "学习图 13 次，旧标注样本 0 次"
+ },
+ "E3>P6": {
+  "prior": 2,
+  "learn": 2,
+  "labels": 0,
+  "note": "学习图 2 次，旧标注样本 0 次"
+ },
+ "E4>P1": {
+  "prior": 8,
+  "learn": 8,
+  "labels": 0,
+  "note": "学习图 8 次，旧标注样本 0 次"
+ },
+ "E4>P4": {
+  "prior": 1,
+  "learn": 1,
+  "labels": 0,
+  "note": "学习图 1 次，旧标注样本 0 次"
+ },
+ "E4>P5": {
+  "prior": 6,
+  "learn": 6,
+  "labels": 0,
+  "note": "学习图 6 次，旧标注样本 0 次"
+ },
+ "E5>P1": {
+  "prior": 5,
+  "learn": 5,
+  "labels": 0,
+  "note": "学习图 5 次，旧标注样本 0 次"
+ },
+ "E5>P2": {
+  "prior": 1,
+  "learn": 1,
+  "labels": 0,
+  "note": "学习图 1 次，旧标注样本 0 次"
+ },
+ "E5>P4": {
+  "prior": 2,
+  "learn": 2,
+  "labels": 0,
+  "note": "学习图 2 次，旧标注样本 0 次"
+ },
+ "X>E1": {
+  "prior": 17,
+  "learn": 8,
+  "labels": 9,
+  "note": "学习图 8 次，旧标注样本 9 次"
+ },
+ "X>E2": {
+  "prior": 12,
+  "learn": 7,
+  "labels": 5,
+  "note": "学习图 7 次，旧标注样本 5 次"
+ },
+ "X>E3": {
+  "prior": 14,
+  "learn": 9,
+  "labels": 5,
+  "note": "学习图 9 次，旧标注样本 5 次"
+ },
+ "X>E4": {
+  "prior": 24,
+  "learn": 6,
+  "labels": 18,
+  "note": "学习图 6 次，旧标注样本 18 次"
+ },
+ "X>E5": {
+  "prior": 10,
+  "learn": 5,
+  "labels": 5,
+  "note": "学习图 5 次，旧标注样本 5 次"
+ },
+ "X>P1": {
+  "prior": 6,
+  "learn": 2,
+  "labels": 4,
+  "note": "学习图 2 次，旧标注样本 4 次"
+ },
+ "X>P2": {
+  "prior": 9,
+  "learn": 5,
+  "labels": 4,
+  "note": "学习图 5 次，旧标注样本 4 次"
+ },
+ "X>P3": {
+  "prior": 7,
+  "learn": 4,
+  "labels": 3,
+  "note": "学习图 4 次，旧标注样本 3 次"
+ },
+ "X>P4": {
+  "prior": 18,
+  "learn": 12,
+  "labels": 6,
+  "note": "学习图 12 次，旧标注样本 6 次"
+ },
+ "X>P5": {
+  "prior": 5,
+  "learn": 1,
+  "labels": 4,
+  "note": "学习图 1 次，旧标注样本 4 次"
+ },
+ "X>P6": {
+  "prior": 4,
+  "learn": 3,
+  "labels": 1,
+  "note": "学习图 3 次，旧标注样本 1 次"
+ }
+}

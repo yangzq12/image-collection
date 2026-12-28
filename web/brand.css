@@ -1,0 +1,13 @@
+/* 与离线手册共用山形和日点的几何标记。 */
+.brand-mark {
+  display:inline-block; position:relative; width:24px; height:24px; flex:none;
+  border-radius:27%; background:#222520;
+}
+.brand-mark::before, .brand-mark::after { content:""; position:absolute }
+.brand-mark::before { width:21%; height:21%; right:18%; top:16%; background:#ff693f; border-radius:50% }
+.brand-mark::after {
+  bottom:24%; left:16%; width:68%; height:39%; background:#fffef9;
+  clip-path:polygon(0 100%,32% 9%,54% 66%,69% 28%,100% 100%);
+}
+.brand .brand-mark { width:33px; height:33px }
+@media(max-width:760px) { .brand .brand-mark { width:29px; height:29px } }

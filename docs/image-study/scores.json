@@ -1,0 +1,56 @@
+{
+ "images": 98,
+ "comparison": {
+  "steady": 7,
+  "fresh": 17,
+  "steady_topics": 1,
+  "fresh_topics": 6,
+  "same": 1,
+  "system_text": 6,
+  "mentions": {
+   "S": 8,
+   "G": 3
+  },
+  "distinct": {
+   "S": 4,
+   "G": 2
+  }
+ },
+ "revision": {
+  "o": {
+   "right": 20,
+   "both": 8,
+   "none": 8,
+   "clear": 4,
+   "fresh": 20,
+   "errors": 8
+  },
+  "r": {
+   "right": 30,
+   "both": 14,
+   "none": 4,
+   "clear": 55,
+   "fresh": 37,
+   "errors": 3
+  }
+ },
+ "by_post": {
+  "D3": 9,
+  "D4": 5,
+  "D5": 6
+ },
+ "ledger": {
+  "F": {
+   "responses": 59,
+   "ok": 58,
+   "uncertain": 1,
+   "yuan": 0.6496
+  },
+  "R": {
+   "responses": 44,
+   "ok": 42,
+   "uncertain": 2,
+   "yuan": 0.4704
+  }
+ }
+}

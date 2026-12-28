@@ -1,0 +1,234 @@
+{
+ "version": "5a8925597435490c4fadcf6996be6f0e29d0b4c51c570f8ecf69a062ac681146",
+ "primary": "mix2",
+ "scored": {
+  "full": {
+   "exact": {
+    "total": 134,
+    "first": 0,
+    "three": 0,
+    "five": 0,
+    "mrr": 0.0
+   },
+   "frozen": {
+    "total": 134,
+    "first": 16,
+    "three": 23,
+    "five": 29,
+    "mrr": 0.1889
+   },
+   "method": {
+    "total": 134,
+    "first": 12,
+    "three": 18,
+    "five": 27,
+    "mrr": 0.166
+   },
+   "case": {
+    "total": 134,
+    "first": 18,
+    "three": 30,
+    "five": 39,
+    "mrr": 0.2448
+   },
+   "three": {
+    "total": 134,
+    "first": 20,
+    "three": 32,
+    "five": 41,
+    "mrr": 0.2561
+   },
+   "group": {
+    "total": 134,
+    "first": 19,
+    "three": 29,
+    "five": 41,
+    "mrr": 0.2508
+   },
+   "mix": {
+    "total": 134,
+    "first": 18,
+    "three": 33,
+    "five": 44,
+    "mrr": 0.2497
+   },
+   "mix2": {
+    "total": 134,
+    "first": 17,
+    "three": 34,
+    "five": 53,
+    "mrr": 0.2575
+   },
+   "all": {
+    "total": 134,
+    "first": 18,
+    "three": 32,
+    "five": 43,
+    "mrr": 0.2497
+   },
+   "wide": {
+    "total": 134,
+    "first": 20,
+    "three": 34,
+    "five": 51,
+    "mrr": 0.2734
+   },
+   "only": {
+    "total": 134,
+    "first": 12,
+    "three": 35,
+    "five": 52,
+    "mrr": 0.2369
+   },
+   "nearest": {
+    "total": 134,
+    "first": 8,
+    "three": 29,
+    "five": 48,
+    "mrr": 0.2044
+   },
+   "visible": {
+    "total": 134,
+    "first": 17,
+    "three": 34,
+    "five": 52,
+    "mrr": 0.2555
+   },
+   "guided": {
+    "total": 134,
+    "first": 18,
+    "three": 30,
+    "five": 47,
+    "mrr": 0.2483
+   },
+   "layer": {
+    "total": 124,
+    "first": 9,
+    "three": 25,
+    "five": 43,
+    "mrr": 0.208
+   },
+   "layer_guided": {
+    "total": 124,
+    "first": 9,
+    "three": 21,
+    "five": 38,
+    "mrr": 0.1959
+   }
+  },
+  "core": {
+   "exact": {
+    "total": 134,
+    "first": 0,
+    "three": 0,
+    "five": 0,
+    "mrr": 0.0
+   },
+   "frozen": {
+    "total": 134,
+    "first": 8,
+    "three": 11,
+    "five": 16,
+    "mrr": 0.1241
+   },
+   "method": {
+    "total": 134,
+    "first": 6,
+    "three": 12,
+    "five": 18,
+    "mrr": 0.1196
+   },
+   "case": {
+    "total": 134,
+    "first": 15,
+    "three": 23,
+    "five": 30,
+    "mrr": 0.1959
+   },
+   "three": {
+    "total": 134,
+    "first": 14,
+    "three": 21,
+    "five": 33,
+    "mrr": 0.1978
+   },
+   "group": {
+    "total": 134,
+    "first": 13,
+    "three": 23,
+    "five": 29,
+    "mrr": 0.1879
+   },
+   "mix": {
+    "total": 134,
+    "first": 14,
+    "three": 23,
+    "five": 31,
+    "mrr": 0.1936
+   },
+   "mix2": {
+    "total": 134,
+    "first": 11,
+    "three": 26,
+    "five": 35,
+    "mrr": 0.1931
+   },
+   "all": {
+    "total": 134,
+    "first": 11,
+    "three": 23,
+    "five": 30,
+    "mrr": 0.1806
+   },
+   "wide": {
+    "total": 134,
+    "first": 11,
+    "three": 24,
+    "five": 31,
+    "mrr": 0.1856
+   },
+   "only": {
+    "total": 134,
+    "first": 6,
+    "three": 22,
+    "five": 32,
+    "mrr": 0.1675
+   },
+   "nearest": {
+    "total": 134,
+    "first": 5,
+    "three": 23,
+    "five": 33,
+    "mrr": 0.1627
+   },
+   "visible": {
+    "total": 134,
+    "first": 13,
+    "three": 26,
+    "five": 36,
+    "mrr": 0.1782
+   },
+   "guided": {
+    "total": 134,
+    "first": 14,
+    "three": 26,
+    "five": 32,
+    "mrr": 0.1772
+   },
+   "layer": {
+    "total": 124,
+    "first": 7,
+    "three": 20,
+    "five": 31,
+    "mrr": 0.1429
+   },
+   "layer_guided": {
+    "total": 124,
+    "first": 9,
+    "three": 20,
+    "five": 27,
+    "mrr": 0.146
+   }
+  }
+ }
+}

@@ -1,0 +1,37 @@
+{
+ "version": "method-lookup-1/",
+ "linked": 1286,
+ "raw_excluded": 38,
+ "raw_learned": 447,
+ "groups": 1276,
+ "buckets": {
+  "retrieve": {
+   "count": 962,
+   "groups": 953,
+   "methods": 64,
+   "ids": "20916d84f45399afe3696bd2667df40a505f3ee5680a82fa5df83721e978db61",
+   "digest": "8d3b9e8052715e191659843191eabd57efb23a7ed0961a8017bda6b43143e6e4"
+  },
+  "develop": {
+   "count": 134,
+   "groups": 134,
+   "methods": 48,
+   "ids": "64bdf844abed22e908c460f0b2870963d4e5ad9eec14a59e33802f82dc057adc",
+   "digest": "473cd4773b6f42efc3abc0cf6263c028f51db51f421c0b1eaf16b530e5b42541"
+  },
+  "verify": {
+   "count": 152,
+   "groups": 151,
+   "methods": 46,
+   "ids": "fd0864c106cd2bae9fa38fe222cdd644367506360f05674b6c0a8140f535c1c3",
+   "digest": "078647b9401c9900abbec82e8348d6cf31361510577d5bbba2e6f2db9cfcc533"
+  },
+  "exclude": {
+   "count": 38,
+   "groups": 38,
+   "methods": 21,
+   "ids": "87fbff08d2787a09b0e2fa8099ec9f58b7a3ead3367c99661a49d0206109a389",
+   "digest": "76bb0a7f561a2574cf0aaea362ed9af4cd4d30dce1461b822d996a43cb690b23"
+  }
+ }
+}

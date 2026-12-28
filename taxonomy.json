@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "note": "编号固定，改名或合并不影响旧图；新增只加编号。每个维度选一个主标签，确有需要再加一个副标签。",
+  "axes": [
+    {"id": "structure", "name": "画面结构", "groups": [
+      {"id": "single", "name": "单主体", "items": {"single.center": "居中", "single.offset": "偏置留白", "single.closeup": "特写满幅"}},
+      {"id": "split", "name": "分区", "items": {"split.sides": "左右", "split.stack": "上下", "split.diagonal": "对角", "split.compare": "分屏对比"}},
+      {"id": "multi", "name": "多元素", "items": {"multi.grid": "网格", "multi.around": "环绕主体", "multi.collage": "拼贴", "multi.layers": "前后层叠"}},
+      {"id": "sequence", "name": "序列", "items": {"sequence.steps": "纵向步骤", "sequence.timeline": "横向时间线", "sequence.path": "路径引导", "sequence.list": "编号清单"}},
+      {"id": "text", "name": "文字主导", "items": {"text.headline": "大字标题", "text.mixed": "图文穿插", "text.cards": "信息卡片"}},
+      {"id": "scene", "name": "场景叙事", "items": {"scene.person": "人物为中心", "scene.wide": "环境全景", "scene.moment": "互动瞬间"}}]},
+    {"id": "purpose", "name": "表达任务", "groups": [
+      {"id": "show", "name": "展示", "items": {"show.whole": "整体展示", "show.detail": "细节特写", "show.range": "多款陈列", "show.set": "组合套装"}},
+      {"id": "persuade", "name": "说服", "items": {"persuade.one": "单一卖点", "persuade.many": "多个卖点", "persuade.craft": "成分工艺", "persuade.spec": "参数尺寸"}},
+      {"id": "prove", "name": "证明", "items": {"prove.before": "前后对比", "prove.versus": "同类对比", "prove.data": "实测数据", "prove.voice": "用户口碑"}},
+      {"id": "act", "name": "促成行动", "items": {"act.sale": "折扣优惠", "act.launch": "新品上市", "act.festival": "节日活动", "act.join": "报名到店"}},
+      {"id": "explain", "name": "讲解", "items": {"explain.steps": "步骤教程", "explain.parts": "结构拆解", "explain.list": "清单盘点", "explain.concept": "数据概念"}},
+      {"id": "feel", "name": "塑造感受", "items": {"feel.brand": "品牌形象", "feel.life": "生活方式", "feel.mood": "情绪氛围", "feel.story": "故事"}}]},
+    {"id": "scene", "name": "使用场景", "groups": [
+      {"id": "shop", "name": "电商", "items": {"shop.main": "商品主图", "shop.detail": "详情页", "shop.sku": "规格图", "shop.banner": "店铺横幅"}},
+      {"id": "social", "name": "社交媒体", "items": {"social.cover": "笔记封面", "social.feed": "信息流广告", "social.story": "竖屏图"}},
+      {"id": "offline", "name": "线下", "items": {"offline.poster": "海报", "offline.flyer": "传单", "offline.pack": "包装", "offline.stand": "展架"}},
+      {"id": "publish", "name": "内容出版", "items": {"publish.article": "文章配图", "publish.cover": "书刊封面", "publish.slide": "演示文稿"}},
+      {"id": "personal", "name": "个人", "items": {"personal.avatar": "头像", "personal.portrait": "写真", "personal.memory": "纪念"}}]},
+    {"id": "industry", "name": "行业", "groups": [
+      {"id": "goods", "name": "商品", "items": {"goods.fashion": "服饰鞋包", "goods.beauty": "美妆个护", "goods.food": "食品饮料", "goods.home": "家居家电", "goods.digital": "数码", "goods.baby": "母婴", "goods.sport": "运动户外", "goods.jewelry": "珠宝配饰", "goods.pet": "宠物", "goods.car": "汽车"}},
+      {"id": "service", "name": "服务", "items": {"service.dining": "餐饮", "service.travel": "旅行", "service.education": "教育", "service.health": "医疗健康", "service.finance": "金融", "service.property": "地产", "service.local": "本地生活"}},
+      {"id": "general", "name": "综合", "items": {"general.culture": "文化艺术", "general.media": "影视娱乐", "general.public": "公益公共", "general.any": "通用"}}]}
+  ],
+  "visual": {"name": "视觉表现", "parts": {
+    "medium": {"name": "形式", "items": {"photo": "摄影", "photo_design": "摄影加排版", "graphic": "平面设计", "illustration": "插画", "render": "三维", "chart": "图表"}},
+    "light": {"name": "光线", "items": {"soft": "柔光", "hard": "硬光", "rim": "逆光轮廓", "dark": "暗调", "natural": "自然光", "none": "无明显光线"}},
+    "color": {"name": "配色", "items": {"mono": "单色系", "near": "邻近色", "contrast": "对比色", "neutral": "黑白灰", "many": "多彩"}},
+    "style": {"name": "风格", "items": {"minimal": "极简", "premium": "高级质感", "lively": "活泼", "retro": "复古", "tech": "科技", "nature": "自然", "guofeng": "国风", "hand": "手绘"}}}}
+}

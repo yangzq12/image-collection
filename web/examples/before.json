@@ -1,0 +1,82 @@
+[
+ {
+  "post": "D1",
+  "元素": [
+   "E2",
+   "E4"
+  ],
+  "表现": [
+   "P5",
+   "P6"
+  ],
+  "used_items": [
+   "C34",
+   "E2-crop"
+  ],
+  "checked": [
+   "C28",
+   "C55",
+   "C34",
+   "E2-crop",
+   "E4-guide",
+   "E4-turn",
+   "P5-shape",
+   "P6-contrast",
+   "P6-borrow"
+  ]
+ },
+ {
+  "post": "D5",
+  "元素": [
+   "E3",
+   "E1"
+  ],
+  "表现": [
+   "P6",
+   "P2"
+  ],
+  "used_items": [
+   "C25",
+   "P6-contrast",
+   "P2-frame"
+  ],
+  "checked": [
+   "C12",
+   "C20",
+   "C25",
+   "E3-association",
+   "E3-trace",
+   "E1-reveal",
+   "E1-series",
+   "P6-contrast",
+   "P2-frame"
+  ]
+ },
+ {
+  "post": "D2",
+  "元素": [
+   "E1",
+   "E4"
+  ],
+  "表现": [
+   "P1",
+   "P5"
+  ],
+  "used_items": [
+   "C60",
+   "P5-shape"
+  ],
+  "checked": [
+   "C57",
+   "C41",
+   "C60",
+   "E1-reveal",
+   "E1-series",
+   "E4-turn",
+   "E4-guide",
+   "P1-read",
+   "P1-signature",
+   "P5-shape"
+  ]
+ }
+]
