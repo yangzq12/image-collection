@@ -404,6 +404,8 @@ class Flow:
                 }
             if s["stage"] == "完成":
                 self._exclude_concurrent(s)
+                # 存下用户当时看到的文本。以后更新岗位、方法或制图模板，不应改写历史稿。
+                s["delivery"] = self.result(s)
                 s["trail"] = self.trail(s)
                 if s["trail"]:
                     self.net.remember(s["key"], s["topic"], s["trail"], sid=sid)
@@ -689,7 +691,7 @@ class Flow:
                 "read": s.get("read"),
                 "focus": s["focus"],
                 "ratio": s.get("ratio", ""),
-                "ideas": self.result(s),
+                "ideas": s["delivery"] if "delivery" in s else self.result(s),
                 "dropped": s["dropped"],
                 "trail": s.get("trail", []),
                 "ratings": self.store.ratings(sid),

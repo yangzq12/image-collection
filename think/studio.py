@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS project_runs(
  original TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS by_project ON project_runs(project);
+CREATE TABLE IF NOT EXISTS project_activity(
+ project TEXT PRIMARY KEY REFERENCES projects(id), token TEXT NOT NULL,
+ painting INTEGER NOT NULL, requested INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS project_spaces(
  id TEXT PRIMARY KEY REFERENCES projects(id), space TEXT NOT NULL
 );
@@ -178,8 +182,12 @@ class Studio:
                 (key,),
             )
             link = self.db.first("SELECT key,revision FROM shared_plans WHERE project=?", (key,))
+            latest = self.db.first("SELECT token,painting FROM project_activity WHERE project=?", (key,))
             return {
                 **self._public(data),
+                "latestTask": {"token": latest["token"], "painting": bool(latest["painting"])}
+                if latest
+                else None,
                 "runs": [
                     {
                         **{k: r[k] for k in r.keys() if k != "original"},
@@ -231,22 +239,25 @@ class Studio:
         rows = self.db.rows(
             """SELECT p.id, p.revision, j.state, s.phase,
                       a.state AS painting, a.phase AS paintPhase,
-                      CASE WHEN j.token IS NULL THEN a.token IS NOT NULL
+                      CASE WHEN h.project IS NOT NULL THEN h.painting
+                           WHEN j.token IS NULL THEN a.token IS NOT NULL
                            WHEN a.token IS NULL THEN 0
                            ELSE a.created >= j.created END AS painted,
-                      (SELECT pic.token FROM illustrations pic WHERE pic.project=p.id
-                         AND pic.content IS NOT NULL ORDER BY pic.created DESC,pic.rowid DESC LIMIT 1) AS art
+                      CASE WHEN h.painting=1 AND a.content IS NOT NULL THEN a.token ELSE
+                       (SELECT pic.token FROM illustrations pic WHERE pic.project=p.id
+                         AND pic.content IS NOT NULL ORDER BY pic.created DESC,pic.rowid DESC LIMIT 1) END AS art
                   FROM project_spaces ps JOIN projects p ON p.id=ps.id
-                  LEFT JOIN jobs j ON j.token=(
+                  LEFT JOIN project_activity h ON h.project=p.id
+                  LEFT JOIN jobs j ON j.token=CASE WHEN h.painting=0 THEN h.token ELSE (
                       SELECT run.token FROM project_runs run JOIN jobs task USING(token)
                       WHERE run.project=p.id
                       ORDER BY (task.state IN ('queued','running','stopping')) DESC,
-                               task.created DESC,task.rowid DESC LIMIT 1)
+                               task.created DESC,task.rowid DESC LIMIT 1) END
                   LEFT JOIN sessions s ON s.sid=j.sid
-                  LEFT JOIN illustrations a ON a.token=(
+                  LEFT JOIN illustrations a ON a.token=CASE WHEN h.painting=1 THEN h.token ELSE (
                       SELECT token FROM illustrations WHERE project=p.id
                       ORDER BY (state IN ('queued','running','stopping')) DESC,
-                               created DESC,rowid DESC LIMIT 1)
+                               created DESC,rowid DESC LIMIT 1) END
                   WHERE ps.space=? AND p.id IN (SELECT value FROM json_each(?))""",
             (self.space, pack(ids)),
         )
@@ -267,11 +278,13 @@ class Studio:
             )
         }
         rows = self.db.rows(
-            """SELECT p.*, x.revision AS shared, json_extract(t.body,'$.intake.subject') AS subject
+            """SELECT p.*, x.revision AS shared, json_extract(t.body,'$.intake.subject') AS subject,
+                       max(p.updated, coalesce(h.requested,0)) AS touched
                 FROM projects p JOIN project_spaces s USING(id)
                 LEFT JOIN shared_plans x ON x.project=p.id
-                LEFT JOIN project_runs latest ON latest.rowid=(
-                    SELECT r.rowid FROM project_runs r WHERE r.project=p.id ORDER BY r.rowid DESC LIMIT 1)
+                LEFT JOIN project_activity h ON h.project=p.id
+                LEFT JOIN project_runs latest ON latest.token=CASE WHEN h.painting=0 THEN h.token ELSE (
+                    SELECT r.token FROM project_runs r WHERE r.project=p.id ORDER BY r.rowid DESC LIMIT 1) END
                     AND json_extract(latest.original,'$.topic')=json_extract(p.body,'$.topic')
                     AND json_extract(latest.original,'$.products')=json_extract(p.body,'$.products')
                     AND json_extract(latest.original,'$.intro')=json_extract(p.body,'$.intro')
@@ -283,7 +296,7 @@ class Studio:
                     char(10)||json_extract(p.body,'$.design')||char(10)||json_extract(p.body,'$.confirm')||
                     char(10)||coalesce(json_extract(p.body,'$.intro'),'')||
                     char(10)||coalesce(json_extract(t.body,'$.intake.subject'),'')),lower(?))
-                ORDER BY p.updated DESC,p.rowid DESC LIMIT 25 OFFSET ?""",
+                ORDER BY touched DESC,p.rowid DESC LIMIT 25 OFFSET ?""",
             (self.space, archived, query, offset),
         )
         status = self.progress({"ids": [row["id"] for row in rows[:24]]})
@@ -296,7 +309,7 @@ class Studio:
                 {
                     **states[row["id"]],
                     "revision": row["revision"],
-                    "updated": row["updated"],
+                    "updated": row["touched"],
                     "shared": row["shared"],
                     "archived": bool(row["archived"]),
                     "title": data["title"],
@@ -470,6 +483,7 @@ class Studio:
                 self.db.rows(
                     "INSERT INTO project_runs VALUES(?,?,?)", (token, record["id"], pack(original))
                 )
+                self.db.mark_task(record["id"], token, painting=False)
             return {**job, "draw": draw}
 
     def _limit_workspace(self):
@@ -516,6 +530,7 @@ class Studio:
                 self._available(current["id"], token)
                 if row["state"] in ("failed", "stopped"):
                     self._limit_workspace()
+                    self.db.mark_task(current["id"], token, painting=False)
                 return {**self.rt.retry(token), "draw": draw}
         raise ValueError("请检查任务操作并确认使用 Codex")
 

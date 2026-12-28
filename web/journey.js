@@ -394,6 +394,26 @@ export function leave() {
   disconnect()
   current = null
 }
+// 从“继续创作”进入时优先看进行中的任务，其次回到最近一次请求。
+// 显式选择历史批次时保留该批次。旧资料缺少任务标记，才按时间推断。
+function recentRun(record) {
+  const live = record.runs.find(active)
+  if (live) return live.token
+  const painting = record.art.find(active)
+  if (painting) return painting.source || 'manual'
+  const last = record.latestTask
+  if (last && !last.painting) return last.token
+  const art = record.art.find((a) => a.token === last?.token)
+  if (art) return art.source || 'manual'
+  const image = record.art[0]
+  const run = record.runs[0]
+  return image && (!run || image.created >= run.created) ? image.source || 'manual' : run?.token
+}
+function lastArt(m) {
+  const task = m.record.latestTask
+  if (m.demo || !task?.painting) return
+  return m.record.art.find((a) => a.token === task.token && a.source === (m.job?.token || ''))
+}
 export async function open(view, id, token) {
   const sample = view === 'example'
   const m = (current = { demo: sample, focus: '', all: false, selected: 1 })
@@ -408,12 +428,7 @@ export async function open(view, id, token) {
       throw new Error('方案链接不完整。')
     m.record = await api('plan/' + id)
     if (current !== m) return
-    const latest = m.record.runs[0]
-    const image = m.record.art.find(active) || m.record.art[0]
-    const live = m.record.runs.find(active)
-    const recent =
-      (active(image) || image?.created >= latest?.created) && !live ? image.source || 'manual' : latest?.token
-    const run = token || live?.token || recent
+    const run = token || recentRun(m.record)
     if (run && run !== 'manual') {
       const row = m.record.runs.find((r) => r.token === run)
       if (!row) throw new Error('没有找到本次创作记录。')
@@ -431,7 +446,7 @@ export async function open(view, id, token) {
     m.selected = saved.selected
     m.pinned = true
   } else if (m.job) {
-    const last = withImage(m) || m.record.art.find((a) => a.source === m.job.token)
+    const last = withImage(m) || lastArt(m) || m.record.art.find((a) => a.source === m.job.token)
     const adopted = m.record.adoption
     if (last || adopted?.token === m.job.token) {
       m.selected = last?.number || adopted.number
@@ -439,7 +454,7 @@ export async function open(view, id, token) {
     }
   }
   m.focus = saved?.node || ''
-  m.image = saved?.image || (saved?.selected ? undefined : withImage(m)?.token)
+  m.image = saved?.image || (saved?.selected ? undefined : (withImage(m) || lastArt(m))?.token)
   m.all = !!saved?.all
   present(m)
   poll(m)

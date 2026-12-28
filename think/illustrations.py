@@ -177,6 +177,7 @@ class Illustrations:
             self.db.rows("INSERT INTO review_requests VALUES(?,?)", (request, token))
             self.db.rows("UPDATE illustrations SET owner=? WHERE token=?", (self.owner, token))
             self._set(token, "queued", phase="reviewing")
+            self.db.mark_task(current["project"], token, painting=True)
         self.pool.submit(self._execute, token, space, review_only=True)
         return self.status(token, space)
 
@@ -233,6 +234,7 @@ class Illustrations:
                     now,
                 ),
             )
+            self.db.mark_task(key, token, painting=True)
         self.pool.submit(self._execute, token, space)
         return self.status(token, space)
 

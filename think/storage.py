@@ -96,6 +96,15 @@ class Store:
             (name, pack(value)),
         )
 
+    def mark_task(self, project, token, *, painting):
+        """仅在接受新操作的事务内调用。重发同一请求、看进度或完成回调均不改变排序。"""
+        self.rows(
+            """INSERT INTO project_activity (project,token,painting,requested) VALUES (?,?,?,?)
+               ON CONFLICT(project) DO UPDATE SET token=excluded.token,painting=excluded.painting,
+               requested=excluded.requested""",
+            (project, token, int(painting), time.time_ns() // 1_000_000),
+        )
+
     def save(self, session):
         now = int(time.time())
         self.rows(

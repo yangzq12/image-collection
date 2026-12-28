@@ -553,6 +553,70 @@ class CreativeSpace(unittest.TestCase):
         self.draw.assert_called_once()
         self.assertEqual(self.post("plans", {})["projects"][0]["art"], req["token"])
 
+    def test_continue_starts_from_last_request_and_does_not_bump_revision(self):
+        old = self.plan(picture="桌上的钥匙")
+        image = self.request(old)
+        self.post("paint", image)
+        self.assertTrue(self.wait(image, "painting")["ready"])
+        other = self.plan(topic="更晚保存的手稿")
+
+        def recent():
+            return self.post("plans", {})["projects"][0]
+
+        self.assertEqual(recent()["id"], other["id"])
+        self.post("paint", image)
+        self.assertEqual(recent()["id"], other["id"])
+
+        # 早先有图的旧方案换个思路，交稿和已有图片的时间甚至可以相同。
+        req = self.request(old)
+        self.post("generate", req)
+        done = self.wait(req)
+        self.rt.store.rows(
+            "UPDATE illustrations SET created=? WHERE token=?", (done["created"], image["token"])
+        )
+        top = recent()
+        self.assertEqual(top["id"], old["id"])
+        self.assertFalse(top["painted"])
+        self.assertEqual(top["art"], image["token"])
+        get = "/api/plan/" + old["id"]
+        view = self.a.get(get).json()
+        self.assertEqual(view["latestTask"], {"token": req["token"], "painting": False})
+        self.assertEqual(view["updated"], old["updated"])
+        self.assertEqual(view["revision"], old["revision"])
+        next_image = self.request(old, source=req["token"], number=1, previous=image["token"])
+        self.post("paint", next_image)
+        self.assertTrue(self.wait(next_image, "painting")["ready"])
+        self.post("generate", req)
+        self.assertTrue(recent()["painted"])
+        self.assertEqual(
+            self.a.get(get).json()["latestTask"], {"token": next_image["token"], "painting": True}
+        )
+        self.assertEqual(self.b.get(get).status_code, 404)
+        self.rt.store.rows("DELETE FROM project_activity WHERE project=?", (old["id"],))
+        self.assertTrue(self.post("progress", {"ids": [old["id"]]})["projects"][0]["painted"])
+        self.assertIsNone(self.a.get(get).json()["latestTask"])
+
+    def test_delivered_instructions_survive_template_changes(self):
+        plan = self.plan()
+        req = self.request(plan)
+        self.post("generate", req)
+        done = self.wait(req)
+        ideas = done["result"]["ideas"]
+        first = next(i for i in ideas if i["编号"].endswith("-1"))
+        draw = self.request(plan, source=req["token"], number=1)
+        with patch("flow.rendering", side_effect=AssertionError("不应重排已交付的稿子")):
+            self.assertEqual(self.wait(req)["result"]["ideas"], ideas)
+            self.post("paint", draw)
+            self.assertTrue(self.wait(draw, "painting")["ready"])
+            self.assertIn(first["制作说明"], self.draw.call_args.args[0])
+            adopted = self.post("adopt", {**req, "number": 1})
+            self.assertEqual(adopted["project"]["picture"], first["创意"]["画面"])
+        # 旧记录没有快照时仍能打开，反馈和检查各自更新。
+        old = self.rt.store.session(done["session"])
+        self.assertEqual(old.pop("delivery"), ideas)
+        self.rt.store.save(old)
+        self.assertEqual(self.wait(req)["result"]["ideas"], ideas)
+
     def test_recommended_drawing_once_and_no_implicit_adoption(self):
         p = self.plan()
         req = self.request(p, draw=True)
