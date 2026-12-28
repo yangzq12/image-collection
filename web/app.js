@@ -990,7 +990,7 @@ async function route(firstPage) {
   const seq = ++routing
   const entry = here()
   const target = entry.trail.at(-1)
-  let [view, id, token] = entry.base.split('/')
+  let [view, id, token, direction] = entry.base.split('/')
   if (!Object.hasOwn(titles, view)) view = 'home'
   document.title = titles[view] + ' · 图片知识库'
   // 从详情回到同一页不重建列表，也不打断正在编辑的表单。
@@ -1027,7 +1027,7 @@ async function route(firstPage) {
       try {
         journey = await import('./journey.js')
         if (seq !== routing) return
-        await journey.open(view, id, token)
+        await journey.open(view, id, token, direction)
       } catch (error) {
         if (seq !== routing) return
         main.innerHTML = empty(

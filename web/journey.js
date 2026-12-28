@@ -414,7 +414,7 @@ function lastArt(m) {
   if (m.demo || !task?.painting) return
   return m.record.art.find((a) => a.token === task.token && a.source === (m.job?.token || ''))
 }
-export async function open(view, id, token) {
+export async function open(view, id, token, direction) {
   const sample = view === 'example'
   const m = (current = { demo: sample, focus: '', all: false, selected: 1 })
   if (sample) {
@@ -442,8 +442,9 @@ export async function open(view, id, token) {
   }
   if (m !== current) return
   const saved = here().browse
-  if (saved?.selected) {
-    m.selected = saved.selected
+  const requested = !sample && m.job && /^[123]$/.test(direction) ? Number(direction) : 0
+  if (saved?.selected || requested) {
+    m.selected = saved?.selected || requested
     m.pinned = true
   } else if (m.job) {
     const last = withImage(m) || lastArt(m) || m.record.art.find((a) => a.source === m.job.token)

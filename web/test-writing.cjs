@@ -44,7 +44,7 @@ async function main() {
       const bad = await p.evaluate(() => {
         const rows = Array.from(
           document.querySelectorAll(
-            '.net-post,.process,.directions,.result-sheet,.work-progress,.journey-toolbar,.proposal,.art-caption,.picture-pane',
+            '.net-post,.process,.directions,.result-sheet,.work-progress,.journey-toolbar,.proposal,.art-caption,.picture-pane,.plan-card,.idea-match',
           ),
         )
         return [document.documentElement, ...rows]
@@ -350,6 +350,26 @@ async function main() {
     await open('.painting')
     assert.equal(generation().length, 3)
     assert.equal(count('paint'), 2)
+    await click('[data-tab=plans]')
+    await open('#plans-query')
+    await p.fill('#plans-query', '街边店铺')
+    await open('.idea-match')
+    assert.match(await select('.idea-match').innerText(), /方向 2/)
+    assert.equal(await select('.idea-match mark').innerText(), '街边店铺')
+    assert(!p.url().includes(encodeURIComponent('街边店铺')))
+    await layout()
+    await click('.idea-match')
+    await open('.result-sheet')
+    assert.equal(await p.getAttribute('.directions [aria-pressed=true]', 'data-key'), '2')
+    assert.match(await p.innerText('.result-sheet'), /街边店铺/)
+    await p.reload()
+    await open('.result-sheet')
+    assert.equal(await p.getAttribute('.directions [aria-pressed=true]', 'data-key'), '2')
+    await p.goBack()
+    await open('.idea-match')
+    assert.equal(await p.inputValue('#plans-query'), '街边店铺')
+    assert.equal(generation().length, 3)
+    assert.equal(count('paint'), 2)
     // 保存尚未返回时仍允许改题，旧需求不能被擅自提交给岗位。
     await click('[data-tab=create]')
     await p.fill('#request', '这条先保存')
@@ -478,6 +498,20 @@ async function main() {
     assert.equal(count('paint'), 2)
     console.log('预览主文案、待确认事项和完整制图说明，关闭不发起生图。')
     console.log('从已选方向换个思路、保留原稿、回看画面偏好通过。')
+    await click('[data-tab=plans]')
+    await open('#plans-query')
+    await p.fill('#plans-query', '街边店铺')
+    await open('[data-act=reset-plans]')
+    assert.equal(await p.locator('.idea-match').count(), 0)
+    await p.fill('#plans-query', '<script>')
+    await open('.idea-match mark:text-is("<script>")')
+    assert.equal(await p.locator('.idea-match script').count(), 0)
+    await click('.idea-match')
+    await open('.round-note')
+    assert((await p.innerText('.round-note')).includes(keep))
+    assert.equal(generation().length, 5)
+    assert.equal(count('paint'), 2)
+    console.log('按已交付画面和调整要求找回对应方向，刷新和返回不丢失选择，不触发创作。')
     // 连接中断的首页先保存资料。恢复连接和切换页面都不会代替用户确认。
     const infoPath = '**/api/info*'
     let online = false

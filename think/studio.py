@@ -231,7 +231,12 @@ class Studio:
         return self._public(json.loads(row["snapshot"]))
 
     def list_plans(self, body):
-        return self.recent(body.get("query", ""), body.get("archived", False), body.get("offset", 0))
+        return self.recent(
+            body.get("query", ""),
+            body.get("archived", False),
+            body.get("offset", 0),
+            include_ideas=body.get("includeIdeas", False),
+        )
 
     def progress(self, body):
         """仅返回本浏览器请求的方案进度，不随每次轮询重发需求、参考图和历史稿。"""
@@ -263,12 +268,53 @@ class Studio:
         )
         return {"projects": [{**dict(row), "painted": bool(row["painted"])} for row in rows]}
 
-    def recent(self, query="", archived=False, offset=0):
+    def _idea_matches(self, query, archived):
+        """每个方案只显示最近一条命中的交付。搜索范围限当前空间中可回看的画面、文案和调整。"""
+        rows = self.db.rows(
+            """WITH texts AS (
+                SELECT p.id, r.token, r.rowid AS run, json_extract(path.value,'$.no') AS number,
+                       json_extract(path.value,'$.idea.picture') AS picture,
+                       json_extract(path.value,'$.idea.line') AS headline,
+                       json_extract(t.body,'$.materials.iteration.adjustment') AS adjustment
+                  FROM project_spaces s JOIN projects p USING(id)
+                  JOIN project_runs r ON r.project=p.id
+                  JOIN jobs j USING(token) JOIN sessions t ON t.sid=j.sid
+                  JOIN json_each(t.body,'$.paths') path
+                 WHERE s.space=? AND p.archived=? AND j.state='done')
+               SELECT * FROM texts WHERE instr(lower(picture),lower(?))
+                  OR instr(lower(headline),lower(?)) OR instr(lower(adjustment),lower(?))
+               ORDER BY run DESC, number""",
+            (self.space, archived, query, query, query),
+        )
+        matches = {}
+        term = re.compile(re.escape(query), re.IGNORECASE)
+        for row in rows:
+            if row["id"] in matches:
+                continue
+            for key, label in (("headline", "文案"), ("picture", "画面"), ("adjustment", "调整要求")):
+                text = row[key] or ""
+                if hit := term.search(text):
+                    a, b = hit.span()
+                    matches[row["id"]] = {
+                        "token": row["token"],
+                        "number": row["number"],
+                        "field": label,
+                        "before": ("…" if a > 12 else "") + text[max(0, a - 12) : a],
+                        "term": hit[0],
+                        "after": text[b : b + 36] + ("…" if len(text) > b + 36 else ""),
+                    }
+                    break
+        return matches
+
+    def recent(self, query="", archived=False, offset=0, *, include_ideas=False):
         query = clean(query, 200)
         if type(archived) is not bool:
             raise ValueError("归档筛选无效")
+        if type(include_ideas) is not bool:
+            raise ValueError("请检查搜索范围")
         integer(offset, 0, 1_000_000)
         self.library.refresh()
+        matches = self._idea_matches(query, archived) if query and include_ideas else {}
         counts = {
             bool(r["archived"]): r["num"]
             for r in self.db.rows(
@@ -291,13 +337,13 @@ class Studio:
                 LEFT JOIN jobs j ON j.token=latest.token
                 LEFT JOIN sessions t ON t.sid=j.sid
                 WHERE s.space=? AND archived=? AND
-                instr(lower(json_extract(p.body,'$.title')||char(10)||json_extract(p.body,'$.topic')||
+                (p.id IN (SELECT value FROM json_each(?)) OR instr(lower(json_extract(p.body,'$.title')||char(10)||json_extract(p.body,'$.topic')||
                     char(10)||json_extract(p.body,'$.picture')||char(10)||json_extract(p.body,'$.line')||
                     char(10)||json_extract(p.body,'$.design')||char(10)||json_extract(p.body,'$.confirm')||
                     char(10)||coalesce(json_extract(p.body,'$.intro'),'')||
-                    char(10)||coalesce(json_extract(t.body,'$.intake.subject'),'')),lower(?))
+                    char(10)||coalesce(json_extract(t.body,'$.intake.subject'),'')),lower(?)))
                 ORDER BY touched DESC,p.rowid DESC LIMIT 25 OFFSET ?""",
-            (self.space, archived, query, offset),
+            (self.space, archived, pack(list(matches)), query, offset),
         )
         status = self.progress({"ids": [row["id"] for row in rows[:24]]})
         states = {item["id"]: item for item in status["projects"]}
@@ -308,6 +354,7 @@ class Studio:
             results.append(
                 {
                     **states[row["id"]],
+                    **({"ideaMatch": matches[row["id"]]} if row["id"] in matches else {}),
                     "revision": row["revision"],
                     "updated": row["touched"],
                     "shared": row["shared"],

@@ -553,6 +553,32 @@ class CreativeSpace(unittest.TestCase):
         self.draw.assert_called_once()
         self.assertEqual(self.post("plans", {})["projects"][0]["art"], req["token"])
 
+    def test_search_returns_only_visible_matching_deliveries_in_this_space(self):
+        plan = self.plan()
+        req = self.request(plan)
+        self.post("generate", req)
+        self.assertEqual(self.wait(req)["state"], "done")
+        find = {"query": "街边店铺", "includeIdeas": True}
+        self.assertFalse(self.post("plans", {**find, "includeIdeas": False})["projects"])
+        self.post("plans", {**find, "includeIdeas": 1}, 400)
+        self.assertFalse(self.post("plans", find, browser=self.b)["projects"])
+        self.assertFalse(self.post("plans", {**find, "query": PHOTO})["projects"])
+        self.assertFalse(self.post("plans", {**find, "query": "读者看到钥匙"})["projects"])
+        self.assertNotIn("ideaMatch", self.post("plans", {})["projects"][0])
+        row = self.post("plans", find)["projects"][0]
+        self.assertEqual(row["id"], plan["id"])
+        hit = row["ideaMatch"]
+        self.assertEqual(hit["token"], req["token"])
+        self.assertEqual(hit["number"], 2)
+        self.assertEqual(hit["term"], find["query"])
+        self.assertEqual(hit["field"], "画面")
+        self.assertNotIn(plan["intro"], pack(row))
+        self.assertNotIn("帆布袋", pack(row))
+        self.assertFalse(self.post("plans", {**find, "offset": 1})["projects"])
+        self.post("archive", {**plan, "archived": True})
+        self.assertFalse(self.post("plans", find)["projects"])
+        self.assertEqual(self.post("plans", {**find, "archived": True})["projects"][0]["ideaMatch"], hit)
+
     def test_continue_starts_from_last_request_and_does_not_bump_revision(self):
         old = self.plan(picture="桌上的钥匙")
         image = self.request(old)

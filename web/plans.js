@@ -42,8 +42,9 @@ export function leavePlans() {
 }
 
 function searchBox(id, value = '', hidden = false) {
+  const hint = id === 'plans-query' ? '搜方案、草稿、文案或画面' : '搜索方案和草稿'
   return `<div class="search-box" ${hidden ? 'hidden' : ''}>${icon('search', 20)}
-    <input id="${id}" maxlength="200" type="search" placeholder="搜索方案和草稿" value="${e(value)}" aria-label="搜索方案和草稿"></div>`
+    <input id="${id}" maxlength="200" type="search" placeholder="${hint}" value="${e(value)}" aria-label="${hint}"></div>`
 }
 
 function onSearch(field, change) {
@@ -170,6 +171,14 @@ function showDrafts(rows) {
       .join('')}`
     : ''
 }
+function foundIdea(p) {
+  const hit = p.ideaMatch
+  if (!hit) return ''
+  return `<a class="idea-match" href="#journey/${p.id}/${hit.token}/${hit.number}">
+    <span>方向 ${hit.number} · ${e(hit.field)} ${icon('right', 14)}</span>
+    <small>${e(hit.before)}<mark>${e(hit.term)}</mark>${e(hit.after)}</small>
+  </a>`
+}
 function card(p) {
   const local = readDraft(p.id)
   const current = local && !p.archived && local.revision === p.revision ? local : null
@@ -189,6 +198,7 @@ function card(p) {
       <div class="plan-cover" ${current ? '' : `data-progress-cover="${p.id}"`}>${photo ? `<img loading="lazy" src="${e(photo)}" alt="">` : cover ? media(cover) : icon('plan', 32)}</div>
       <div class="plan-line"><span ${local ? '' : `data-progress="${p.id}"`}>${status}</span>${shared}<small>${stamp(current?.touched || p.updated)}</small></div>
       <h3>${e(subject)}</h3>${note ? `<p>${e(note)}</p>` : ''}</a>
+    ${foundIdea(p)}
     <footer><span>${current?.images.length ?? p.images} 张参考 · ${current?.methods.length ?? p.methods} 种方法</span>
       <button class="subtle" data-act="archive" data-key="${p.id}">${icon(archived ? 'back' : 'archive', 15)}${archived ? '恢复' : '归档'}</button></footer></article>`
 }
@@ -210,7 +220,7 @@ async function fetchPlans(append = false, target = 0) {
   try {
     // 从编辑器返回时取回之前读到的位置，再一次绘制，避免列表先缩短后变长。
     do {
-      data = await api('plans', { query, archived, offset: batch.length })
+      data = await api('plans', { query, archived, includeIdeas: true, offset: batch.length })
       if (request !== seq || !$('#plan-list')) return
       batch.push(...data.projects)
     } while (data.more && data.projects.length && batch.length < target)
