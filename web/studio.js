@@ -21,7 +21,7 @@ import {
 } from './ui.js'
 import { renamePage } from './navigation.js'
 import { active, sameBrief, confirmCreation, requestRun } from './writing.js'
-import { materialFields, bindMaterials, reloadProducts } from './materials.js'
+import { materialFields, bindMaterials, reloadProducts, focusIntroduction } from './materials.js'
 import { paintForm, artThumb, phases } from './artwork.js'
 import { methodField } from './methods.js'
 import { pickImages, combine, limits } from './picker.js'
@@ -384,6 +384,15 @@ function editor() {
   renderProgress()
   scheduleTips()
 }
+export function supplement(id, token, questions) {
+  if (record?.id !== id || state.view !== 'plan' || record.archived || panel.open) return
+  if (dirty || !record.runs.some((run) => run.token === token && run.matches)) {
+    toast('当前资料已有修改，请先核对方案。')
+    return
+  }
+  focusIntroduction($('#editor'), questions)
+}
+
 export function leaveWorkspace() {
   leavePlans()
   slot = edit = null

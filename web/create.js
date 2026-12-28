@@ -344,7 +344,7 @@ export async function startAction(button) {
   form.scrollIntoView({ block: 'nearest' })
 }
 
-export async function useExample(book, isCurrent) {
+export async function useExample(book, isCurrent, openStart) {
   let fields = { topic: examples[1] }
   if (!book) {
     const image = await fetch('/api/example/product-full.webp')
@@ -364,5 +364,6 @@ export async function useExample(book, isCurrent) {
     toast('之前的输入已保留在「我的方案」的草稿中')
   }
   cache({ ...seed, ratio: '3:4', ...fields })
+  if (openStart) return openStart()
   location.hash = 'create'
 }

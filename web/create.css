@@ -1165,3 +1165,28 @@ body[data-view='create'] .brand {
     font-size: 11px;
   }
 }
+
+.pending-facts {
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--light);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.pending-facts b {
+  color: var(--accent-ink);
+}
+.pending-facts ul {
+  margin: 5px 0;
+  padding-left: 19px;
+}
+.pending-facts span {
+  font-size: 13px;
+  color: #515d78;
+}
+.pending-facts button {
+  min-height: 34px;
+}

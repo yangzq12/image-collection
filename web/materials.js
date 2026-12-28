@@ -193,6 +193,32 @@ export function reloadProducts(form) {
   for (const btn of $$('.inspect-product', form)) retryPreview(btn)
 }
 
+// 提醒与用户输入分开。清单只显示在当前页，不写入草稿，也不作为事实发送。
+export function focusIntroduction(form, questions) {
+  if (!form || !form.isConnected || panel.open || !questions.length) return
+  const intro = $('#intro', form)
+  const field = $('#description', intro)
+  if (intro.hidden) $('.add-intro', form).click()
+  const notice = document.createElement('aside')
+  notice.className = 'pending-facts'
+  notice.id = 'pending-facts'
+  notice.innerHTML = `<b>上次提到的待确认项</b><ul>${questions.map((q) => `<li>${e(q)}</li>`).join('')}</ul>
+    <span>在介绍里补充你能确认的信息即可。</span>`
+  intro.prepend(notice)
+  field.setAttribute('aria-describedby', notice.id)
+  field.focus({ preventScroll: true })
+  field.setSelectionRange(field.value.length, field.value.length)
+  field.scrollIntoView({ block: 'center', behavior: 'instant' })
+  form.elements.topic.addEventListener(
+    'input',
+    () => {
+      notice.remove()
+      field.removeAttribute('aria-describedby')
+    },
+    { once: true },
+  )
+}
+
 export function bindMaterials(container, data, commit) {
   const holder = $('.materials', container),
     files = $('.products-input', holder),

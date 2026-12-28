@@ -39,7 +39,7 @@ module.exports = async function inspection(browser, host, { uploads = false } = 
       const bad = await p.evaluate(async () => {
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
         const list = document.querySelectorAll(
-          'html,.bar,.journey-panel,.journey-title,.directions,.journey-toolbar,.node-walk,.case-wrap,.case-origin b,.diagram,.net-post,.net-posts,.inspect-controls,.art-compare,.result-sheet,.art-caption,.node-detail,.process-head,dialog[open],dialog[open] .idea-column,.proposal-paper,.proposal-tools,.paper-notes',
+          'html,.bar,.journey-panel,.journey-title,.pending-facts,.brief-strip,.directions,.journey-toolbar,.node-walk,.case-wrap,.case-origin b,.diagram,.net-post,.net-posts,.inspect-controls,.art-compare,.result-sheet,.art-caption,.node-detail,.process-head,dialog[open],dialog[open] .idea-column,.proposal-paper,.proposal-tools,.paper-notes',
         )
         const issues = [...list]
           .filter((x) => x.clientWidth > 0 && x.scrollWidth > x.clientWidth + 2)
@@ -101,6 +101,25 @@ module.exports = async function inspection(browser, host, { uploads = false } = 
       await open('.method-evidence .evidence-photos button')
       assert.match(await p.innerText('.method-evidence'), /方法例证/)
       await dimensions('方法例证', [320, 390, 560, 768, 1024])
+      await act('journey-brief')
+      assert.match(await p.innerText('.brief-summary'), /活动具体日期/)
+      await dimensions('需求与待确认事项', [320, 390, 768])
+      await click('.brief-summary [data-act=journey-supplement]')
+      await open('#start-form .pending-facts')
+      assert.match(await p.inputValue('#request'), /旧书交换会/)
+      assert.equal(await p.inputValue('#description'), '')
+      assert.equal(await p.evaluate(() => document.activeElement.id), 'description')
+      assert.equal(await p.getAttribute('#description', 'aria-describedby'), 'pending-facts')
+      await dimensions('按清单补充资料', [320, 390, 768, 1280])
+      await p.fill('#description', '周六下午两点，在图书馆')
+      await p.fill('#request', '这次换个题目')
+      assert.equal(await p.locator('.pending-facts').count(), 0)
+      assert.equal(await p.getAttribute('#description', 'aria-describedby'), null)
+      await click('.manual-link')
+      await open('#editor')
+      assert.equal(await p.inputValue('#description'), '周六下午两点，在图书馆')
+      await p.goto(host + '/#example/book')
+      await open('.diagram')
       await click('.switch-link')
       await p.waitForFunction(
         () =>

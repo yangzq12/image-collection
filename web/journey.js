@@ -21,7 +21,7 @@ import { active, sameBrief, rememberChoice, confirmCreation, requestRun } from '
 import { entry, nameOf, readDraft, displayTopic } from './drafts.js'
 import { here, remember } from './navigation.js'
 import { originalPhotos, position, network, connect, disconnect } from './network.js'
-import { inspectPhoto } from './materials.js'
+import { inspectPhoto, focusIntroduction } from './materials.js'
 import { enlarge, findArt, paintForm, phases, pictureFrame, proofCard, productionNotes } from './artwork.js'
 import { useExample } from './create.js'
 import { previewProposal } from './proposal.js'
@@ -74,6 +74,11 @@ const fmt = (t) =>
     hour12: false,
   })
 
+function supplementButton(m) {
+  if (!m.job?.network.intake?.unknown?.length) return ''
+  if (!m.demo && (!editable(m) || waiting(m) || readDraft(m.record.id))) return ''
+  return `<button type="button" class="text-link" data-act="journey-supplement">${m.demo ? '用示例试填' : '补充资料'} ${icon('right', 14)}</button>`
+}
 function header(m) {
   const { job: j, record: p, demo } = m
   const run = j?.token || 'manual'
@@ -83,6 +88,7 @@ function header(m) {
   ])
   if (manual(m).length) views.unshift(['manual', '手稿成图'])
   const materials = j?.materials || m.art?.manual || p
+  const missing = j?.network.intake?.unknown?.length
   return `<div class="journey-toolbar">
     <a class="subtle" href="${demo ? '#create' : '#plans'}">${icon('back', 16)}${demo ? '开始创作' : '我的方案'}</a>
     ${views.length > 1 ? `<select aria-label="切换创作记录" id="run-history">${options(views, run)}</select>` : ''}
@@ -107,7 +113,7 @@ function header(m) {
         .filter(Boolean)
         .map((v) => `<span>${e(v)}</span>`)
         .join('')}
-      ${j ? '<button type="button" class="text-link" data-act="journey-brief">查看需求</button>' : ''}
+      ${j ? `<button type="button" class="text-link" data-act="journey-brief">查看需求${missing ? ' · ' + missing + ' 项待确认' : ''}</button>` : ''}
       ${j?.state === 'done' ? `<button type="button" class="text-link jump-process" data-act="journey-process">${demo ? '看方案与成图' : '看创作过程'} ${icon('down', 15)}</button>` : ''}
     </div>
   </header>
@@ -322,7 +328,7 @@ function present(m) {
   const expanded = new Set($$('details[open]', main).map((el) => el.className))
   const later = m.demo || (j && j.state !== 'done')
   const result = outcome(m)
-  const networkBlock = j ? network(m) : ''
+  const networkBlock = j ? network(m, supplementButton(m)) : ''
   const announcement = active(j)
     ? descriptions[j.stage]?.[0] || '创作中'
     : withImage(m)
@@ -512,11 +518,18 @@ function change(m, act, btn) {
 }
 function showBrief(m) {
   const j = m.job,
+    fill = supplementButton(m),
     fields = j.materials,
     focus = j.focus.map((k) => state.named.get(k)?.name).filter(Boolean)
   show(`<div class="dialog-bar"><h2 id="panel-name">这次的需求</h2>${panelClose}</div>
     <div class="form-pad brief-summary"><p>${e(j.topic)}</p>${originalPhotos(fields.products)}
     ${fields.intro ? `<p>${e(fields.intro)}</p>` : ''}
+    ${
+      j.network.intake?.unknown?.length
+        ? `<div class="pending-facts"><b>待确认</b>
+      <ul>${j.network.intake.unknown.map((q) => `<li>${e(q)}</li>`).join('')}</ul>${fill}</div>`
+        : ''
+    }
     ${
       fields.iteration
         ? `<div><strong>本轮画面偏好</strong>
@@ -528,7 +541,9 @@ function showBrief(m) {
     ${
       m.demo
         ? '<small>示例中的品牌、产品或活动均为演示素材。</small>'
-        : `<a href="#plan/${m.record.id}" class="text-link">编辑当前方案 ${icon('right', 16)}</a>`
+        : fill
+          ? ''
+          : `<a href="#plan/${m.record.id}" class="text-link">${m.record.archived ? '查看原稿' : '编辑当前方案'} ${icon('right', 16)}</a>`
     }</div>`)
 }
 async function adopt(m, number) {
@@ -563,6 +578,23 @@ export async function action(btn, navigate) {
     return
   }
   if (act === 'journey-brief') return showBrief(m)
+  if (act === 'journey-supplement' && supplementButton(m)) {
+    const questions = j.network.intake.unknown
+    if (panel.open) close()
+    if (m.demo)
+      return useExample(
+        m.book,
+        () => current === m,
+        async () => {
+          await navigate('create')
+          focusIntroduction($('#start-form'), questions)
+        },
+      )
+    await navigate('plan/' + p.id)
+    const studio = await import('./studio.js')
+    studio.supplement(p.id, j.token, questions)
+    return
+  }
   if (act === 'journey-process') return lookAt(m.demo ? '.result-sheet' : '.process')
   if (act === 'journey-map') {
     $('.net-post[aria-pressed=true]')?.focus({ preventScroll: true })

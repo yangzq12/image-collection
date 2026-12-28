@@ -192,7 +192,7 @@ export function confirmCreation(draft, retry, again) {
     again && ready
       ? `<label>想保留或改变什么？<span class="muted">（选填）</span>
     <textarea name="adjustment" rows="3" maxlength="400" placeholder="比如，保留主角，换个轻松的场景，不用口号">${e(again.job.materials.iteration?.adjustment || '')}</textarea>
-    <small>只影响这轮。留空也会尝试新画面。</small></label>`
+    <small>留空也会尝试新画面。要改价格、日期等信息，请先编辑方案里的介绍。</small></label>`
       : ''
   const source = again ? `data-source="${e(again.job.token)}" data-number="${again.number}"` : ''
   show(`<div class="dialog-bar"><h2 id="panel-name">${heading}</h2>${panelClose}</div>

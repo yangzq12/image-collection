@@ -302,7 +302,7 @@ function build(model) {
   return { columns, edges, byId, assigned, paths, order, plain }
 }
 
-function detail(model, data, node) {
+function detail(model, data, node, supplement) {
   const { job, selected } = model
   const art = node.art || model.art
   const net = job.network
@@ -324,6 +324,7 @@ function detail(model, data, node) {
         ? list('从照片中认出', q.visible) +
           list('你提供的信息', q.facts) +
           list('仍待确认', q.unknown) +
+          supplement +
           word('可先尝试', q.direction)
         : word('这一步', '把已有信息、照片中能看到的细节和暂时不能确认的内容分开。'))
     )
@@ -481,7 +482,7 @@ function walkthrough(model, data, node) {
   </div>`
 }
 
-export function network(model) {
+export function network(model, supplement = '') {
   const data = build(model)
   const selected =
     data.byId.get(data.plain && model.focus === 'X' ? 'E5' : model.focus) || defaultNode(model, data)
@@ -520,7 +521,7 @@ export function network(model) {
   const elapsed =
     call?.finished && call.started ? Math.max(1, Math.round((call.finished - call.started) / 1000)) : 0
   const remaining = selected.col === 1 || selected.col === 3 || selected.col === 4
-  const explanation = detail(model, data, selected)
+  const explanation = detail(model, data, selected, supplement)
   const finished = model.job.state === 'done' && model.job.result?.ideas.length
   const peek =
     finished &&
