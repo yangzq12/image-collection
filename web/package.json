@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "test": "node test-ui.cjs",
+    "test:writing": "cd .. && .venv/bin/python -IB web/test_writing.py",
     "test:text": "node test-ui.cjs --text",
     "test:live": "node test-ui.cjs --live"
   },

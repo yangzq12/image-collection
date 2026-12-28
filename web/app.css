@@ -1798,6 +1798,25 @@ label.ratio {
   color: #ad4416;
   overflow-wrap: anywhere;
 }
+.writing-topic {
+  padding: 12px 15px;
+  border-left: 3px solid var(--accent);
+  background: #f5f7ff;
+  max-height: 25vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.brief-data {
+  display: block;
+  margin: 6px 0;
+  line-height: 1.65;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.run > button {
+  flex-shrink: 0;
+}
 .payment,
 .warning {
   background: #fff4e5;

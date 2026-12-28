@@ -128,7 +128,5 @@ def proof(topic, idea, ratio, previous_line):
     values = fields(idea)
     notes = _titles(previous_line, values) + _dimensions(ratio, topic, values)
     draft = with_checks({"topic": topic, "ideas": [idea]})["preflight"]["drafts"][0]
-    prompt = rendering(topic, idea)
-    if ratio:
-        prompt = "成图画幅　" + ratio + "。\n" + prompt
+    prompt = rendering(topic, idea, ratio)
     return {"prompt": prompt, "notes": notes + draft["notes"]}

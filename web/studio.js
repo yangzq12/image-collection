@@ -22,6 +22,7 @@ import {
   unique,
 } from './ui.js'
 import { renamePage } from './navigation.js'
+import { sameBrief, payment, preference, showResults } from './writing.js'
 import { methodField } from './methods.js'
 import { pickImages, combine, limits } from './picker.js'
 import {
@@ -474,6 +475,7 @@ async function saveDraft() {
       throw new Error('上一次内容已保存。刚才的修改仍在草稿里。')
     }
     draft = { ...saved }
+    renderProgress()
     return record
   } catch (err) {
     if (err.status === 409 && revision === page && slot === key) {
@@ -547,15 +549,6 @@ function selector() {
   })
 }
 
-function preference() {
-  const counts = { steady: 0, fresh: 0 }
-  if (!read('adapt', true)) return counts
-  for (const value of Object.values(read('choices', {}))) {
-    if (value === '稳') counts.steady++
-    if (value === '奇') counts.fresh++
-  }
-  return counts
-}
 function renderProgress() {
   clearTimeout(pollTimer)
   const el = $('#progress')
@@ -567,16 +560,19 @@ function renderProgress() {
     .map((job) => {
       const use = record.adoption?.token === job.token
       const clickable = job.state === 'done'
+      const outdated = !sameBrief(record, job)
       return `<div class="run" data-token="${job.token}">
        <div><b>${e(labels[job.state] || job.state)}${active(job) ? ' · ' + e(job.phase) : clickable ? ' · ' + job.count + ' 稿' : ''}</b>
-         <small>${use ? '已采用 · ' : ''}${stamp(job.created * 1000)}</small>
+         <small>${use ? '已采用 · ' : ''}${outdated ? '旧需求 · ' : ''}${stamp(job.created * 1000)}</small>
          ${job.error ? `<small class="error">${e(job.error)}</small>` : ''}</div>
        ${
          clickable
            ? `<button type="button" class="text-link" data-act="read-run" data-key="${job.token}">查看方案 ${icon('right', 15)}</button>`
            : active(job)
              ? `<button class="subtle" type="button" data-act="stop" data-key="${job.token}" ${job.state === 'stopping' ? 'disabled' : ''}>停止写作</button>`
-             : `<button class="text-link" type="button" data-act="retry" data-key="${job.token}">继续写作</button>`
+             : outdated
+               ? '<small>原任务已停</small>'
+               : `<button class="text-link" type="button" data-act="retry" data-key="${job.token}">继续写作</button>`
        }
      </div>`
     })
@@ -601,41 +597,26 @@ function renderProgress() {
 }
 async function confirmPaid(token) {
   validateDraft()
+  const page = revision
   await refresh()
+  if (page !== revision || panel.open) return
   if (record?.runs?.some(active)) throw new Error('这份方案正在写作，请先查看进度')
-  const b = state.info.budget
-  const balance = b ? Math.max(0, b.limit - b.spent - b.reserved) : 0
-  const offer = state.info.paid
-  show(`<div class="dialog-bar"><h2 id="panel-name">${offer ? '确认付费写作' : '自动写作暂不可用'}</h2>${panelClose}</div>
-    <form class="form-pad" id="paid-form">
-      <p class="prose">${offer ? '将保存当前方案，并把需求和相关方法的文字交给 97API 的 gpt-6.1-sol。过程中会分次计费，不上传图片，不自动生图。' : '请检查服务端的模型配置和写作额度。你仍可以手动编辑和导出方案。'}</p>
-      ${b ? `<div class="payment"><b>本站可用额度约 $${balance.toFixed(4)}</b><p>上限 $${b.limit.toFixed(2)}，已用 $${b.spent.toFixed(4)}，预留 $${b.reserved.toFixed(4)}。按记录估算，剩余额度不足时会停止。</p></div>` : ''}
-      ${
-        offer && !token
-          ? `<label>期望稿数<select name="n">${options(
-              [
-                ['1', '1 稿'],
-                ['2', '2 稿'],
-                ['3', '3 稿'],
-              ],
-              '3',
-            )}</select></label><p class="muted">只交付通过审题、盲读和核对的画面，可能少于期望稿数。</p>`
-          : ''
-      }
-      ${offer && !token ? '<label class="pref"><input type="checkbox" name="adapt" ' + (read('adapt', true) ? 'checked' : '') + '>参考本机之前的采纳偏好</label>' : ''}
-      <input type="hidden" name="token" value="${e(token || '')}">
-      <div class="dialog-foot">
-        <button type="button" data-act="close" class="btn plain">返回编辑</button>
-        ${offer ? `<button type="submit" class="btn accent">${token ? '确认付费继续' : '确认付费写作'}</button>` : ''}
-      </div>
-    </form>`)
+  if (
+    token &&
+    !sameBrief(
+      draft,
+      record?.runs.find((job) => job.token === token),
+    )
+  )
+    throw new Error('需求、方法或画幅已变化，不能继续原任务')
+  payment(draft, token)
 }
 async function sendPaid(form) {
+  const page = revision
   const data = new FormData(form)
   const p = dirty || !record ? await saveDraft() : record
-  if (!p) return
+  if (!p || !form.isConnected || !panel.open || page !== revision) return
   const retry = data.get('token')
-  if (!retry) persist('adapt', data.has('adapt'))
   if (!form.dataset.token) form.dataset.token = unique()
   const task = await api(retry ? 'job' : 'generate', {
     ...entry(p),
@@ -643,66 +624,27 @@ async function sendPaid(form) {
     token: retry || form.dataset.token,
     ...(retry
       ? { action: 'retry' }
-      : { n: Number(data.get('n')), profile: preference(), previous: p.runs[0]?.token }),
+      : { n: Number(data.get('n')), profile: preference(form), previous: p.runs[0]?.token }),
   })
-  if (record?.id !== p.id) return
+  if (record?.id !== p.id || page !== revision) return
   const existing = record.runs.find((r) => r.token === task.token)
   if (existing) Object.assign(existing, { phase: task.stage, state: task.state, error: task.error })
   else record.runs.unshift({ ...task, phase: task.stage })
   renderProgress()
-  close()
+  if (form.isConnected) close()
   toast('写作已开始，可离开后在创作空间查看')
-}
-function output(job) {
-  activeRun = job
-  const result = job.result
-  if (!result) throw new Error('任务尚未完成')
-  const detail = result.review
-  const ideas = new Map(result.ideas.map((idea) => [Number(idea['编号'].split('-').pop()), idea]))
-  const same = draft.topic.trim().replace(/\s+/g, ' ') === result.topic
-  show(
-    `<div class="dialog-bar"><h2 id="panel-name">交付方案 · ${ideas.size} 稿</h2>${panelClose}</div>
-    <div class="export-body">
-    <p class="prose">${e(result.topic)}</p>
-    ${!same ? '<div class="warning">需求已有变化，当前只能查看原稿。</div>' : ''}
-    ${detail.order
-      .map((rank, i) => {
-        const item = ideas.get(rank.no),
-          c = item['创意']
-        const chosen = result.ratings[item['编号']]
-        const slots = [...Object.values(item['元素']), ...Object.values(item['表现'])]
-        const reader = detail.readings.filter((r) => r.no === rank.no).at(-1)
-        return `<article class="result">
-          <h3>${i === 0 ? '推荐稿' : '备选稿 ' + (i + 1)} ${chosen ? '· 已采用' : ''}</h3>
-          ${c['主要的一句字'] ? `<h2>${e(c['主要的一句字'])}</h2>` : ''}
-          <p class="prose">${e(c['画面'])}</p>
-          ${slots.map((s) => `<p><b>${e(s['岗位'])}</b>&emsp;${e(s['决定'])}</p>`).join('')}
-          <details class="evidence"><summary>设计理由与盲读 ${icon('down', 15)}</summary>
-            <p>${e(c['靠的真相'])}</p><p>${e(rank.craft)} ${e(rank.interest)} ${e(rank.difference)}</p>
-            <p>读者理解&emsp;${e(reader?.reader.message)}</p>
-            ${detail.edits[rank.no] ? `<p>修改&emsp;${e(detail.edits[rank.no])}</p>` : ''}
-            ${item['发布前核对'] ? `<p>制作前核对&emsp;${e(item['发布前核对'])}</p>` : ''}
-          </details>
-          <div class="result-actions"><button class="subtle" data-act="copy-idea" data-key="${rank.no}">${icon('copy', 16)} 复制说明</button>
-          ${same || chosen ? `<button class="btn ${chosen ? 'plain' : 'accent'}" data-act="adopt" data-key="${chosen ? 0 : rank.no}">${chosen ? '撤销采用' : '采用这一稿'}</button>` : ''}</div>
-       </article>`
-      })
-      .join('')}
-    ${result.dropped.length ? `<div class="warning"><b>未交稿的原因</b>${result.dropped.map((d) => `<p>${e(d.reason)}</p>`).join('')}</div>` : ''}
-    <p class="muted">采用后会把这一稿填入当前方案并保存。撤销只取消采纳记录，保留手边文字。</p>
-    </div>`,
-    'method-detail',
-  )
 }
 async function adopt(number) {
   const p = record,
+    page = revision,
     token = activeRun.token
+  if (dirty || !p || (number && !sameBrief(draft, activeRun))) throw new Error('内容已变化，请先保存再查看交稿')
   const result = await api('adopt', { ...entry(p), token, number })
   const pref = read('choices', {})
   if (result.choice.preference) pref[token] = result.choice.preference
   else delete pref[token]
   persist('choices', pref)
-  if (record?.id !== p.id) return
+  if (record?.id !== p.id || page !== revision || dirty) return
   record = result.project
   draft = { ...record }
   dirty = false
@@ -714,8 +656,12 @@ async function adopt(number) {
 }
 async function readRun(key) {
   if (dirty) throw new Error('请先保存编辑内容，再查看交稿')
+  const page = revision,
+    current = record
   const job = await api('job', { id: record.id, token: key, action: 'status' })
-  output(job)
+  if (page !== revision || current !== record || dirty || panel.open) return
+  activeRun = job
+  showResults(draft, job)
 }
 export async function planSubmit(form) {
   if (form.id === 'paid-form') return sendPaid(form)
@@ -819,7 +765,9 @@ export async function planAction(btn) {
     case 'retry':
       return confirmPaid(key)
     case 'stop': {
+      const page = revision
       const r = await api('job', { id: record.id, token: key, action: 'stop' })
+      if (page !== revision || !record) return
       const j = record.runs.find((v) => v.token === key)
       if (j) {
         j.state = r.state
@@ -842,7 +790,7 @@ export async function planAction(btn) {
     case 'confirm-adopt':
       return adopt(Number(key))
     case 'back-results':
-      return output(activeRun)
+      return showResults(draft, activeRun)
     default:
       return listAction(btn.dataset)
   }

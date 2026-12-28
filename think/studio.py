@@ -160,6 +160,8 @@ class Studio:
             runs = self.db.rows(
                 """SELECT j.token, j.state, j.sid, j.created, j.error, s.phase,
                           json_extract(s.body,'$.topic') AS topic,
+                          json_extract(s.body,'$.ratio') AS ratio,
+                          json_extract(s.body,'$.focus') AS focus,
                           json_array_length(s.body,'$.paths') AS count
                           FROM project_runs r JOIN jobs j USING(token) JOIN sessions s ON j.sid=s.sid
                           WHERE r.project=? ORDER BY j.created DESC,j.rowid DESC""",
@@ -168,7 +170,7 @@ class Studio:
             link = self.db.first("SELECT key,revision FROM shared_plans WHERE project=?", (key,))
             return {
                 **self._public(data),
-                "runs": [dict(r) for r in runs],
+                "runs": [{**dict(r), "focus": json.loads(r["focus"] or "[]")} for r in runs],
                 "share": dict(link) if link else None,
             }
 
@@ -351,7 +353,12 @@ class Studio:
                     raise Busy("方案已有新的写作记录，请刷新查看交稿或进度")
             self._available(record["id"], token)
             job = self.rt.start(
-                record["topic"], n, token, profile=body.get("profile"), focus=record["methods"]
+                record["topic"],
+                n,
+                token,
+                profile=body.get("profile"),
+                focus=record["methods"],
+                ratio=record["ratio"],
             )
             if not existing:
                 self.db.rows(
@@ -362,6 +369,16 @@ class Studio:
     def _available(self, project, token):
         if any(r["state"] in ACTIVE and r["token"] != token for r in self._runs(project)):
             raise Busy("这个方案已有任务正在写作")
+
+    @staticmethod
+    def _check_brief(record, run):
+        original = json.loads(run["original"])
+        if (
+            original["topic"].split() != record["topic"].split()
+            or original["methods"] != record["methods"]
+            or original["ratio"] != record["ratio"]
+        ):
+            raise Busy("需求、方法或画幅已变化，请先核对原稿，或按新内容写作")
 
     def control(self, body):
         token = body.get("token")
@@ -374,9 +391,7 @@ class Studio:
         if op == "retry" and body.get("paid") is True:
             with self.db.transaction():
                 current = self._check(body)
-                original = json.loads(row["original"])
-                if current["topic"] != original["topic"] or current["methods"] != original["methods"]:
-                    raise Busy("需求或方法已有修改，请按新内容重新生成")
+                self._check_brief(current, row)
                 self._available(current["id"], token)
                 return self.rt.retry(token)
         raise ValueError("请检查任务操作和付费确认")
@@ -391,8 +406,7 @@ class Studio:
                 raise Busy("请等待交稿")
             result = self.rt.step(run["sid"])
             if number:
-                if json.loads(run["original"])["topic"].split() != record["topic"].split():
-                    raise Busy("原始需求已经改变，不能直接替换当前画面")
+                self._check_brief(record, run)
                 adopted = proposal(result, number)
                 record.update(adopted)
                 record["adoption"] = {"token": token, "number": number}

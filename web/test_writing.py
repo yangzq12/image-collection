@@ -1,0 +1,101 @@
+"""用手写的步骤样本验收写作界面。只在临时库中运行，禁止连接模型服务。"""
+
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from unittest.mock import patch
+
+import uvicorn
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "think"))
+
+import llm
+from agent import current_studio
+from platform_server import create_app
+from runtime import Runtime
+from test_flow import fixture
+
+WEB = Path(__file__).resolve().parent
+
+
+class Example(Runtime):
+    """首个任务可以停止。重试仍使用同一组固定输入。"""
+
+    def __init__(self, database):
+        self.release = threading.Event()
+        self.written = []
+        super().__init__(database, writer=self.writer_sample)
+
+    def writer_sample(self, tasks):
+        if not self.release.wait(15):
+            raise ValueError("验收步骤未按时停止任务")
+        self.written.extend(tasks)
+        return fixture(tasks)
+
+    def stop(self, token):
+        response = super().stop(token)
+        self.release.set()
+        return response
+
+    def health(self):
+        return {**super().health(), "ready": True, "model": "offline-writing-example"}
+
+
+def main():
+    with (
+        tempfile.TemporaryDirectory() as folder,
+        patch.dict(
+            os.environ, {"THINK_DISABLE_PAID": "1", "API97_EXPERT_KEY": "", "UPLOAD_DIR": folder}
+        ),
+        patch.object(llm, "post", side_effect=AssertionError("外部接口不应收到请求")) as provider,
+        patch.object(llm, "LEDGER", Path(folder) / "empty.jsonl"),
+    ):
+        rt = Example(Path(folder) / "test.sqlite3")
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            addr = listener.getsockname()
+            app = create_app(current_studio(rt))
+            server = uvicorn.Server(
+                uvicorn.Config(
+                    app, log_level="warning", access_log=False, proxy_headers=False, ws="none"
+                )
+            )
+            worker = threading.Thread(target=server.run, kwargs={"sockets": [listener]})
+            worker.start()
+            try:
+                deadline = time.monotonic() + 12
+                while not server.started:
+                    if time.monotonic() > deadline or not worker.is_alive():
+                        raise RuntimeError("临时站点没有启动")
+                    time.sleep(0.05)
+                subprocess.run(
+                    ["node", str(WEB / "test-writing.cjs"), str(addr[1])],
+                    cwd=WEB,
+                    check=True,
+                    timeout=80,
+                )
+                provider.assert_not_called()
+                if not rt.written or llm.LEDGER.exists() and llm.LEDGER.stat().st_size:
+                    raise AssertionError("样本或费用记录不符")
+                for task in rt.written:
+                    text = task["input"]
+                    if task["stage"] == "盲读":
+                        assert "3:4" not in text and "写作检查" not in text
+                    elif task["stage"] in {"审题", "创意", "元素", "表现"}:
+                        assert "3:4" in text, task["stage"]
+                    assert "只留在我的手稿" not in text
+            finally:
+                rt.release.set()
+                server.should_exit = True
+                worker.join(6)
+                rt.close()
+
+
+if __name__ == "__main__":
+    main()

@@ -10,6 +10,7 @@ from pathlib import Path
 import jsonschema
 from net import LAYERS, Net, preference, topic_key
 from quality import added_claims, publication_check, rendering, too_close
+from revision import RATIOS
 from storage import pack
 
 RULES = Path(__file__).parent / "rules"
@@ -154,6 +155,13 @@ def normalize_item(row):
     return {**row, "item": raw}
 
 
+def brief(s):
+    topic = "题目　" + s["topic"]
+    if s.get("ratio"):
+        topic += "\n成图画幅　" + s["ratio"] + "（宽比高，仅用于构图，不印在画面上）"
+    return topic
+
+
 def task(tid, stage, rules, text, schema):
     return {"id": tid, "stage": stage, "rules": rules, "input": text, "schema": schema}
 
@@ -205,7 +213,7 @@ class Flow:
         r = s["read"]
         return "\n".join(
             [
-                f"题目　{s['topic']}",
+                brief(s),
                 "审题",
                 f"- 主角　{r['subject']}（{r['kind']}）",
                 f"- 用在哪　{r['use']}　给谁看　{r['audience']}",
@@ -255,7 +263,7 @@ class Flow:
                 rule("read").replace("{岗位表}", self.roster(ids))
                 + "\n对口分只用于排除零分。纯信息图走图形标注和构图版式，无需出主意。"
             )
-            return [task("read", stage, rules, f"题目　{s['topic']}", schema)]
+            return [task("read", stage, rules, brief(s), schema)]
         if stage == "创意":
             lower = pool["元素"] + pool["表现"]
             need = L(S(post=E(*lower), why=T), min(len(lower), 3))
@@ -323,8 +331,10 @@ class Flow:
             out.append(task(tid, stage, rules, "\n".join(parts), schema))
         return out
 
-    def open(self, topic, n=3, key=None, *, kind="step", profile=None, focus=()):
+    def open(self, topic, n=3, key=None, *, kind="step", profile=None, focus=(), ratio=""):
         topic = validate(topic, n, key)
+        if ratio not in RATIOS:
+            raise ValueError("请选择有效的画幅")
         with self.store.transaction():
             self.net.refresh()
             if (
@@ -341,6 +351,7 @@ class Flow:
                 "id": secrets.token_hex(16),
                 "kind": kind,
                 "topic": topic,
+                "ratio": ratio,
                 "key": key or topic_key(topic),
                 "n": n,
                 "stage": "审题",
@@ -601,13 +612,13 @@ class Flow:
                         **self._explain(a, x),
                     }
                 idea[layer] = slots
-            idea["制作说明"] = rendering(s["topic"], idea)
+            idea["制作说明"] = rendering(s["topic"], idea, s.get("ratio", ""))
             if re.search(r"二维码|扫码|QR\s*code", idea["制作说明"], re.IGNORECASE):
                 idea["发布前核对"] = (
                     idea["发布前核对"] + " 如需二维码，只保留位置。请发布方提供真实有效的码，"
                     "排版后用手机实际试扫。不可让生图模型代画可用的码。"
                 ).strip()
-                idea["制作说明"] = rendering(s["topic"], idea)
+                idea["制作说明"] = rendering(s["topic"], idea, s.get("ratio", ""))
             out.append(idea)
         return out
 
@@ -658,6 +669,7 @@ class Flow:
                 **row,
                 "read": s.get("read"),
                 "focus": s["focus"],
+                "ratio": s.get("ratio", ""),
                 "ideas": self.result(s),
                 "dropped": s["dropped"],
                 "trail": s.get("trail", []),
@@ -822,7 +834,7 @@ class Flow:
             rules = RANK + (
                 " 信息图重点看能否快速找对条件且不误操作，不鼓励花哨。" if s["read"]["plain"] else ""
             )
-            return [task("rank", stage, rules, "题目　" + s["topic"] + "\n稿件　" + pack(data), schema)]
+            return [task("rank", stage, rules, brief(s) + "\n稿件　" + pack(data), schema)]
         raise ValueError("未知创作阶段")
 
     @staticmethod

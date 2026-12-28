@@ -4,6 +4,7 @@ ui.js
 navigation.js
 picker.js
 studio.js
+writing.js
 delivery.js
 knowledge.js
 drafts.js

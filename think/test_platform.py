@@ -556,6 +556,28 @@ class Application(unittest.TestCase):
             request["revision"] = project["revision"]
         self.assertEqual(report(self.lib.net, "verify")["votes"], 0)
 
+    def test_brief_changes_preserve_previous_writing(self):
+        p = self.post("save", {"topic": "找钥匙活动", "ratio": "3:4", "methods": ["C02"]})
+        request = {"id": p["id"], "revision": p["revision"], "token": "7" * 32}
+        self.post("generate", {**request, "paid": True})
+        done = self.wait_job(request)
+        self.assertEqual(done["ratio"], "3:4")
+        self.assertEqual(done["result"]["topic"], p["topic"])
+        self.assertTrue(
+            all(i["制作说明"].startswith("成图画幅　3:4。") for i in done["result"]["ideas"])
+        )
+        p = self.post("adopt", {**request, "number": 1})["project"]
+        self.assertEqual(p["runs"][0]["focus"], ["C02"])
+        self.assertEqual(p["runs"][0]["ratio"], "3:4")
+        for values in [{"ratio": "1:1"}, {"ratio": "3:4", "methods": []}]:
+            p = self.post("save", {**p, **values})
+            request["revision"] = p["revision"]
+            self.post("adopt", {**request, "number": 2}, 409)
+        other = self.post("adopt", {**request, "number": 0})["project"]
+        self.assertNotIn("adoption", other)
+        self.assertEqual(other["picture"], p["picture"])
+        self.assertEqual(other["methods"], [])
+
     def test_stopped_job_can_retry(self):
         p = self.post("save", {"topic": "失物招领活动"})
         request = {"id": p["id"], "revision": 1, "token": "b" * 32}
@@ -582,6 +604,13 @@ class Application(unittest.TestCase):
                 resume.set()
             self.assertEqual(self.wait_job(request)["state"], "stopped")
         self.post("job", {**request, "action": "retry"}, 400)
+        for values in [{"ratio": "2:3"}, {"ratio": "", "methods": ["C02"]}]:
+            p = self.post("save", {**p, **values})
+            self.post(
+                "job", {**request, "revision": p["revision"], "action": "retry", "paid": True}, 409
+            )
+        p = self.post("save", {**p, "methods": []})
+        request["revision"] = p["revision"]
         self.post("job", {**request, "action": "retry", "paid": True})
         self.assertEqual(self.wait_job(request)["state"], "done")
         modified = self.post("save", {**p, "topic": "完全不同的需求"})

@@ -68,9 +68,16 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(method["cases"])
             self.assertIn("error", await call(client, "open_reference", key="../.env"))
             self.assertIn("error", await call(client, "think", topic="禁止付费", paid=True))
-            task = await call(client, "think", topic="找钥匙的社区海报", token="a" * 32)
-            self.assertEqual(task, await call(client, "think", topic="找钥匙的社区海报", token="a" * 32))
+            task = await call(client, "think", topic="找钥匙的社区海报", token="a" * 32, ratio="3:4")
+            self.assertEqual(
+                task, await call(client, "think", topic="找钥匙的社区海报", token="a" * 32, ratio="3:4")
+            )
             self.assertIn("error", await call(client, "think", topic="另一份需求", token="a" * 32))
+            self.assertIn(
+                "error",
+                await call(client, "think", topic="找钥匙的社区海报", token="a" * 32, ratio="1:1"),
+            )
+            self.assertIn("3:4", task["tasks"][0]["input"])
             sid = task["session"]
             for stage in ("审题", "创意", "盲读", "核对", "优选"):
                 self.assertEqual(task["stage"], stage)
@@ -78,6 +85,7 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
                 answers = json.dumps(fixture(task["tasks"]))
                 if stage == "盲读":
                     self.assertNotIn("topic", task)
+                    self.assertNotIn("3:4", json.dumps(task))
                     self.assertNotIn("社区海报", json.dumps(task, ensure_ascii=False))
                     stale = await call(
                         client, "think_step", session=sid, answers=answers, revision="审题-1"

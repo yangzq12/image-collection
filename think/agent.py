@@ -77,12 +77,18 @@ def agent(studio):
         steady: int = 0,
         fresh: int = 0,
         token: str = "",
+        ratio: str = "",
     ) -> str:
         """在同一套流程中按需求写 1–3 稿。默认免费返回当前步骤，后续使用 think_step。
         只有用户明确确认 paid=true 才能通过 97API gpt-6.1-sol 付费自动写作。只发送文字。
+        ratio 为宽高比，可留空，也可填 1:1、3:4、16:9 等站点画幅。
         methods 最多指定三种优先方法。可提供两类采纳次数。token 为 32 位小写十六进制幂等编号。"""
         try:
-            opts = {"profile": {"steady": steady, "fresh": fresh}, "focus": methods or []}
+            opts = {
+                "profile": {"steady": steady, "fresh": fresh},
+                "focus": methods or [],
+                "ratio": ratio,
+            }
             token = identifier(token) if token else secrets.token_hex(16)
             if not paid:
                 return pack(rt.guide(topic, n, token, **opts))

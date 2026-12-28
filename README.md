@@ -78,14 +78,14 @@ python3 -IB web/manage.py restart
 
 手动编辑、检查、导出、检索、提炼方法均不调用模型。若需要自动写作，可将 `.env.example` 复制为权限 `600` 的 `.env`，填写 `API97_EXPERT_KEY`。仅支持 97API 的 `gpt-6.1-sol`。启动前设置 `THINK_DISABLE_PAID=1` 可以关闭付费写作。
 
-网页在提交前显示预算和确认框。写作按步骤发送文字，单次任务可能产生多笔费用。内置上限按账本累计估算为 3 美元，实际费用以服务商为准。额度不足会中止。断线或用量未确认时保留预留额，不会自动重发。平台不启动本地模型，不自动生图。
+网页在提交前显示需求、画幅、优先方法和共享预算。默认选一稿，最多可选三稿。写作按步骤发送文字，单次任务可能产生多笔费用。内置上限按账本累计估算为 3 美元，实际费用以服务商为准。额度不足会中止。断线或用量未确认时保留预留额，不会自动重发。平台不启动本地模型，不自动生图。
 
 智能体可以从同一台机器连接 `http://127.0.0.1:3395/mcp`，也可以按需运行 `.venv/bin/python -IB think/agent.py` 使用标准输入输出。两者共用业务逻辑和数据。仅向可信的客户端开放工具，客户端可以读站内文字、记录采纳并保存方案。
 
 | 工具 | 作用 |
 | --- | --- |
 | `find_references`、`open_reference` | 按需求找图片和方法，或按编号打开文字依据 |
-| `think` | 默认返回分步任务。仅在用户明确授权后传 `paid=true` 自动写作 |
+| `think` | 默认返回分步任务，可传画幅参数 `ratio`。仅在用户明确授权后传 `paid=true` 自动写作 |
 | `think_step` | 读取或提交步骤。提交时带回 `session`、`revision` 和答案 JSON 字符串 `answers` |
 | `think_select` | 记录采纳的原始稿件编号，传 0 撤销 |
 | `save_plan` | 保存指定方案，返回可查看和另存的只读路径 |
@@ -105,7 +105,10 @@ npm ci --prefix web
 web/node_modules/.bin/playwright install chromium
 ./web/start.sh --staging
 npm --prefix web test
+npm --prefix web run test:writing
 ./web/stop.sh --staging
 ```
+
+`test:writing` 在临时目录和独立端口中用手写样本检查确认、取消、续写与选稿。它禁止请求模型服务，并检查临时账本无新增费用。
 
 对已上线且装有本机图库的服务，使用 `npm --prefix web run test:live`。它只在临时浏览器中操作，服务端仅做读取与预览。

@@ -135,24 +135,28 @@ class Runtime:
             raise Busy("写作任务较多，请稍后再试")
 
     @staticmethod
-    def options(profile, focus):
+    def options(profile, focus, ratio):
         if (
             not isinstance(focus, (tuple, list))
             or not all(isinstance(v, str) for v in focus)
             or len(focus) > 3
         ):
             raise ValueError("请选择至多三种方法")
-        return {"profile": preference(profile), "focus": list(dict.fromkeys(focus))}
+        return {"profile": preference(profile), "focus": list(dict.fromkeys(focus)), "ratio": ratio}
 
-    def start(self, topic, n=3, token=None, *, wait=False, profile=None, focus=()):
-        options = self.options(profile, focus)
+    def start(self, topic, n=3, token=None, *, wait=False, profile=None, focus=(), ratio=""):
+        options = self.options(profile, focus, ratio)
         topic = validate(topic, n)
         token = secrets.token_hex(16) if token is None else token
         with self.store.transaction():
             existing = self._check(token)
             if existing:
                 s = self.store.session(existing["sid"])
-                if s["topic"] != topic or s["n"] != n or any(s.get(k) != v for k, v in options.items()):
+                if (
+                    s["topic"] != topic
+                    or s["n"] != n
+                    or any(s.get(k, "") != v for k, v in options.items())
+                ):
                     raise Busy("本次标识已用于另一份需求")
                 return self.status(token)
             if self.store.first("SELECT 1 FROM guided WHERE token=?", (token,)):
@@ -203,9 +207,9 @@ class Runtime:
     def finished(self, s, result):
         return with_checks(result, s.get("previous", ()))
 
-    def guide(self, topic, n, token, *, profile=None, focus=()):
+    def guide(self, topic, n, token, *, profile=None, focus=(), ratio=""):
         """同一次点击或断线重发始终对应同一份分步稿，不启动自动写手。"""
-        options = self.options(profile, focus)
+        options = self.options(profile, focus, ratio)
         topic = validate(topic, n)
         if not isinstance(token, str) or not re.fullmatch("[a-f0-9]{32}", token):
             raise ValueError("请提供有效的分步写作标识")
@@ -215,7 +219,11 @@ class Runtime:
             old = self.store.first("SELECT sid FROM guided WHERE token=?", (token,))
             if old:
                 s = self.store.session(old["sid"])
-                if s["topic"] != topic or s["n"] != n or any(s.get(k) != v for k, v in options.items()):
+                if (
+                    s["topic"] != topic
+                    or s["n"] != n
+                    or any(s.get(k, "") != v for k, v in options.items())
+                ):
                     raise Busy("这次提交已用于另一份需求，请刷新后再试")
                 return self.sheet(s["id"])
             r = self.flow.open(topic, n, **options)
@@ -315,6 +323,8 @@ class Runtime:
                 "state": job["state"],
                 "stage": s["stage"],
                 "topic": s["topic"],
+                "ratio": s.get("ratio", ""),
+                "focus": s.get("focus", []),
                 "n": s["n"],
                 "created": job["created"],
                 "updated": job["updated"],

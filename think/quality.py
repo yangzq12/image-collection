@@ -63,7 +63,7 @@ def publication_check(read, confirm):
     return " ".join(notes)
 
 
-def rendering(topic, idea):
+def rendering(topic, idea, ratio=""):
     """将已确定的单条方案整理成可交付的文生图说明。只带题目和画面决定。"""
     core = idea["创意"]
     parts = [
@@ -82,4 +82,6 @@ def rendering(topic, idea):
     if not core["主要的一句字"] and "E4" not in idea["元素"]:
         parts.append("本图无需额外添加文案。")
     parts.append("只呈现已明确指定的文字。未给出的品牌、数据、认证、折扣和功效不得补造。")
+    if ratio:
+        parts.insert(0, "成图画幅　" + ratio + "。")
     return "\n".join(parts)
