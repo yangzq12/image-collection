@@ -492,10 +492,10 @@ async function saveDraft() {
     renderProgress()
     return record
   } catch (err) {
-    if (err.status === 409 && revision === page && slot === key) {
+    if ([404, 409].includes(err.status) && revision === page && slot === key) {
       picked = { tmp: payload(), slot, edit }
-      show(`<div class="dialog-bar"><h2 id="panel-name">方案已更新</h2>${panelClose}</div><div class="form-pad">
-        <p>当前文字仍保存在浏览器中。另存一份即可保留两边的内容。</p>
+      show(`<div class="dialog-bar"><h2 id="panel-name">${err.status === 404 ? '无法访问原方案' : '方案已更新'}</h2>${panelClose}</div><div class="form-pad">
+        <p>当前文字仍在这里。可以另存一份，原方案不会被更改。</p>
         <button class="btn accent" data-act="save-copy">另存一份</button></div>`)
     }
     throw err
@@ -513,17 +513,28 @@ async function exportDraft() {
   show(`<div class="dialog-bar"><h2 id="panel-name">正在检查…</h2>${panelClose}</div>`)
   const loading = panel.firstElementChild
   try {
-    const result = await api('preview', body)
+    let currentOnly = false
+    const result = await api('preview', body).catch((err) => {
+      if (!body.id || err.status !== 404 || mark !== revision || !loading.isConnected) throw err
+      currentOnly = true
+      return api('preview', content(body))
+    })
     if (mark !== revision || !loading.isConnected || !panel.open) return
     preview = result
-    showExport()
+    if (currentOnly) {
+      delivery(result, draft, { canShare: false })
+      toast('无法访问原方案，仅导出当前内容')
+    } else showExport()
   } catch (err) {
     if (loading.isConnected) close()
     throw err
   }
 }
 function showExport() {
-  delivery(preview, draft, record?.share, dirty || record?.share?.revision !== record?.revision)
+  delivery(preview, draft, {
+    link: record?.share,
+    changed: dirty || record?.share?.revision !== record?.revision,
+  })
 }
 async function changeSharing(publish) {
   const mark = revision

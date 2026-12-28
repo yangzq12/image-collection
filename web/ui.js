@@ -119,10 +119,11 @@ export function storageKeys(prefix) {
 }
 export function saved(kind) {
   const items = read('saved.' + kind, [])
-  return Array.isArray(items) ? [...new Set(items.filter((id) => typeof id === 'string' && id))] : []
+  return Array.isArray(items)
+    ? [...new Set(items.filter((id) => typeof id === 'string' && id && id.length <= 96))]
+    : []
 }
-export function heart(k, kind = 'image') {
-  const on = saved(kind).includes(k)
+export function heart(k, kind = 'image', on = saved(kind).includes(k)) {
   const label = on ? '取消收藏' : '收藏'
   return `<button type="button" class="heart icon" title="${label}" aria-label="${label}" aria-pressed="${on}" data-act="favorite" data-kind="${kind}" data-key="${escape(k)}">${icon('heart', 18)}</button>`
 }

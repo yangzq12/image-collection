@@ -102,7 +102,7 @@ function sharePanel(link, changed) {
   return `<section id="sharing" class="sharing" hidden>${controls}
     ${localAddress ? '<small>当前是本机地址。跨设备分享时，请从可访问的内网地址打开本站。</small>' : ''}</section>`
 }
-export function delivery(result, data, link, changed) {
+export function delivery(result, data, { link, changed, canShare = true }) {
   const attachments = sources(data)
   const heading = result.complete ? '制作说明' : '创作简报'
   show(
@@ -114,10 +114,10 @@ export function delivery(result, data, link, changed) {
       ${data.title ? `<h3 class="doc-title">${e(data.title)}</h3>` : ''}
       <pre class="prose">${e(result.instructions)}</pre>
       ${attachments ? `<div class="doc-sources">${attachments}<small>下载文本会附上站内链接。复制只包含上方说明。</small></div>` : ''}
-      ${sharePanel(link, changed)}
+      ${canShare ? sharePanel(link, changed) : ''}
     </div>
     <footer class="dialog-foot delivery-foot">
-      <button class="subtle" data-act="share-options" aria-controls="sharing" aria-expanded="false">${icon('link', 16)} ${link ? '已分享' : '分享'}</button>
+      ${canShare ? `<button class="subtle" data-act="share-options" aria-controls="sharing" aria-expanded="false">${icon('link', 16)} ${link ? '已分享' : '分享'}</button>` : ''}
       <button class="btn plain" data-act="copy">${icon('copy', 16)} 复制说明</button>
       <button class="btn accent" data-act="download">${icon('download', 16)} 下载文本</button>
     </footer>`,

@@ -177,6 +177,7 @@ function showDrafts(rows) {
 function card(p) {
   const local = readDraft(p.id)
   const current = local && !p.archived && local.revision === p.revision ? local : null
+  const cover = !current || current.images[0] === p.cover?.id ? p.cover : null
   const text = current || p
   const subject = nameOf(text)
   const note = text.title ? text.picture || text.topic : text.picture && text.topic ? text.picture : ''
@@ -186,7 +187,7 @@ function card(p) {
     : ''
   return `<article class="plan-card">
     <a href="#plan/${p.id}">
-      <div class="plan-cover">${p.cover ? media(p.cover) : icon('plan', 32)}</div>
+      <div class="plan-cover">${cover ? media(cover) : icon('plan', 32)}</div>
       <div class="plan-line"><span>${status}</span>${shared}<small>${stamp(current?.touched || p.updated)}</small></div>
       <h3>${e(subject)}</h3>${note ? `<p>${e(note)}</p>` : ''}</a>
     <footer><span>${current?.images.length ?? p.images} 张参考 · ${current?.methods.length ?? p.methods} 种方法</span>

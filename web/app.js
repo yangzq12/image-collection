@@ -310,7 +310,7 @@ function highlight(text, terms) {
     .map((part, i) => (i % 2 ? `<mark>${e(part)}</mark>` : e(part)))
     .join('')
 }
-function imageCard(p, index) {
+function imageCard(p, index, favorites) {
   const label = p.note?.tags || wayLabel[p.way] || p.way
   const ratio = p.width && p.height ? Math.min(1.65, Math.max(0.58, p.height / p.width)) : 1
   return `<article class="photo-card${p.excerpt ? ' with-evidence' : ''}" data-ratio="${ratio}">
@@ -321,11 +321,11 @@ function imageCard(p, index) {
      <span class="caption" title="${e(p.title)}">${highlight(p.title, p.matched)}</span>
      ${p.excerpt ? `<span class="snippet" title="${e(p.excerpt)}">${highlight(p.excerpt, p.matched)}</span>` : ''}
    </button>
-   ${heart(p.id)}
+   ${heart(p.id, 'image', favorites.has(p.id))}
    <button class="use-image" data-act="use-image" data-key="${p.id}" title="用作参考" aria-label="加入方案，${e(p.title)}">${icon('plus', 15)} 加入方案</button>
  </article>`
 }
-function methodCard(m) {
+function methodCard(m, favorites) {
   return `<article class="method-card">
    <button data-act="method" data-key="${m.id}">
       <span class="method-cover">${media(m.cover)}<span class="cover-count">${icon('photo', 15)} ${m.count} 张案例</span></span>
@@ -334,7 +334,7 @@ function methodCard(m) {
        <b>${e(m.name)}</b><span>${e(m.why)}</span>
       </span>
    </button>
-   ${heart(m.id, 'method')}
+   ${heart(m.id, 'method', favorites.has(m.id))}
  </article>`
 }
 function arrange(start = 0) {
@@ -397,8 +397,10 @@ async function loadPage(append = false, firstPage) {
     const total = methods ? page.methods.length : page.total
     if (!methods) totalPictures = total
     $('#count').textContent = number(total) + (methods ? ' 种方法' : ' 张图片')
+    // 每一批卡片只需解析一次收藏数据。
+    const favorites = new Set(saved(methods ? 'method' : 'image'))
     if (bookmarks) {
-      const size = saved(methods ? 'method' : 'image').length
+      const size = favorites.size
       const filtered = !!(current.query || current.way || layer || visibleFilter())
       $('.explore-head .search-box').hidden = !filtered && size < 7
       $('.toolbar').hidden = !filtered && size < 7
@@ -406,7 +408,7 @@ async function loadPage(append = false, firstPage) {
     if (!append) summary(related ? page.methods || [] : [], total)
     if (!total) {
       state.images = []
-      const none = bookmarks && !saved(methods ? 'method' : 'image').length
+      const none = bookmarks && !favorites.size
       listing.innerHTML = empty(
         none ? 'heart' : 'search',
         none ? '还没有收藏' + (methods ? '的方法' : '的图片') : '没有匹配的结果',
@@ -417,14 +419,17 @@ async function loadPage(append = false, firstPage) {
       )
     } else if (methods) {
       state.images = []
-      listing.innerHTML = `<div class="method-grid">${page.methods.map(methodCard).join('')}</div>`
+      listing.innerHTML = `<div class="method-grid">${page.methods.map((m) => methodCard(m, favorites)).join('')}</div>`
     } else {
       if (!append) {
         state.images = []
         listing.innerHTML = '<section id="wall" aria-label="图片列表"></section>'
       }
       state.images.push(...page.pictures)
-      $('#wall').insertAdjacentHTML('beforeend', page.pictures.map((p, i) => imageCard(p, offset + i)).join(''))
+      $('#wall').insertAdjacentHTML(
+        'beforeend',
+        page.pictures.map((p, i) => imageCard(p, offset + i, favorites)).join(''),
+      )
       arrange(offset)
     }
     if (bookmarks) syncSelection()
