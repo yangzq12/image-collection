@@ -1,17 +1,107 @@
 // 用户确认使用服务器上的 Codex。保存、检索、预览和回看不发送生成请求。
-import { escape as e, panelClose, show, state, read, persist, options, icon } from './ui.js'
+import { escape as e, panelClose, show, state, read, persist, options, icon, api } from './ui.js'
 
 const normalized = (value) => (value || '').trim().replace(/\s+/g, ' ')
 const sameList = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || [])
 export const active = (job) => ['running', 'queued', 'stopping'].includes(job?.state)
+export const working = (p) => active(p) || active({ state: p.painting })
+export const labels = {
+  done: '已交稿',
+  failed: '未完成',
+  queued: '排队中',
+  running: '创作中',
+  stopped: '已停止',
+  stopping: '正在停止',
+}
+const taskLabels = {
+  资料: '整理资料',
+  审题: '理解需求',
+  创意: '提出思路',
+  信息: '整理信息',
+  盲读: '独立盲读',
+  核对: '核对表达',
+  修改: '修正误读',
+  元素: '设计元素',
+  表现: '设计版式',
+  优选: '比较方案',
+}
+export function projectStatus(p, home = false) {
+  if (active(p)) {
+    const phase = (p.state === 'running' && taskLabels[p.phase]) || labels[p.state]
+    return home ? phase + ' · 看进度' : phase
+  }
+  if (active({ state: p.painting })) {
+    const phase =
+      p.painting === 'queued'
+        ? '生图排队中'
+        : p.painting === 'stopping'
+          ? '正在停止'
+          : p.paintPhase === 'reviewing'
+            ? '校对成图'
+            : '生图中'
+    return home ? phase + ' · 看进度' : phase
+  }
+  if (p.painted && p.painting === 'failed') return '生图未完成'
+  if (p.painted && p.painting === 'stopped') return '已停止生图'
+  if (p.painted && p.art) return home ? '查看成图' : '已出图'
+  if (home) return p.state === 'done' ? '查看创作过程' : p.state ? '继续任务' : '继续编辑'
+  return labels[p.state] || (p.picture ? '已写画面' : '待完善')
+}
+
+// 页面上有任务时才按编号更新，不重排列表或重建表单和键盘焦点。
+export function followProgress(projects, region, home = false) {
+  const pending = new Map(projects.filter(working).map((p) => [p.id, p]))
+  if (!pending.size) return
+  const owner = new AbortController()
+  let timer
+  const schedule = (ms = 2800) => {
+    if (pending.size && !owner.signal.aborted && region.isConnected)
+      timer = setTimeout(readProgress, document.hidden ? 10000 : ms)
+  }
+  async function readProgress() {
+    if (!region.isConnected || owner.signal.aborted) return
+    try {
+      const result = await api('progress', { ids: [...pending.keys()] }, owner.signal)
+      if (owner.signal.aborted || !region.isConnected) return
+      for (const [id, p] of pending) {
+        const row = result.projects.find((item) => item.id === id)
+        if (!row || row.revision !== p.revision) {
+          pending.delete(id)
+          continue
+        }
+        const label = region.querySelector(`[data-progress="${id}"]`)
+        const next = projectStatus(row, home)
+        if (label && label.textContent !== next) label.textContent = next
+        const cover = region.querySelector(`[data-progress-cover="${id}"]`)
+        if (cover && row.art && row.art !== p.art) {
+          const image = document.createElement('img')
+          image.src = '/api/art/' + row.art
+          image.alt = ''
+          cover.replaceChildren(image)
+        }
+        Object.assign(p, row)
+        if (!working(row)) pending.delete(id)
+      }
+      schedule()
+    } catch {
+      schedule(6200)
+    }
+  }
+  schedule(1800)
+  return () => {
+    clearTimeout(timer)
+    owner.abort()
+  }
+}
 export function sameBrief(draft, job) {
+  if (typeof job?.matches === 'boolean') return job.matches
   const materials = job?.materials || job
   return (
     !!job &&
     normalized(draft.topic) === normalized(job.topic) &&
     draft.ratio === (job.ratio || '') &&
     sameList(draft.methods, job.focus) &&
-    normalized(draft.intro) === normalized(materials.intro) &&
+    (draft.intro || '') === (materials.intro || '') &&
     sameList(draft.products, materials.products) &&
     sameList(draft.images, materials.images)
   )

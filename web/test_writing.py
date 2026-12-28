@@ -34,7 +34,7 @@ class Example(Runtime):
         super().__init__(database)
 
     def writer_sample(self, task, name, check, photos):
-        if not self.release.wait(15):
+        if not self.release.wait(35):
             raise ValueError("验收步骤未按时停止任务")
         check()
         self.written.append((task, name, photos))

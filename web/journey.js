@@ -38,12 +38,27 @@ const descriptions = {
   表现: ['确定视觉表现', '落实版式、镜头、光线等制作决定。'],
   优选: ['比较方案', '按专业处理、吸引力和区别度挑选推荐稿。'],
 }
-const editable = (m) => !m.demo && !m.record.archived && (!m.job || sameBrief(m.record, m.job))
+function editable(m) {
+  if (m.demo || m.record.archived) return false
+  if (m.job) return sameBrief(m.record, m.job)
+  const original = m.art?.manual
+  if (!original) return !m.art || m.art.revision === m.record.revision
+  return ['topic', 'picture', 'line', 'design', 'confirm', 'ratio', 'products'].every(
+    (key) => JSON.stringify(original[key]) === JSON.stringify(m.record[key]),
+  )
+}
 const naming = (j) => j.result?.review?.order || j.network.order || []
 const choices = (j) => (naming(j).length ? naming(j).map((r) => r.no) : j.network.paths.map((p) => p.no))
 const selectedIdea = (m) => m.job?.result?.ideas.find((i) => i['编号'].endsWith('-' + m.selected))
-const withImage = (m) => m.record.art.find(active)
-const waiting = (m) => active(m.job) || !!withImage(m)
+const withImage = (m) => m.record.art.find((a) => active(a) && a.source === (m.job?.token || ''))
+function otherTask(m) {
+  const job = m.record.runs?.find((r) => active(r) && r.token !== m.job?.token)
+  if (job) return { run: job.token, message: '另一条创作记录正在生成思路' }
+  const art = m.record.art.find((a) => active(a) && a.source !== (m.job?.token || ''))
+  if (art)
+    return { run: art.source || 'manual', message: art.source ? '另一条创作记录正在生图' : '手稿正在生图' }
+}
+const waiting = (m) => active(m.job) || !!withImage(m) || !!otherTask(m)
 const manual = (m) => m.record.art.filter((a) => !a.source)
 const fmt = (t) =>
   new Date(t * 1000).toLocaleString('zh-CN', {
@@ -59,7 +74,7 @@ function header(m) {
   const run = j?.token || 'manual'
   const views = (p.runs || []).map((r, i) => [r.token, `第 ${p.runs.length - i} 次 · ${fmt(r.created)}`])
   if (manual(m).length) views.unshift(['manual', '手稿成图'])
-  const materials = j?.materials || p
+  const materials = j?.materials || m.art?.manual || p
   return `<div class="journey-toolbar">
     <a class="subtle" href="${demo ? '#create' : '#plans'}">${icon('back', 16)}${demo ? '开始创作' : '我的方案'}</a>
     ${views.length > 1 ? `<select aria-label="切换创作记录" id="run-history">${options(views, run)}</select>` : ''}
@@ -74,10 +89,10 @@ function header(m) {
   </div>
   <header class="journey-title">
     <div>${demo ? '<span class="demo-badge">真实示例 · 只读</span>' : ''}
-    <h1>${e(cut(j?.topic || nameOf(p), 95))}</h1></div>
+    <h1>${e(cut(j?.topic || m.art?.manual?.topic || nameOf(p), 95))}</h1></div>
     <div class="brief-strip">${originalPhotos(materials.products)}
       ${[
-        j ? j.ratio : p.ratio,
+        j ? j.ratio : materials.ratio,
         materials.intro ? '已附介绍' : '',
         materials.products?.length ? materials.products.length + ' 张素材' : '',
       ]
@@ -95,7 +110,14 @@ function progress(m) {
     art = withImage(m)
   const recording = active(job)
   const running = recording ? job : art
-  if (!running) return ''
+  if (!running) {
+    const elsewhere = otherTask(m)
+    return elsewhere
+      ? `<div class="work-progress"><span class="pulse">${icon('spark', 23)}</span>
+        <div class="live-brief"><b>${elsewhere.message}</b><p>当前查看的是历史记录。</p></div>
+        <a class="text-link" href="#journey/${m.record.id}/${elsewhere.run}">看进度 ${icon('right', 16)}</a></div>`
+      : ''
+  }
   const calls = recording ? job.network.calls.filter((c) => c.state === 'running') : []
   const names =
     job && ['创意', '元素', '表现', '盲读', '修改'].includes(job.stage)
@@ -105,31 +127,36 @@ function progress(m) {
     ? descriptions[job.stage] || ['准备创作', '正在安排岗位。']
     : [phases[art.phase], '图片将保存在本方案中，可离开后再回来。']
   const stopping = running.state === 'stopping'
+  const another = !recording && art.number !== m.selected
+  const previous = !recording && !another && m.art?.token !== art.token
   return `<div class="work-progress"><span class="pulse">${icon('spark', 23)}</span><div class="live-brief">
      <b>${stopping ? '正在停止' : running.state === 'queued' ? '排队中' : title}</b>
      ${names.length ? `<span>${e(names.join(' · '))}</span>` : ''}
-     <p>${stopping ? '已完成的内容会保留。' : e(note)}</p>
+     <p>${stopping ? '已完成的内容会保留。' : e(another ? '正在处理方向 ' + art.number + '，可切换查看进度。' : note)}</p>
      </div>
      <div class="progress-controls">
-      ${art && !recording && art.source === (job?.token || '') && art.number !== m.selected ? `<button type="button" class="text-link" data-act="journey-direction" data-key="${art.number}">看方向 ${art.number}</button>` : ''}
-      ${!m.demo ? `<button class="subtle" type="button" data-act="journey-stop" ${stopping ? 'disabled' : ''}>停止${recording ? '创作' : '生图'}</button>` : ''}
+      ${another ? `<button type="button" class="text-link" data-act="journey-direction" data-key="${art.number}">看方向 ${art.number}</button>` : ''}
+      ${previous ? `<button type="button" class="text-link" data-act="journey-image" data-key="${art.token}">看新一版</button>` : ''}
+      ${!m.demo && !another && !previous ? `<button class="subtle" type="button" data-act="journey-stop" ${stopping ? 'disabled' : ''}>停止${recording ? '创作' : '生图'}</button>` : ''}
      </div></div>`
 }
 
 function alerts(m) {
   const j = m.job
-  if (m.demo || !j) return ''
+  if (m.demo) return ''
   const old = !editable(m)
-  const stopped = ['failed', 'stopped'].includes(j.state)
+  const stopped = ['failed', 'stopped'].includes(j?.state)
   const label = m.record.archived
     ? '方案已归档，恢复后可以继续。'
     : old
-      ? '需求、介绍、素材或设计条件已变化。这次的记录仅供查看和复制。'
+      ? j
+        ? '需求、介绍、素材或设计条件已变化。这次的记录仅供查看和复制。'
+        : '手稿或素材已变化。这里保留生图时的内容，请在编辑方案中用当前画面生图。'
       : readDraft(m.record.id)
-        ? '这份方案还有未保存的修改。采用前请先保存或放弃草稿。'
+        ? '这份方案还有未保存的修改。继续前请先保存或放弃草稿。'
         : ''
   const warn = label ? `<div class="warning">${e(label)}</div>` : ''
-  if (!j.error && !stopped) return warn
+  if (!j || (!j.error && !stopped)) return warn
   return (
     warn +
     `<div class="paused" role="status"><div><b>${stopped ? '创作已暂停' : '交稿提醒'}</b>
@@ -220,18 +247,19 @@ function outcome(m) {
   }
   const c = idea?.['创意']
   const rank = j?.network.order.find((r) => r.no === no)
-  const headline = c ? c['主要的一句字'] : p.line
+  const hand = art?.manual || p
+  const headline = c ? c['主要的一句字'] : hand.line
   const adopted = !!(j && j.result.ratings[idea['编号']])
   const can = editable(m) && !readDraft(p.id)
-  const canPaint = can && !withImage(m)
-  const primary = art?.ready ? '在这张图上修改' : art ? '重新生图' : '生成这张图'
+  const canPaint = can && !m.record.art.some(active)
+  const primary = art?.ready ? '在这张图上修改' : art?.parent ? '重试修改' : art ? '重新生图' : '生成这张图'
   const frame = pictureFrame(m)
   return `<div class="result-sheet ${frame ? 'illustrated' : ''}">
     ${frame}
     <article class="proposal">
       <div class="proposal-body">
        <h2>${e(headline || (j ? '主画面' : '手稿成图'))}</h2>
-       <p class="main-idea">${e(c ? c['画面'] : p.picture)}</p>
+       <p class="main-idea">${e(c ? c['画面'] : hand.picture)}</p>
        ${rank ? `<div class="ranking"><b>${j.network.order.length > 1 && j.network.order[0].no === no ? '推荐理由' : '画面看点'}</b><p>${e(rank.interest)}</p></div>` : ''}
       </div>
       <div class="make-actions">
@@ -239,7 +267,15 @@ function outcome(m) {
        ${j && can ? `<button type="button" class="btn plain" data-act="journey-adopt" data-key="${adopted ? 0 : no}">${icon(adopted ? 'back' : 'check', 16)}${adopted ? '撤销采用' : '采用并编辑'}</button>` : ''}
        ${j ? `<button type="button" class="subtle" data-act="journey-copy">${icon('copy', 16)}复制说明</button>` : ''}
       </div>
-      ${idea ? production(m, idea) : ''}
+      ${
+        idea
+          ? production(m, idea)
+          : hand.design || hand.confirm
+            ? `<details class="make-steps"><summary>${icon('plan', 16)} 手稿细节 ${icon('down', 16)}</summary>
+         ${hand.design ? `<div><b>构图与表现</b><p>${e(hand.design)}</p></div>` : ''}
+         ${hand.confirm ? `<div><b>制作前核对</b><p>${e(hand.confirm)}</p></div>` : ''}</details>`
+            : ''
+      }
       ${art?.ready ? proofCard(art, canPaint) : ''}
     </article>
   </div>`
@@ -251,8 +287,8 @@ function footprint(m) {
     m.job?.stage,
     m.job?.network.calls.map((v) => [v.state, v.attempts]),
     m.record.revision,
-    m.record.runs?.length,
-    m.record.art.map((a) => [a.token, a.phase, a.ready, a.state]),
+    m.record.runs?.map((r) => [r.token, r.state]),
+    m.record.art.map((a) => [a.token, a.phase, a.ready, a.state, a.error]),
   ])
 }
 function present(m) {
@@ -263,6 +299,7 @@ function present(m) {
     if (!valid.includes(m.selected) || (!m.pinned && j.state === 'done')) m.selected = valid[0] || 1
   } else m.selected = 0
   findArt(m)
+  document.title = cut(j?.topic || m.art?.manual?.topic || nameOf(m.record), 35) + ' · 图片知识库'
   const holding = document.activeElement?.closest('[data-act]')
   const focused = holding && main.contains(holding) ? [holding.dataset.act, holding.dataset.key] : null
   const expanded = new Set($$('details[open]', main).map((el) => el.className))
@@ -314,7 +351,7 @@ function poll(m, delay = 1700) {
       const job = active(j) ? await api('job', { id: m.record.id, token: j.token, action: 'status' }) : j
       if (m !== current) return
       let record = m.record
-      if ((active(j) && !active(job)) || withImage(m)) {
+      if ((active(j) && !active(job)) || withImage(m) || otherTask(m)) {
         record = await api('plan/' + m.record.id)
       }
       if (m !== current) return
@@ -388,7 +425,6 @@ export async function open(view, id, token) {
   m.focus = saved?.node || ''
   m.image = saved?.image
   m.all = !!saved?.all
-  document.title = cut(m.job?.topic || nameOf(m.record), 35) + ' · 图片知识库'
   present(m)
   poll(m)
 }
@@ -524,13 +560,14 @@ export async function action(btn) {
     return paintForm(p, {
       job: j,
       selected: m.selected,
-      parent: art?.ready ? art : null,
-      note: act === 'journey-revise-advice' ? art.review.next : '',
+      parent: art?.ready ? art : p.art.find((a) => a.token === art?.parent && a.ready),
+      note: act === 'journey-revise-advice' ? art.review.next : art && !art.ready ? art.note : '',
       done: (item) => {
         if (m !== current) return
         m.record.art = [item, ...m.record.art.filter((v) => v.token !== item.token)]
         m.image = item.token
         m.focus = ''
+        saveLocation(m)
         present(m)
         poll(m, 700)
         lookAt('.work-progress')

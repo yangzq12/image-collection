@@ -294,6 +294,7 @@ def create_app(studio):
         "discard-material": "discard_photo",
         "preview": "preview",
         "plans": "list_plans",
+        "progress": "progress",
         "archive": "archive",
         "generate": "generate",
         "paint": "paint",

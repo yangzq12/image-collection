@@ -29,7 +29,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS painting ON illustrations(project)
 """
 META = """a.token,a.project,a.revision,a.source,a.number,a.parent,a.state,a.phase,a.error,a.created,
           a.updated,a.width,a.height,a.review,json_extract(a.spec,'$.note') AS note,
-          json_extract(a.spec,'$.ratio') AS ratio, a.content IS NOT NULL AS ready"""
+          json_extract(a.spec,'$.ratio') AS ratio, a.content IS NOT NULL AS ready,
+          CASE WHEN a.source='' THEN a.spec END AS manuscript"""
 RUNNING = "state IN ('queued','running','stopping')"
 REVIEW = """你是交付前的视觉校对员。按照片顺序与文字要求查看实际成图。请只报告可以看见的证据。
 kept 列出保留的关键特征，concerns 列出真实偏差或无法核实的地方，分别最多三条。对照瓶型、比例、商标、
@@ -45,6 +46,14 @@ class Stopped(Exception):
 
 def public(row):
     data = dict(row)
+    # 只在手稿成图中需要原始画面。来自岗位的图片已有不可变的对应任务。
+    if raw := data.pop("manuscript"):
+        spec = json.loads(raw)
+        data["manual"] = {
+            **spec.get("manual", {"topic": "原始制图说明", "picture": spec["instructions"], "line": ""}),
+            "products": spec["products"],
+            "ratio": spec["ratio"],
+        }
     data["ready"] = bool(data["ready"])
     data["review"] = json.loads(data["review"]) if data["review"] else None
     return data
@@ -167,6 +176,10 @@ class Illustrations:
                     or original["number"] != number
                 ):
                     raise ValueError("请选择同一方向的一张成图继续修改")
+                prior = json.loads(self._find(parent, space, "a.spec")[0])
+                # 选图和编辑可能在不同窗口同时发生，不能将新产品套到旧手稿上。
+                if any(prior[k] != spec[k] for k in ("products", "ratio", "instructions")):
+                    raise Busy("素材或制图说明已经变化，请先按当前方案重新生图")
             if self.db.first(
                 f"""SELECT 1 FROM illustrations a JOIN project_spaces p ON p.id=a.project
                                  WHERE p.space=? AND a.{RUNNING}""",

@@ -170,9 +170,7 @@ class Studio:
                           json_extract(s.body,'$.ratio') AS ratio,
                           json_extract(s.body,'$.focus') AS focus,
                           json_extract(r.original,'$.draw') AS draw,
-                          json_extract(r.original,'$.intro') AS intro,
-                          json_extract(r.original,'$.products') AS products,
-                          json_extract(r.original,'$.images') AS images,
+                          r.original,
                           json_array_length(s.body,'$.paths') AS count
                           FROM project_runs r JOIN jobs j USING(token) JOIN sessions s ON j.sid=s.sid
                           WHERE r.project=? ORDER BY j.created DESC,j.rowid DESC""",
@@ -183,9 +181,9 @@ class Studio:
                 **self._public(data),
                 "runs": [
                     {
-                        **dict(r),
-                        **{k: json.loads(r[k] or "[]") for k in ("focus", "products", "images")},
-                        "intro": r["intro"] or "",
+                        **{k: r[k] for k in r.keys() if k != "original"},
+                        "focus": json.loads(r["focus"] or "[]"),
+                        "matches": self._same_brief(data, json.loads(r["original"])),
                         "draw": bool(r["draw"]),
                     }
                     for r in runs
@@ -226,6 +224,32 @@ class Studio:
     def list_plans(self, body):
         return self.recent(body.get("query", ""), body.get("archived", False), body.get("offset", 0))
 
+    def progress(self, body):
+        """仅返回本浏览器请求的方案进度，不随每次轮询重发需求、参考图和历史稿。"""
+        ids = [identifier(k) for k in strings(body.get("ids"), 24)]
+        rows = self.db.rows(
+            """SELECT p.id, p.revision, j.state, s.phase,
+                      a.state AS painting, a.phase AS paintPhase,
+                      CASE WHEN j.token IS NULL THEN a.token IS NOT NULL
+                           WHEN a.token IS NULL THEN 0
+                           ELSE a.created >= j.created END AS painted,
+                      (SELECT pic.token FROM illustrations pic WHERE pic.project=p.id
+                         AND pic.content IS NOT NULL ORDER BY pic.created DESC,pic.rowid DESC LIMIT 1) AS art
+                  FROM project_spaces ps JOIN projects p ON p.id=ps.id
+                  LEFT JOIN jobs j ON j.token=(
+                      SELECT run.token FROM project_runs run JOIN jobs task USING(token)
+                      WHERE run.project=p.id
+                      ORDER BY (task.state IN ('queued','running','stopping')) DESC,
+                               task.created DESC,task.rowid DESC LIMIT 1)
+                  LEFT JOIN sessions s ON s.sid=j.sid
+                  LEFT JOIN illustrations a ON a.token=(
+                      SELECT token FROM illustrations WHERE project=p.id
+                      ORDER BY created DESC,rowid DESC LIMIT 1)
+                  WHERE ps.space=? AND p.id IN (SELECT value FROM json_each(?))""",
+            (self.space, pack(ids)),
+        )
+        return {"projects": [{**dict(row), "painted": bool(row["painted"])} for row in rows]}
+
     def recent(self, query="", archived=False, offset=0):
         query = clean(query, 200)
         if type(archived) is not bool:
@@ -241,13 +265,7 @@ class Studio:
             )
         }
         rows = self.db.rows(
-            """SELECT p.*, x.revision AS shared,
-                  (SELECT token FROM illustrations a WHERE a.project=p.id AND a.content IS NOT NULL
-                    ORDER BY a.rowid DESC LIMIT 1) AS art,
-                  (SELECT state FROM illustrations a WHERE a.project=p.id
-                    ORDER BY a.rowid DESC LIMIT 1) AS painting,
-                  (SELECT j.state FROM jobs j JOIN project_runs r ON j.token=r.token WHERE r.project=p.id
-                    ORDER BY j.created DESC,j.rowid DESC LIMIT 1) AS state
+            """SELECT p.*, x.revision AS shared
                 FROM projects p JOIN project_spaces s USING(id)
                 LEFT JOIN shared_plans x ON x.project=p.id
                 WHERE s.space=? AND archived=? AND
@@ -258,18 +276,17 @@ class Studio:
                 ORDER BY p.updated DESC,p.rowid DESC LIMIT 25 OFFSET ?""",
             (self.space, archived, query, offset),
         )
+        status = self.progress({"ids": [row["id"] for row in rows[:24]]})
+        states = {item["id"]: item for item in status["projects"]}
         results = []
         for row in rows[:24]:
             data = json.loads(row["body"])
             images = data["images"]
             results.append(
                 {
-                    "id": row["id"],
+                    **states[row["id"]],
                     "revision": row["revision"],
                     "updated": row["updated"],
-                    "state": row["state"],
-                    "painting": row["painting"],
-                    "art": row["art"],
                     "shared": row["shared"],
                     "archived": bool(row["archived"]),
                     "title": data["title"],
@@ -435,16 +452,18 @@ class Studio:
             raise Busy("这个方案已有任务正在写作")
 
     @staticmethod
-    def _check_brief(record, run):
-        original = json.loads(run["original"])
-        if (
-            original["topic"].split() != record["topic"].split()
-            or original["methods"] != record["methods"]
-            or original["ratio"] != record["ratio"]
-            or original.get("intro", "") != record["intro"]
-            or original.get("products", []) != record["products"]
-            or original["images"] != record["images"]
-        ):
+    def _same_brief(record, original):
+        return (
+            original["topic"].split() == record["topic"].split()
+            and original["methods"] == record["methods"]
+            and original["ratio"] == record["ratio"]
+            and original.get("intro", "") == record["intro"]
+            and original.get("products", []) == record["products"]
+            and original["images"] == record["images"]
+        )
+
+    def _check_brief(self, record, run):
+        if not self._same_brief(record, json.loads(run["original"])):
             raise Busy("需求、素材、方法或画幅已变化，请先核对原稿，或按新内容写作")
 
     def control(self, body):
@@ -553,6 +572,10 @@ class Studio:
                 "products": record["products"],
                 "note": note,
             }
+            if not source:
+                spec["manual"] = {
+                    k: record[k] for k in ("topic", "picture", "line", "design", "confirm")
+                }
             return self.rt.illustrations.start(
                 record,
                 self.space,

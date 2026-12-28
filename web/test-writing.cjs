@@ -1,5 +1,6 @@
 // test_writing.py 启动隔离站点。所有岗位交付和生成图都是本地测试样本。
-const { chromium } = require('playwright')
+const browserType = process.env.TEST_BROWSER || 'chromium'
+const engine = require('playwright')[browserType]
 const assert = require('node:assert/strict')
 const { join } = require('node:path')
 const port = Number(process.argv[2])
@@ -10,8 +11,10 @@ const host = 'http://127.0.0.1:' + port
 async function main() {
   const info = await (await fetch(host + '/api/info', { redirect: 'error' })).json()
   assert.equal(info.model, 'offline-writing-example')
-  const browser = await chromium.launch()
-  const p = await browser.newPage({ viewport: { width: 360, height: 740 }, hasTouch: true })
+  assert(['chromium', 'firefox', 'webkit'].includes(browserType))
+  const browser = await engine.launch()
+  const context = await browser.newContext({ viewport: { width: 360, height: 740 }, hasTouch: true })
+  const p = await context.newPage()
   p.setDefaultTimeout(8800)
   const errors = [],
     submitted = []
@@ -95,8 +98,32 @@ async function main() {
     await open('.work-progress')
     await p.reload()
     await open('[data-act=journey-stop]')
+    const home = await context.newPage(),
+      listing = await context.newPage()
+    for (const tab of [home, listing]) {
+      tab.setDefaultTimeout(15500)
+      tab.on('pageerror', (err) => errors.push(err.message))
+      tab.on('request', (r) => {
+        if (r.method() === 'POST' && !/^\/api\/(?:plans|progress|search)$/.test(new URL(r.url()).pathname))
+          errors.push(r.url())
+      })
+    }
+    await Promise.all([home.goto(host + '/'), listing.goto(host + '/#plans')])
+    await home.waitForSelector('#recent-projects [data-progress]')
+    await listing.waitForSelector('#plan-list [data-progress]')
+    assert.match(await home.innerText('[data-progress]'), /看进度/)
+    await home.fill('#request', '这里是新需求')
+    await listing.focus('#plans-query')
     await act('journey-stop')
     await open('[data-act=journey-retry]')
+    await Promise.all([
+      listing.waitForFunction(() => document.querySelector('[data-progress]')?.textContent === '已停止'),
+      home.waitForFunction(() => document.querySelector('[data-progress]')?.textContent === '继续任务'),
+    ])
+    assert.equal(await home.inputValue('#request'), '这里是新需求')
+    assert.equal(await listing.evaluate(() => document.activeElement.id), 'plans-query')
+    await Promise.all([home.close(), listing.close()])
+    console.log('创作中离开页面，首页和方案卡片自动同步，保留当前输入和焦点。')
     assert.equal(generation().length, 1)
     assert.equal(generation()[0][1].n, 3)
     await act('journey-retry')
@@ -162,6 +189,17 @@ async function main() {
     await click('.journey-tools a')
     await act('open-art')
     await open('.painting')
+    await click('.journey-tools a')
+    await saved()
+    await p.fill('[name=picture]', '更新后的标题与景物')
+    await act('save')
+    await saved()
+    await act('open-art')
+    await open('.warning')
+    assert.match(await select('.warning').innerText(), /手稿或素材已变化/)
+    assert.match(await p.innerText('.proposal'), /钥匙/)
+    assert.doesNotMatch(await p.innerText('.proposal'), /更新后的标题与景物/)
+    assert.equal(await p.locator('[data-act=journey-paint]').count(), 0)
     console.log('手写样本通过。保存前取消、停止和续写、三条方向、16 岗、选择与撤销、需求变动、手稿生图。')
 
     await click('[data-tab=create]')

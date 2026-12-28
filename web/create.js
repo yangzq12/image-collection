@@ -1,6 +1,14 @@
 import { $, main, state, api, icon, escape as e, options, number, unique, media, toast, refresh } from './ui.js'
 import { materialFields, bindMaterials } from './materials.js'
-import { preference, quantities, generationNotice, noClient, active } from './writing.js'
+import {
+  preference,
+  quantities,
+  generationNotice,
+  noClient,
+  working,
+  projectStatus,
+  followProgress,
+} from './writing.js'
 import { content, entry, nameOf, newId, writeDraft } from './drafts.js'
 
 let desk = null
@@ -102,7 +110,7 @@ function rail(rows) {
 }
 
 function latest(rows) {
-  const current = rows.find((p) => active(p) || ['running', 'queued', 'stopping'].includes(p.painting))
+  const current = rows.find(working)
   const list = rows.filter((p) => p.id !== current?.id).slice(0, 3)
   const items = (current ? [current, ...list] : list).slice(0, 3)
   if (!items.length) return ''
@@ -111,7 +119,7 @@ function latest(rows) {
     <div class="recent-pieces">${items
       .map(
         (p) => `<a href="#${p.state || p.painting ? 'journey' : 'plan'}/${p.id}">
-      <span>${
+      <span data-progress-cover="${p.id}">${
         p.art
           ? `<img alt="" src="/api/art/${p.art}">`
           : p.product
@@ -120,7 +128,7 @@ function latest(rows) {
               ? media(p.cover)
               : icon('plan', 22)
       }</span>
-      <div><b>${e(nameOf(p))}</b><small>${p.id === current?.id ? '正在创作 · 看进度' : p.art ? '查看成图' : p.state === 'done' ? '查看创作过程' : p.state ? '继续任务' : '继续编辑'}</small></div>
+      <div><b>${e(nameOf(p))}</b><small data-progress="${p.id}">${projectStatus(p, true)}</small></div>
       ${icon('right', 17)}</a>`,
       )
       .join('')}</div></div>`
@@ -160,10 +168,15 @@ export async function startPage(firstPage) {
   const rows = [0, 2, 3, 1, 5, 7].map((i) => samples?.[i]).filter(Boolean)
   $('#library-picks').innerHTML = rail(rows)
   const projects = await recent
-  if (desk === page && projects) $('#recent-projects').innerHTML = latest(projects.projects)
+  if (desk === page && projects) {
+    const region = $('#recent-projects')
+    region.innerHTML = latest(projects.projects)
+    page.stopProgress = followProgress(projects.projects, region, true)
+  }
 }
 
 export function leaveStart() {
+  desk?.stopProgress?.()
   desk = null
 }
 

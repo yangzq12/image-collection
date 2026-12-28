@@ -337,6 +337,78 @@ class CreativeSpace(unittest.TestCase):
         link = self.post("share", {**p, "publish": True})
         self.assertNotIn(job["token"], self.b.get("/api/share/" + link["key"]).text)
 
+    def test_handwritten_art_keeps_the_right_brief_and_reference(self):
+        plan = self.plan(picture="黄底的银色钥匙", line="旧标题", design="竖排")
+        req = self.request(plan)
+        self.post("paint", req)
+        self.wait(req, "painting")
+        latest = self.post("save", {**plan, "line": "新标题", "products": []})
+        self.assertNotIn("intro", latest["art"][0]["manual"])
+        self.assertEqual(latest["art"][0]["manual"]["products"], plan["products"])
+        self.assertEqual(latest["art"][0]["manual"]["line"], "旧标题")
+        self.post("paint", self.request(latest, parent=req["token"], previous=req["token"]), 409)
+        latest = self.post("save", {**latest, "products": plan["products"]})
+        self.post("paint", self.request(latest, parent=req["token"], previous=req["token"]), 409)
+        self.draw.assert_called_once()
+        second = self.request(latest, previous=req["token"])
+        self.post("paint", second)
+        self.assertEqual(self.wait(second, "painting")["manual"]["line"], "新标题")
+        self.assertEqual(len(self.draw.call_args.args[1]), 1)
+        # 只更新名称不会让当前手稿失效。
+        latest = self.post("save", {**latest, "title": "门店活动"})
+        third = self.request(latest, previous=second["token"], parent=second["token"], note="加粗字")
+        self.post("paint", third)
+        self.assertTrue(self.wait(third, "painting")["ready"])
+
+    def test_list_compares_intro_exactly_without_copying_it_for_every_run(self):
+        plan = self.plan(intro="美式  16 元")
+        req = self.request(plan)
+        self.post("generate", req)
+        self.wait(req)
+        current = self.a.get("/api/plan/" + plan["id"]).json()
+        run = current["runs"][0]
+        self.assertTrue(run["matches"])
+        self.assertFalse({"intro", "original", "products", "images"}.intersection(run))
+        changed = self.post("save", {**plan, "intro": "美式 16 元"})
+        self.assertFalse(changed["runs"][0]["matches"])
+        self.post("paint", self.request(changed, source=req["token"], number=1), 409)
+        self.draw.assert_not_called()
+
+    def test_progress_is_private_and_never_resends_the_brief(self):
+        record = self.plan(picture="钥匙")
+        rival = self.plan(self.b, topic="另一个浏览器的方案")
+        wanted = {"ids": [record["id"], rival["id"], record["id"]]}
+        before = self.post("progress", wanted)["projects"]
+        self.assertEqual(len(before), 1)
+        self.assertEqual(before[0]["id"], record["id"])
+        self.assertEqual(self.post("progress", wanted, browser=self.b)["projects"][0]["id"], rival["id"])
+        self.assertEqual(self.post("progress", {"ids": [record["id"]]}, browser=self.b)["projects"], [])
+        for ids in [None, record["id"], [record["id"]] * 25, ["123"]]:
+            self.post("progress", {"ids": ids}, 400)
+        req = self.request(record, draw=True)
+        self.post("generate", req)
+        self.wait(req)
+        self.wait(req, "painting")
+        after = self.post("progress", wanted)["projects"][0]
+        self.assertEqual(after["state"], "done")
+        self.assertTrue(after["painted"])
+        self.assertEqual(after["art"], req["token"])
+        self.assertEqual(after["paintPhase"], "done")
+        self.assertFalse(
+            {
+                "topic",
+                "intro",
+                "products",
+                "picture",
+                "methods",
+                "review",
+                "source",
+                "error",
+            }.intersection(after)
+        )
+        self.draw.assert_called_once()
+        self.assertEqual(self.post("plans", {})["projects"][0]["art"], req["token"])
+
     def test_recommended_drawing_once_and_no_implicit_adoption(self):
         p = self.plan()
         req = self.request(p, draw=True)

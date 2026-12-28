@@ -27,8 +27,8 @@ const selectArt = (model) =>
 
 export function findArt(model) {
   const list = selectArt(model)
-  model.art =
-    list.find((v) => v.token === model.image) || list.find(active) || list.find((v) => v.ready) || list[0]
+  // 最新一次失败也应当可见，已保存的旧图仍可在下方选择。
+  model.art = list.find((v) => v.token === model.image) || list[0]
 }
 function ratioNote(art) {
   if (!art.ratio || !art.width) return ''
@@ -42,7 +42,7 @@ export function pictureFrame(model) {
   if (!art) return ''
   const list = selectArt(model).filter((a) => a.ready)
   const live = active(art)
-  const canCompare = list.length > 1 || (model.job?.materials || model.record).products?.length
+  const canCompare = list.length > 1 || (model.job?.materials || art.manual || model.record).products?.length
   return `<div class="picture-pane">
     ${
       art.ready
@@ -91,7 +91,7 @@ export function enlarge(model, compare = false) {
   if (!art?.ready) return
   const list = selectArt(model).filter((v) => v.token !== art.token && v.ready)
   const before = list.find((v) => v.token === art.parent) || list[0]
-  const original = (model.job?.materials || model.record).products?.[0]
+  const original = (model.job?.materials || art.manual || model.record).products?.[0]
   const src = before ? picture(before.token, true) : original ? productUrl(original, true) : ''
   const frame = (url, caption) =>
     `<figure><img src="${url}" alt="${caption}"><figcaption>${caption}</figcaption></figure>`

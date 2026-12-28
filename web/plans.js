@@ -14,7 +14,7 @@ import {
   close,
   panelClose,
 } from './ui.js'
-import { active } from './writing.js'
+import { projectStatus, followProgress } from './writing.js'
 import { here, remember } from './navigation.js'
 import { nameOf, readDraft, localDrafts, forgetDraft, entry } from './drafts.js'
 
@@ -26,14 +26,8 @@ export const stamp = (n) =>
     minute: '2-digit',
     hour12: false,
   })
-export const labels = {
-  done: '已交稿',
-  failed: '未完成',
-  queued: '排队中',
-  running: '创作中',
-  stopped: '已停止',
-  stopping: '正在停止',
-}
+export { labels } from './writing.js'
+let stopProgress
 let query = '',
   archived = false,
   results = [],
@@ -41,6 +35,7 @@ let query = '',
   seq = 0
 
 export function leavePlans() {
+  stopProgress?.()
   seq++
   clearTimeout(timer)
   document.body.classList.remove('first-plan')
@@ -182,25 +177,17 @@ function card(p) {
   const text = current || p
   const subject = nameOf(text)
   const note = text.title ? text.picture || text.topic : text.picture && text.topic ? text.picture : ''
-  const status = local
-    ? '有本机修改'
-    : active(p)
-      ? '创作中'
-      : active({ state: p.painting })
-        ? '生图中'
-        : p.art
-          ? '已出图'
-          : labels[p.state] || (p.picture ? '已写画面' : '待完善')
+  const status = local ? '有本机修改' : projectStatus(p)
   const route = !p.archived && !current && (p.state || p.painting) ? 'journey' : 'plan'
   const product = current ? current.products?.[0] : p.product
-  const photo = p.art ? '/api/art/' + p.art : product ? '/api/material/' + product : null
+  const photo = !current && p.art ? '/api/art/' + p.art : product ? '/api/material/' + product : null
   const shared = p.shared
     ? `<span class="share-state">${icon('link', 14)}${p.shared === p.revision && !local ? '已分享' : '已分享旧版'}</span>`
     : ''
   return `<article class="plan-card">
     <a href="#${route}/${p.id}">
-      <div class="plan-cover">${photo ? `<img loading="lazy" src="${e(photo)}" alt="">` : cover ? media(cover) : icon('plan', 32)}</div>
-      <div class="plan-line"><span>${status}</span>${shared}<small>${stamp(current?.touched || p.updated)}</small></div>
+      <div class="plan-cover" ${current ? '' : `data-progress-cover="${p.id}"`}>${photo ? `<img loading="lazy" src="${e(photo)}" alt="">` : cover ? media(cover) : icon('plan', 32)}</div>
+      <div class="plan-line"><span ${local ? '' : `data-progress="${p.id}"`}>${status}</span>${shared}<small>${stamp(current?.touched || p.updated)}</small></div>
       <h3>${e(subject)}</h3>${note ? `<p>${e(note)}</p>` : ''}</a>
     <footer><span>${current?.images.length ?? p.images} 张参考 · ${current?.methods.length ?? p.methods} 种方法</span>
       <button class="subtle" data-act="archive" data-key="${p.id}">${icon(archived ? 'back' : 'archive', 15)}${archived ? '恢复' : '归档'}</button></footer></article>`
@@ -216,6 +203,7 @@ function initialView() {
   )
 }
 async function fetchPlans(append = false, target = 0) {
+  stopProgress?.()
   const request = ++seq
   let data
   const batch = append ? [...results] : []
@@ -274,6 +262,7 @@ async function fetchPlans(append = false, target = 0) {
     ? '<button class="btn plain" data-act="load-plans">加载更多</button>'
     : ''
   $('.privacy-tip').hidden = false
+  stopProgress = followProgress(results, list)
 }
 export async function archive(p, to) {
   if (!p) return
