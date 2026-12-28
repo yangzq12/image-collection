@@ -820,6 +820,21 @@ function report(error) {
   if (error.name !== 'AbortError') toast(error.message || '操作未完成，请重试')
 }
 document.addEventListener('click', (ev) => {
+  const link = ev.target.closest('a')
+  if (link && !ev.metaKey && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && ev.button === 0) {
+    if (state.view === 'plans' && link.closest('#scratch, .plan-card') && link.hash.startsWith('#plan/')) {
+      ev.preventDefault()
+      remember()
+      goTo(link.hash.slice(1), { fromPlans: true })
+      route().catch(report)
+      return
+    }
+    if (state.view === 'plan' && link.closest('.plan-toolbar') && here().browse?.fromPlans) {
+      ev.preventDefault()
+      history.back()
+      return
+    }
+  }
   if (ev.target.closest('.nav [aria-current]')?.dataset.tab === state.view) {
     ev.preventDefault()
     window.scrollTo({ top: 0, behavior: 'instant' })
@@ -974,6 +989,7 @@ async function route(firstPage) {
     }
     if (seq !== routing) return
     window.scrollTo({ top: entry.top, behavior: 'instant' })
+    remember()
   }
   if (target) return openDetail(target.kind, target.key, false, entry)
   if (panel.open) close()

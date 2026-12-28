@@ -14,6 +14,7 @@ import {
   close,
   panelClose,
 } from './ui.js'
+import { here, remember } from './navigation.js'
 import { nameOf, readDraft, localDrafts, forgetDraft, entry } from './drafts.js'
 
 export const stamp = (n) =>
@@ -129,6 +130,10 @@ export function choosePlan(data, drafts) {
 }
 
 export function plansView() {
+  const last = here().browse
+  archived = !!last?.archived
+  query = last?.query || ''
+  results = []
   main.innerHTML = `<section class="explore-head projects-head">
     <div class="explore-title"><h1>创作空间</h1></div>
     ${searchBox('plans-query', query, true)}
@@ -151,7 +156,7 @@ export function plansView() {
     timer = setTimeout(() => fetchPlans().catch((err) => toast(err.message)), 180)
   }
   onSearch(field, input)
-  return fetchPlans()
+  return fetchPlans(false, last?.count)
 }
 function showDrafts(rows) {
   const holder = $('#scratch')
@@ -170,19 +175,21 @@ function showDrafts(rows) {
     : ''
 }
 function card(p) {
-  const here = readDraft(p.id)
-  const subject = nameOf(p)
-  const note = p.title ? p.picture || p.topic : p.picture && p.topic ? p.picture : ''
-  const status = here ? '有本机修改' : labels[p.state] || (p.picture ? '已写画面' : '待完善')
+  const local = readDraft(p.id)
+  const current = local && !p.archived && local.revision === p.revision ? local : null
+  const text = current || p
+  const subject = nameOf(text)
+  const note = text.title ? text.picture || text.topic : text.picture && text.topic ? text.picture : ''
+  const status = local ? '有本机修改' : labels[p.state] || (p.picture ? '已写画面' : '待完善')
   const shared = p.shared
-    ? `<span class="share-state">${icon('link', 14)}${p.shared === p.revision && !here ? '已分享' : '已分享旧版'}</span>`
+    ? `<span class="share-state">${icon('link', 14)}${p.shared === p.revision && !local ? '已分享' : '已分享旧版'}</span>`
     : ''
   return `<article class="plan-card">
     <a href="#plan/${p.id}">
       <div class="plan-cover">${p.cover ? media(p.cover) : icon('plan', 32)}</div>
-      <div class="plan-line"><span>${status}</span>${shared}<small>${stamp(p.updated)}</small></div>
+      <div class="plan-line"><span>${status}</span>${shared}<small>${stamp(current?.touched || p.updated)}</small></div>
       <h3>${e(subject)}</h3>${note ? `<p>${e(note)}</p>` : ''}</a>
-    <footer><span>${p.images} 张参考 · ${p.methods} 种方法</span>
+    <footer><span>${current?.images.length ?? p.images} 张参考 · ${current?.methods.length ?? p.methods} 种方法</span>
       <button class="subtle" data-act="archive" data-key="${p.id}">${icon(archived ? 'back' : 'archive', 15)}${archived ? '恢复' : '归档'}</button></footer></article>`
 }
 function initialView() {
@@ -195,14 +202,20 @@ function initialView() {
    ${favorites ? '<a class="btn plain" href="#saved">从收藏选用</a>' : ''}</div>`,
   )
 }
-async function fetchPlans(append = false) {
+async function fetchPlans(append = false, target = 0) {
   const request = ++seq
   let data
+  const batch = append ? [...results] : []
   try {
-    data = await api('plans', { query, archived, offset: append ? results.length : 0 })
+    // 从编辑器返回时取回之前读到的位置，再一次绘制，避免列表先缩短后变长。
+    do {
+      data = await api('plans', { query, archived, offset: batch.length })
+      if (request !== seq || !$('#plan-list')) return
+      batch.push(...data.projects)
+    } while (data.more && data.projects.length && batch.length < target)
   } catch (error) {
     if (request !== seq || !$('#plan-list')) return
-    showDrafts(localDrafts(query))
+    showDrafts(localDrafts(query, true))
     $('#plan-list').innerHTML = empty(
       'plan',
       '暂时无法读取已保存的方案',
@@ -212,14 +225,15 @@ async function fetchPlans(append = false) {
     $('#list-end').innerHTML = ''
     return
   }
-  if (request !== seq || !$('#plan-list')) return
   if (!data.archived && archived) {
     archived = false
     return fetchPlans()
   }
-  results = append ? results.concat(data.projects) : data.projects
-  const all = localDrafts(),
-    rows = archived ? [] : query ? localDrafts(query) : all
+  results = batch
+  remember({ query, archived, count: results.length })
+  const listed = new Set(results.map((item) => item.id))
+  const all = localDrafts('', true)
+  const rows = archived ? [] : (query ? localDrafts(query, true) : all).filter((item) => !listed.has(item.key))
   showDrafts(rows)
   const total = data.open + data.archived + all.length
   const first = !total && !query
@@ -257,7 +271,7 @@ export async function archive(p, to) {
   await api('archive', { ...entry(p), archived: to, shared: p.shared ?? null })
   if (page !== seq) return
   toast(to ? '已移到归档' : '已恢复方案')
-  if (state.view === 'plans') await fetchPlans()
+  if (state.view === 'plans') await fetchPlans(false, results.length)
   return true
 }
 export function listAction({ act, key, edit }) {
@@ -291,12 +305,12 @@ export function listAction({ act, key, edit }) {
     case 'delete-draft':
       forgetDraft(key, edit)
       close()
-      return fetchPlans()
+      return fetchPlans(false, results.length)
   }
 }
 window.addEventListener('storage', (ev) => {
   if (state.view === 'plans' && ev.key?.startsWith('ic.draft.')) {
     clearTimeout(timer)
-    timer = setTimeout(() => fetchPlans().catch((err) => toast(err.message)), 260)
+    timer = setTimeout(() => fetchPlans(false, results.length).catch((err) => toast(err.message)), 260)
   }
 })

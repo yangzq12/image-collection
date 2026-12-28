@@ -54,8 +54,41 @@ module.exports = async function returning(browser, host) {
     await first('[data-act=save]').waitFor({ state: 'hidden' })
     await p.reload()
     await wait('.chosen-image')
+    await click('[data-tab=plans]')
+    await wait('.plan-card')
+    await p.fill('#plans-query', '早春')
+    await p.waitForFunction(() => history.state?.browse?.query === '早春')
+    await act('load-plans')
+    await p.waitForFunction(() => document.querySelectorAll('.plan-card').length === 25)
+    const last = p.locator('.plan-card a').last()
+    await last.scrollIntoViewIfNeeded()
+    const y = await p.evaluate(() => scrollY)
+    assert(y > 0)
+    const position = () =>
+      p.waitForFunction(
+        (top) =>
+          document.querySelectorAll('.plan-card').length === 25 &&
+          document.querySelector('#plans-query')?.value === '早春' &&
+          Math.abs(scrollY - top) < 14,
+        y,
+      )
+    await last.click()
+    await wait('#editor')
+    await click('.plan-toolbar a')
+    await position()
+    await p.reload()
+    await position()
+    await last.click()
+    await wait('#editor')
+    await p.goBack()
+    await position()
+    await click('[data-tab=home]')
+    await wait('.photo-open')
+    await click('[data-tab=plans]')
+    await wait('.plan-card')
+    assert.equal(await p.inputValue('#plans-query'), '')
     assert.deepEqual(errors, [])
-    console.log('跨页选择旧方案，连续搜索、加入参考、保存与重新打开通过')
+    console.log('跨页整理旧方案、搜索与加入参考、保存、返回及刷新恢复通过')
   } finally {
     await p.close()
   }

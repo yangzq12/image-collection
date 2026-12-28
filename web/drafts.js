@@ -52,11 +52,12 @@ export function migrateDraft() {
   const { safe } = writeDraft(key, content(old))
   if (safe) forgetDraft('new', old.edit)
 }
-export function localDrafts(query = '') {
+// 在方案列表里，还需找回只有本机修改命中关键词、或已无法访问保存版本的草稿。
+export function localDrafts(query = '', includeChanges = false) {
   const needle = query.trim().toLowerCase()
   return storageKeys(prefix)
     .map((key) => key.slice(prefix.length))
-    .filter(localId)
+    .filter((key) => localId(key) || (includeChanges && /^[a-f0-9]{32}$/.test(key)))
     .map((key) => ({ ...readDraft(key), key }))
     .filter(
       (d) =>

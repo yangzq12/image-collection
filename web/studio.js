@@ -429,13 +429,25 @@ export async function workspace(view, id) {
           <button class="btn accent" data-act="save-copy">另存本机草稿</button></div></div>`)
     }
   } catch (err) {
-    if (revision === stamp)
+    if (revision !== stamp) return
+    const missing = err.status === 404
+    const local = missing && view === 'plan' && /^[a-f0-9]{32}$/.test(id) && readDraft(id)
+    const back = '<a class="btn plain" href="#plans">返回创作空间</a>'
+    if (local) {
+      picked = { slot: id, edit: local.edit }
       main.innerHTML = empty(
-        'plan',
-        '没有打开方案',
-        err.message,
-        '<a class="btn plain" href="#plans">返回创作空间</a>',
+        'edit',
+        '仍有未保存的修改',
+        '无法打开已保存的版本。可以把这个浏览器里的修改作为独立草稿继续编辑。',
+        '<button class="btn accent" data-act="recover-draft">打开本机草稿</button>' + back,
       )
+      return
+    }
+    const message =
+      view === 'share'
+        ? '分享已取消或链接不完整。请向分享者索取新的链接。'
+        : '请用保存时的浏览器打开。查看他人的方案需要对方从「导出与分享」发来的分享链接。'
+    main.innerHTML = empty('plan', '没有打开方案', missing ? message : err.message, back)
   }
 }
 function validateDraft() {
@@ -691,6 +703,16 @@ export async function planAction(btn) {
     case 'restore': {
       if (await archive(record, false)) return workspace('plan', record.id)
       return
+    }
+    case 'recover-draft': {
+      const { slot, edit } = picked
+      const local = readDraft(slot)
+      if (!local || local.edit !== edit) throw new Error('草稿已在别处更新，请重新打开')
+      const key = newId()
+      const { safe } = writeDraft(key, content(local))
+      if (safe) forgetDraft(slot, edit)
+      location.hash = 'plan/' + key
+      break
     }
     case 'discard-local':
       forgetDraft(picked.slot, picked.edit)
