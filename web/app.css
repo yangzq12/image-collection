@@ -1746,13 +1746,98 @@ label.ratio {
   background: var(--bg);
   gap: 8px;
 }
+body.first-plan .bar-actions {
+  display: none;
+}
+.projects-head {
+  margin-bottom: 24px;
+}
+.projects-head .explore-title h1 {
+  white-space: nowrap;
+}
+.projects-head .search-box {
+  max-width: 470px;
+}
+.project-switch {
+  padding-top: 0;
+}
+.first-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+#plan-list > .empty {
+  padding-block: clamp(48px, 12vh, 135px) 38px;
+}
+#plan-list h2:not(.empty h2),
+#scratch h2 {
+  font-size: 17px;
+  margin-bottom: 13px;
+}
+#list-end:empty {
+  display: none;
+}
+.privacy-tip {
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+  padding: 24px 0;
+  line-height: 1.7;
+}
+.plan-line {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.plan-line small {
+  margin-left: auto;
+}
+.plan-line .share-state {
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+#scratch {
+  margin: 0 0 26px;
+}
 .local-draft {
-  background: var(--light);
-  margin-bottom: 22px;
+  background: var(--bg);
+  margin-bottom: 9px;
+  padding: 0;
+  color: var(--text);
+}
+.local-draft a {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 2px 13px 15px;
+  min-width: 0;
+}
+.local-draft a svg {
+  flex: none;
   color: var(--accent-ink);
 }
-.local-draft b {
+.local-draft a:hover b {
+  color: var(--accent-ink);
+}
+.local-draft b,
+.local-draft small {
+  display: block;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.local-draft small {
+  font-size: 12px;
+  margin-top: 5px;
+  color: var(--muted);
+}
+.local-draft button {
+  padding: 10px 16px;
+  font-size: 13px;
+  color: var(--muted);
 }
 .local-draft span,
 .choose-item span {
@@ -1760,7 +1845,6 @@ label.ratio {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.local-draft svg:last-child,
 .choose-item svg:last-child {
   margin-left: auto;
 }

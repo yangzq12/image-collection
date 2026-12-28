@@ -21,62 +21,44 @@ import {
   download,
   copy,
   unique,
-  cut,
 } from './ui.js'
 import { renamePage } from './navigation.js'
 import { pickImages, combine, limits } from './picker.js'
 import { delivery, shareOptions, sharedView } from './delivery.js'
 
+import {
+  nameOf,
+  fields,
+  entry,
+  blank,
+  content,
+  meaningful,
+  localDrafts,
+  localId,
+  newId,
+  version,
+  migrateDraft,
+  readDraft,
+  writeDraft,
+  forgetDraft,
+} from './drafts.js'
+import { labels, stamp, plansView, leavePlans, listAction, archive } from './plans.js'
+
+migrateDraft()
 let record = null,
   draft = null,
   activeRun = null,
   revision = 0
-let archived = false,
-  q = '',
-  results = [],
-  searchTimer,
-  pollTimer,
-  requestId = 0,
-  recomputeTimer
+let pollTimer, recomputeTimer
 let lastPrompt = '',
   recommendations = [],
   picked = null,
   pendingWrite = false
-let dirty = false
-const fields = ['title', 'topic', 'picture', 'line', 'design', 'confirm', 'ratio']
-const blank = () => ({
-  title: '',
-  topic: '',
-  picture: '',
-  line: '',
-  design: '',
-  confirm: '',
-  ratio: '',
-  methods: [],
-  images: [],
-  references: [],
-})
-const nameOf = (p) => p.title || cut(p.topic || '未命名方案', 32)
-const stamp = (n) =>
-  new Date(n).toLocaleString('zh-CN', {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
-const entry = (p) => ({ id: p.id, revision: p.revision })
-const tempKey = (id) => 'draft.' + (id || 'new')
+let dirty = false,
+  slot = null,
+  edit = null,
+  safe = true
 const active = (job) => ['running', 'queued', 'stopping'].includes(job?.state)
-const labels = {
-  done: '已交稿',
-  failed: '未完成',
-  queued: '排队中',
-  running: '创作中',
-  stopped: '已停止',
-  stopping: '正在停止',
-}
-
 export function addMethods(ids, excluded = []) {
   const selected = ids
     .map(
@@ -112,44 +94,49 @@ document.addEventListener('change', (evt) => {
   if (evt.target.matches('.method-picker') && evt.target.value)
     methodChange(evt.target.closest('.method-select'), evt.target.value)
 })
-function tempData(p) {
-  if (!p || (!p.id && !p.methods?.length && !p.images?.length && !fields.some((k) => p[k]?.trim()))) return null
-  return {
-    ...entry(p),
-    ...Object.fromEntries(fields.map((k) => [k, p[k]])),
-    methods: p.methods,
-    images: p.images,
+function saveState() {
+  const status = $('#save-state')
+  if (!status) return
+  status.textContent = record?.archived
+    ? '已归档'
+    : pendingWrite
+      ? '正在保存…'
+      : dirty
+        ? safe
+          ? '草稿已暂存'
+          : '仅在当前页面'
+        : record
+          ? '已保存 ' + stamp(record.updated)
+          : '本机草稿'
+  const save = $('.plan-toolbar [data-act=save]')
+  if (save) {
+    save.disabled = pendingWrite || !!(record && !dirty)
+    save.textContent = record && dirty ? '保存修改' : record ? '已保存' : '保存方案'
   }
-}
-function persistDraft() {
-  if (!draft || !dirty) return
-  persist(tempKey(record?.id), tempData(draft))
+  const discard = $('.editor-end [data-act=discard]')
+  if (discard) discard.hidden = !dirty
 }
 function markDirty() {
-  dirty = true
-  if ($('#save-state')) $('#save-state').textContent = '尚未保存'
-  persistDraft()
-}
-function begin(data = {}) {
-  persist(tempKey(), tempData({ ...blank(), ...data }))
-  if (location.hash === '#plan/new') return workspace('plan', 'new')
-  location.hash = 'plan/new'
+  if (!draft || !slot) return
+  if (version(slot) !== edit) {
+    slot = newId()
+    record = null
+    delete draft.id
+    delete draft.revision
+    renamePage('plan/' + slot)
+    renderProgress()
+    toast('另一个窗口也在编辑，这里的内容已保留为独立草稿')
+  }
+  dirty = meaningful(draft)
+  const write = writeDraft(slot, draft)
+  edit = write.edit
+  safe = write.safe
+  saveState()
 }
 export function start(data = {}) {
-  if (state.view === 'plan' && !record && !Object.keys(data).length) {
-    $('#editor [name=topic]')?.focus()
-    return
-  }
-  const tmp = tempData(read(tempKey(), null))
-  if (tmp) {
-    picked = { replace: data }
-    show(`<div class="dialog-bar"><h2 id="panel-name">还有一份本机草稿</h2>${panelClose}</div>
-     <div class="form-pad"><p class="prose">${e(nameOf(tmp))}</p>
-       <div class="dialog-foot"><button class="btn plain" data-act="replace-draft">放弃草稿并新建</button>
-       <button class="btn accent" data-act="continue-draft">继续编辑</button></div></div>`)
-    return
-  }
-  return begin(data)
+  const key = newId()
+  writeDraft(key, content(data))
+  location.hash = 'plan/' + key
 }
 export const attached = (kind, key) => state.view === 'plan' && draft?.[kind]?.includes(key)
 function changeAttachment(items) {
@@ -176,86 +163,39 @@ export async function attach(items, topic = '') {
   const page = revision
   const projects = (await api('plans', {})).projects
   if (page !== revision) return
-  const tmp = tempData(read(tempKey(), null))
+  const drafts = localDrafts()
   const next = { ...combine({}, items), topic }
-  if (!tmp && !projects.length) {
+  if (!drafts.length && !projects.length) {
     close()
-    return begin(next)
+    return start(next)
   }
-  picked = { items: next, projects }
+  picked = { items: next }
+  const choice = (p, isDraft) =>
+    `<button class="choose-item" data-act="attach-to" data-key="${isDraft ? p.key : p.id}">${icon(isDraft ? 'edit' : 'plan')}<span>${e(nameOf(p))}</span>${icon('right', 16)}</button>`
   show(`<div class="dialog-bar"><h2 id="panel-name">加入方案</h2>${panelClose}</div>
   <div class="form-pad add-list">
-    ${tmp ? `<button class="choose-item" data-act="attach-to" data-key="new">${icon('edit')}<span>本机草稿 · ${e(nameOf(tmp))}</span>${icon('right', 16)}</button>` : ''}
     <button class="btn light" data-act="attach-new">${icon('plus')} 新建方案</button>
-    ${projects.length ? '<span class="muted">最近编辑</span>' : ''}
-    <div class="choices">${projects.map((p) => `<button class="choose-item" data-act="attach-to" data-key="${p.id}">${icon('plan')}<span>${e(nameOf(p))}</span>${icon('right', 16)}</button>`).join('')}</div>
+    ${drafts.length ? `<span class="muted">本机草稿</span><div class="choices">${drafts.map((d) => choice(d, true)).join('')}</div>` : ''}
+    ${projects.length ? `<span class="muted">最近编辑</span><div class="choices">${projects.map((p) => choice(p, false)).join('')}</div>` : ''}
   </div>`)
 }
 async function attachTo(id) {
   const { items } = picked
-  let data = read(tempKey(id), null)
-  if (id !== 'new') {
-    const p = await api('plan/' + id)
-    if (data && p.revision !== data.revision) throw new Error('这份方案已有新内容，请先在创作空间核对草稿')
-    data = data || p
-  }
-  if (!data) throw new Error('找不到这份方案')
-  Object.assign(data, combine(data, items))
-  persist(tempKey(id), tempData(data))
+  const page = revision
+  const panelNode = $('.add-list')
+  const saved = localId(id) ? null : await api('plan/' + id)
+  if (page !== revision || !panelNode?.isConnected) return
+  const local = readDraft(id)
+  if (saved?.archived) throw new Error('请先恢复这份方案')
+  if (saved && local && saved.revision !== local.revision)
+    throw new Error('这份方案已有新内容，请先在创作空间核对草稿')
+  const data = local || saved
+  if (!data) throw new Error('这份草稿已保存或清除，请重新选择')
+  const merged = combine(data, items)
+  if (merged.images.length !== data.images.length || merged.methods.length !== data.methods.length)
+    writeDraft(id, { ...data, ...merged })
   close()
   location.hash = 'plan/' + id
-}
-function plansView() {
-  const local = tempData(read(tempKey(), null))
-  main.innerHTML = `<section class="explore-head"><div class="explore-title"><h1>创作空间</h1></div>
-    <div class="search-box">${icon('search', 20)}<input id="plans-query" maxlength="200" placeholder="搜索方案名称或需求" value="${e(q)}" aria-label="搜索方案"></div></section>
-    <div class="toolbar">
-      <div class="chips"><button class="chip" data-act="archive-tab" data-key="open" aria-pressed="${!archived}">全部方案</button>
-        <button class="chip" data-act="archive-tab" data-key="archive" aria-pressed="${archived}">已归档</button></div>
-      <small>仅此浏览器可见</small></div>
-    ${!archived && local ? `<a href="#plan/new" class="local-draft">${icon('edit')}<b>继续本机草稿</b><span>${e(nameOf(local))}</span>${icon('right', 17)}</a>` : ''}
-    <div id="plan-list"><div class="loading">打开方案…</div></div><div id="list-end" class="page-end"></div>`
-  $('#plans-query').oninput = (evt) => {
-    q = evt.target.value.trim()
-    clearTimeout(searchTimer)
-    searchTimer = setTimeout(() => fetchPlans().catch((err) => toast(err.message)), 220)
-  }
-  return fetchPlans()
-}
-async function fetchPlans(append = false) {
-  const seq = ++requestId
-  const data = await api('plans', { query: q, archived, offset: append ? results.length : 0 })
-  if (seq !== requestId || !$('#plan-list')) return
-  results = append ? results.concat(data.projects) : data.projects
-  const list = $('#plan-list')
-  if (!results.length) {
-    list.innerHTML = q
-      ? empty('search', '没有相关方案', '换个词试试。')
-      : archived
-        ? empty('archive', '还没有归档方案', '归档的方案可以随时恢复。')
-        : empty(
-            'plan',
-            '开始第一份方案',
-            '写下需求，选几张参考图，整理成制作说明。',
-            '<button class="btn accent" data-act="new">新建方案</button>',
-          )
-  } else {
-    list.innerHTML = `<div class="plan-grid">${results
-      .map(
-        (p) => `<article class="plan-card">
-     <a href="#plan/${p.id}">
-      <div class="plan-cover">${p.cover ? media(p.cover) : icon('plan', 32)}</div>
-      <div class="plan-line"><span>${read(tempKey(p.id), null) ? '有本机草稿' : labels[p.state] || (p.picture ? '已写画面' : '待完善')}</span><small>${stamp(p.updated)}</small></div>
-      <h3>${e(nameOf(p))}</h3><p>${e(p.picture || p.topic)}</p></a>
-      <footer><span>${p.images} 张参考 · ${p.methods} 种方法</span>
-       <button class="subtle" data-act="archive" data-key="${p.id}">${icon(archived ? 'back' : 'archive', 15)}${archived ? '恢复' : '归档'}</button></footer>
-    </article>`,
-      )
-      .join('')}</div>`
-  }
-  $('#list-end').innerHTML = data.more
-    ? '<button class="btn plain" data-act="load-plans">加载更多</button>'
-    : ''
 }
 function references() {
   const byKey = new Map(draft.references.map((p) => [p.id, p]))
@@ -334,7 +274,7 @@ function editor() {
   const locked = !!record?.archived
   main.innerHTML = `<div class="plan-wrap"><div class="plan-toolbar">
       <a class="subtle" href="#plans">${icon('back', 17)} 创作空间</a>
-      <span id="save-state">${locked ? '已归档' : dirty ? '本机草稿' : record ? '已保存 ' + stamp(record.updated) : '仅在本机编辑'}</span>
+      <span id="save-state" role="status">${locked ? '已归档' : dirty ? '本机草稿' : record ? '已保存 ' + stamp(record.updated) : '仅在本机编辑'}</span>
       ${
         locked
           ? '<button class="btn plain" data-act="restore">恢复方案</button>'
@@ -370,6 +310,7 @@ function editor() {
     </footer>
  </div>`
   positionSidebar()
+  saveState()
   const form = $('#editor')
   form.addEventListener('input', (event) => {
     if (!fields.includes(event.target.name)) return
@@ -382,9 +323,11 @@ function editor() {
   scheduleTips()
 }
 export function leaveWorkspace() {
-  requestId++
+  leavePlans()
+  slot = edit = null
+  safe = true
   revision++
-  for (const timer of [pollTimer, searchTimer, recomputeTimer]) clearTimeout(timer)
+  for (const timer of [pollTimer, recomputeTimer]) clearTimeout(timer)
   draft = null
   record = null
   dirty = false
@@ -403,18 +346,23 @@ export async function workspace(view, id) {
       draft = data
       return sharedView(data)
     }
-    const data = id && id !== 'new' ? await api('plan/' + encodeURIComponent(id)) : null
+    const scratch = !id || id === 'new' || localId(id)
+    const data = scratch ? null : await api('plan/' + encodeURIComponent(id))
     if (revision !== stamp) return
     record = data
-    const tmp = tempData(read(tempKey(data?.id), null))
-    const stale = tmp && data && tmp.revision !== data.revision
+    slot = data?.id || (localId(id) ? id : newId())
+    if (id !== slot) renamePage('plan/' + slot)
+    const tmp = readDraft(slot)
+    edit = tmp?.edit ?? null
+    const stale = !!(tmp && data && tmp.revision !== data.revision)
+    if (stale) edit = null
     dirty = !!(tmp && !data?.archived && !stale)
     draft = { ...blank(), ...(dirty ? tmp : record), references: record?.references || [] }
     await fillReferences()
     if (stamp !== revision) return
     editor()
     if (stale && !data.archived) {
-      picked = { tmp }
+      picked = { tmp, slot, edit: tmp.edit }
       show(`<div class="dialog-bar"><h2 id="panel-name">这份方案已在别处更新</h2>${panelClose}</div>
           <div class="form-pad"><p class="prose">已打开最新保存内容。可将本机的修改单独存为另一份方案。</p>
           <div class="dialog-foot"><button class="btn plain" data-act="discard-local">放弃本机修改</button>
@@ -438,49 +386,53 @@ function validateDraft() {
   }
 }
 function payload() {
-  return {
-    ...Object.fromEntries(fields.map((k) => [k, draft[k]])),
-    methods: [...draft.methods],
-    images: [...draft.images],
-    ...(record ? entry(record) : {}),
-  }
+  return { ...content(draft), ...(record ? entry(record) : {}) }
 }
 async function saveDraft() {
   validateDraft()
   if (pendingWrite) throw new Error('正在保存，请稍等')
-  pendingWrite = true
+  if (!dirty && record) return record
   const body = payload(),
-    stamp = revision
+    page = revision,
+    key = slot,
+    original = edit
+  pendingWrite = true
+  saveState()
   try {
     const saved = await api('save', body)
-    if (revision !== stamp) return null
+    if (revision !== page || slot !== key) {
+      forgetDraft(key, original)
+      return null
+    }
     const changed = JSON.stringify(body) !== JSON.stringify(payload())
-    persist(tempKey(record?.id), null)
+    forgetDraft(key, edit)
     record = saved
-    if (!changed) {
-      draft = { ...saved }
-      dirty = false
-    } else {
+    slot = record.id
+    edit = null
+    dirty = false
+    renamePage('plan/' + slot)
+    if (changed) {
       draft = { ...draft, ...entry(saved) }
       markDirty()
+      throw new Error('上一次内容已保存。刚才的修改仍在草稿里。')
     }
-    renamePage('plan/' + record.id)
-    $('#save-state').textContent = changed ? '尚有新修改' : '已保存 ' + stampText(saved.updated)
-    if (changed) throw new Error('上一次内容已保存，请再保存刚才的修改')
+    draft = { ...saved }
     return record
   } catch (err) {
-    if (err.status === 409) {
-      picked = { tmp: body }
+    if (err.status === 409 && revision === page && slot === key) {
+      picked = { tmp: payload(), slot, edit }
       show(`<div class="dialog-bar"><h2 id="panel-name">方案已更新</h2>${panelClose}</div><div class="form-pad">
-       <p>当前文字仍保存在浏览器中。另存一份即可保留两边的内容。</p>
-       <button class="btn accent" data-act="save-copy">另存一份</button></div>`)
+        <p>当前文字仍保存在浏览器中。另存一份即可保留两边的内容。</p>
+        <button class="btn accent" data-act="save-copy">另存一份</button></div>`)
     }
     throw err
   } finally {
-    pendingWrite = false
+    if (page === revision) {
+      pendingWrite = false
+      saveState()
+    }
   }
 }
-const stampText = stamp
 async function exportDraft(expand = false) {
   validateDraft()
   const mark = revision
@@ -679,7 +631,8 @@ async function adopt(number) {
   record = result.project
   draft = { ...record }
   dirty = false
-  persist(tempKey(record.id), null)
+  forgetDraft(slot, edit)
+  edit = null
   close()
   editor()
   toast(number ? '已保存采用的方案' : '已撤销采用，保留编辑内容')
@@ -688,12 +641,6 @@ async function readRun(key) {
   if (dirty) throw new Error('请先保存编辑内容，再查看交稿')
   const job = await api('job', { id: record.id, token: key, action: 'status' })
   output(job)
-}
-async function changeArchive(p, to) {
-  await api('archive', { ...entry(p), archived: to })
-  toast(to ? '已移到归档' : '已恢复方案')
-  if (state.view === 'plans') return fetchPlans()
-  return workspace('plan', p.id)
 }
 export async function planSubmit(form) {
   if (form.id === 'paid-form') return sendPaid(form)
@@ -706,13 +653,8 @@ export async function planAction(btn) {
     case 'remove-method':
       methodChange(btn.closest('.method-select'), key, true)
       break
-    case 'continue-draft':
-      close()
-      location.hash = 'plan/new'
-      break
-    case 'replace-draft':
-      close()
-      return begin(picked.replace)
+    case 'first-plan':
+      return start()
     case 'attach-new': {
       const data = picked.items
       close()
@@ -720,26 +662,20 @@ export async function planAction(btn) {
     }
     case 'attach-to':
       return attachTo(key)
-    case 'archive-tab':
-      archived = key === 'archive'
-      return plansView()
-    case 'load-plans':
-      return fetchPlans(true)
-    case 'archive':
-      return changeArchive(
-        results.find((r) => r.id === key),
-        !archived,
-      )
-    case 'restore':
-      return changeArchive(record, false)
+    case 'restore': {
+      if (await archive(record, false)) return workspace('plan', record.id)
+      return
+    }
     case 'discard-local':
-      persist(tempKey(record.id), null)
+      forgetDraft(picked.slot, picked.edit)
+      edit = null
       close()
       break
     case 'save-copy': {
-      const { id, ...body } = picked.tmp
-      const created = await api('save', body)
-      persist(tempKey(id), null)
+      const previous = picked
+      const created = await api('save', content(previous.tmp))
+      forgetDraft(previous.slot, previous.edit)
+      if (!btn.isConnected) return
       close()
       location.hash = 'plan/' + created.id
       break
@@ -750,7 +686,7 @@ export async function planAction(btn) {
        <div class="dialog-foot"><button class="btn plain" data-act="close">保留草稿</button><button class="btn accent" data-act="confirm-discard">放弃修改</button></div></div>`)
       break
     case 'confirm-discard':
-      persist(tempKey(record?.id), null)
+      forgetDraft(slot, edit)
       close()
       if (record) return workspace('plan', record.id)
       location.hash = 'plans'
@@ -822,5 +758,7 @@ export async function planAction(btn) {
       return adopt(Number(key))
     case 'back-results':
       return output(activeRun)
+    default:
+      return listAction(btn.dataset)
   }
 }

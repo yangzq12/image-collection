@@ -93,9 +93,11 @@ export function persist(k, v) {
     if (v == null) localStorage.removeItem('ic.' + k)
     else localStorage.setItem('ic.' + k, json)
     volatile.delete(k)
+    return true
   } catch {
     volatile.set(k, json)
-    toast('浏览器暂存不可用，刷新前请保存方案')
+    toast('此页无法暂存，刷新前请保存或导出方案')
+    return false
   }
 }
 export function read(k, fallback) {
@@ -104,6 +106,15 @@ export function read(k, fallback) {
   } catch {
     return fallback
   }
+}
+export function storageKeys(prefix) {
+  const keys = new Set(volatile.keys())
+  try {
+    for (const key of Object.keys(localStorage)) if (key.startsWith('ic.')) keys.add(key.slice(3))
+  } catch {
+    /* 当前页面仍可保留临时数据 */
+  }
+  return [...keys].filter((key) => key.startsWith(prefix))
 }
 export function saved(kind) {
   return read('saved.' + kind, [])
@@ -129,7 +140,7 @@ export function toggleFavorite(btn) {
 }
 export async function api(path, payload, signal) {
   const form = payload instanceof FormData
-  const options = { signal, headers: { 'X-Image-Library': '1' } }
+  const options = { signal, headers: { 'X-Image-Library': '1', 'X-Image-Browser': '1' } }
   if (payload !== undefined) {
     options.method = 'POST'
     if (!form) options.headers['Content-Type'] = 'application/json'

@@ -234,6 +234,15 @@ def create_app(studio):
     async def post(request: Request):
         action = request.path_params["action"]
         kind = request.headers.get("content-type", "").split(";")[0].lower().strip()
+        # 浏览器先从 info 建立匿名空间。若站点 Cookie 被屏蔽，写入后无法找回或撤销。
+        controlled = action in contributions or action in personal_actions or action == "upload"
+        if (
+            controlled
+            and action not in {"plans", "preview"}
+            and request.headers.get("x-image-browser") == "1"
+            and not SPACE.fullmatch(request.cookies.get("ic_space", ""))
+        ):
+            return error("请允许此站点保存 Cookie 后刷新，再试一次。仍可浏览、检索和导出文字。", 403)
         if action == "upload":
             if kind != "multipart/form-data":
                 return error("请提交一张图片和基本信息", 415)

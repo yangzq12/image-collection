@@ -72,6 +72,17 @@ class Application(unittest.TestCase):
         self.assertEqual(r.status_code, expected, path)
         return r
 
+    def test_browser_without_cookies_can_preview_but_cannot_lose_ownership(self):
+        headers = {**API_HEADERS, "X-Image-Browser": "1"}
+        body = {"topic": "一张蓝色海报"}
+        with TestClient(create_app(self.studio)) as user:
+            for action in ["save", "upload", "observe", "generate", "learn", "share"]:
+                res = user.post("/api/" + action, headers=headers, json=body)
+                self.assertEqual(res.status_code, 403)
+                self.assertIn("Cookie", res.text)
+            self.assertEqual(user.post("/api/preview", headers=headers, json=body).status_code, 200)
+            self.assertEqual(user.post("/api/save", headers=headers, json=body).status_code, 200)
+
     def test_separate_browsers_and_read_only_sharing(self):
         self.get("/api/info")
         with TestClient(create_app(self.studio)) as visitor:
@@ -101,6 +112,11 @@ class Application(unittest.TestCase):
                 )
             link = self.post("share", dict(plan, publish=True))
             self.assertNotEqual(key, link["key"])
+            mine = self.post("plans", {"query": "单独保存"})
+            self.assertTrue(mine["open"])
+            self.assertEqual(mine["projects"][0]["shared"], plan["revision"])
+            other = visitor.post("/api/plans", headers=API_HEADERS, json={}).json()
+            self.assertEqual((other["open"], other["archived"]), (0, 0))
             path = "/api/share/" + link["key"]
             shared = visitor.get(path).json()
             for private in ["id", "revision", "adoption", "runs", "share", "space", "archived"]:

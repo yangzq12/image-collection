@@ -293,8 +293,7 @@ async function run() {
       await click('[data-key=archive]')
       await visible('.plan-card')
       await act('archive')
-      await visible('#plan-list .empty')
-      await click('[data-key=open]')
+      await find('[data-key=archive]').waitFor({ state: 'hidden' })
       await visible('.plan-card')
       await click('.plan-card a')
       await visible('#editor')
@@ -417,6 +416,7 @@ async function run() {
       await sharedPlan(browser)
       await require('./test-browse.cjs')(browser, host)
       await require('./test-knowledge.cjs')(browser, host, tag)
+      await require('./test-drafts.cjs')(browser, host)
     }
     assert.deepEqual(errors, [])
     assert.deepEqual(paid, [])

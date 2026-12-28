@@ -198,14 +198,26 @@ class Studio:
             raise ValueError("归档筛选无效")
         integer(offset, 0, 1_000_000)
         self.library.refresh()
+        counts = {
+            bool(r["archived"]): r["num"]
+            for r in self.db.rows(
+                """SELECT archived, count(*) AS num FROM projects JOIN project_spaces USING(id)
+               WHERE space=? GROUP BY archived""",
+                (self.space,),
+            )
+        }
         rows = self.db.rows(
-            """SELECT p.*,
+            """SELECT p.*, x.revision AS shared,
                   (SELECT j.state FROM jobs j JOIN project_runs r ON j.token=r.token WHERE r.project=p.id
                     ORDER BY j.created DESC,j.rowid DESC LIMIT 1) AS state
-                FROM projects p JOIN project_spaces s USING(id) WHERE s.space=? AND archived=? AND
-                (instr(lower(json_extract(p.body,'$.title')),lower(?)) OR instr(lower(json_extract(p.body,'$.topic')),lower(?)))
-                ORDER BY updated DESC,p.rowid DESC LIMIT 25 OFFSET ?""",
-            (self.space, archived, query, query, offset),
+                FROM projects p JOIN project_spaces s USING(id)
+                LEFT JOIN shared_plans x ON x.project=p.id
+                WHERE s.space=? AND archived=? AND
+                instr(lower(json_extract(p.body,'$.title')||char(10)||json_extract(p.body,'$.topic')||
+                    char(10)||json_extract(p.body,'$.picture')||char(10)||json_extract(p.body,'$.line')||
+                    char(10)||json_extract(p.body,'$.design')||char(10)||json_extract(p.body,'$.confirm')),lower(?))
+                ORDER BY p.updated DESC,p.rowid DESC LIMIT 25 OFFSET ?""",
+            (self.space, archived, query, offset),
         )
         results = []
         for row in rows[:24]:
@@ -217,6 +229,7 @@ class Studio:
                     "revision": row["revision"],
                     "updated": row["updated"],
                     "state": row["state"],
+                    "shared": row["shared"],
                     "archived": bool(row["archived"]),
                     "title": data["title"],
                     "topic": data["topic"],
@@ -226,7 +239,12 @@ class Studio:
                     "cover": self.library.rows.get(images[0]) if images else None,
                 }
             )
-        return {"projects": results, "more": len(rows) > 24}
+        return {
+            "projects": results,
+            "more": len(rows) > 24,
+            "open": counts.get(False, 0),
+            "archived": counts.get(True, 0),
+        }
 
     def _check(self, body, allow_archive=False):
         r = self._get(body.get("id"))

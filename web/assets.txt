@@ -6,3 +6,5 @@ picker.js
 studio.js
 delivery.js
 knowledge.js
+drafts.js
+plans.js
