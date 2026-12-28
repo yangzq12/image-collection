@@ -609,6 +609,12 @@ async function confirmPaid(token) {
     )
   )
     throw new Error('需求、方法或画幅已变化，不能继续原任务')
+  const inactive = draft.methods.find((k) => state.named.get(k)?.status !== '在用')
+  if (inactive) {
+    refreshSidebar()
+    $('.chosen-method')?.focus()
+    throw new Error('请先移除已暂停的方法「' + (state.named.get(inactive)?.name || inactive) + '」')
+  }
   payment(draft, token)
 }
 async function sendPaid(form) {

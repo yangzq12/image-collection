@@ -137,10 +137,10 @@ def create_app(studio):
         host="127.0.0.1", max_request_body_size=MAX_BODY, max_sessions=64
     )
 
-    def info():
+    def info(space):
         health = rt.health()
         return {
-            **library.summary(),
+            **library.summary(space),
             "platform": "image-collection",
             "model": health["model"],
             "paid": health["ready"],
@@ -166,8 +166,7 @@ def create_app(studio):
             file = library.file(request.path_params["key"], request.query_params.get("full") != "1")
             return FileResponse(file, headers={"Cache-Control": "private, max-age=86400"})
         if path == "/api/info":
-            workspace(request)
-            return remember(request, JSONResponse(info()))
+            return remember(request, JSONResponse(info(workspace(request))))
         if path.startswith("/api/share/"):
             return JSONResponse(studio.shared(request.path_params["key"]))
         if path.startswith("/api/plan/"):
@@ -186,7 +185,13 @@ def create_app(studio):
             return JSONResponse(library.method(request.path_params["key"], workspace(request)))
         return error("没有这个入口", 404)
 
-    def listing(data):
+    def contributor(data, space):
+        mine = data.pop("mine", False)
+        if type(mine) is not bool:
+            raise ValueError("请检查个人筛选条件")
+        return space if mine else None
+
+    def listing(data, *, space):
         allowed = {
             "query",
             "way",
@@ -199,21 +204,21 @@ def create_app(studio):
             "order",
             "seed",
         }
+        who = contributor(data, space)
         related = data.pop("related", False)
         if data.keys() - allowed or type(related) is not bool:
             raise ValueError("请检查搜索条件")
-        page = library.search(**data)
+        page = library.search(**data, contributor=who)
         query = data.get("query", "")
         if related and query.strip():
             page["methods"] = library.find_methods(query, pictures=page["pictures"])[:6]
         return page
 
-    def methods(data):
-        return {
-            "methods": library.find_methods(
-                data.get("query", ""), data.get("layer", ""), data.get("favorite")
-            )
-        }
+    def methods(data, *, space):
+        who = contributor(data, space)
+        if data.keys() - {"query", "layer", "favorite"}:
+            raise ValueError("请检查方法筛选条件")
+        return {"methods": library.find_methods(**data, contributor=who)}
 
     actions = {
         "search": listing,
@@ -262,8 +267,10 @@ def create_app(studio):
                     raise ValueError("请填写有效的图片信息")
                 result = await asyncio.to_thread(library.write_note, body, raw, space=workspace(request))
                 return remember(request, JSONResponse(result))
-        handler = actions.get(action)
-        if action in contributions:
+        handler = None
+        if action in actions:
+            handler = partial(actions[action], space=workspace(request))
+        elif action in contributions:
             handler = partial(contributions[action], space=workspace(request))
         elif action in personal_actions:
             handler = getattr(studio.in_space(workspace(request)), personal_actions[action])

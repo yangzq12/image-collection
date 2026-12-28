@@ -333,6 +333,7 @@ async function run() {
       await waitForSel('#save-state', '已保存')
       await click('[data-tab=home]')
       await visible('#wall')
+      assert.equal(await find('#categories [data-key=mine]').count(), 0)
       await act('upload')
       await checkSizes('图片录入', '#note-form')
       const sample = await page.evaluate((text) => {
@@ -363,6 +364,9 @@ async function run() {
       await click('#note-form footer [type=submit]')
       await waitForSel('#panel-name', '改名')
       await act('close')
+      await click('#categories [data-key=mine]')
+      await waitForSel('#count', '1 张图片')
+      assert.equal(await find('.photo-open').count(), 1)
       await find('#query').fill(tag + '改名')
       await waitForSel('.caption', '改名')
       await click('.photo-open')
@@ -397,6 +401,10 @@ async function run() {
       await visible('#principle')
       assert.equal(await find('#learn-form [name=post]').inputValue(), 'P1')
       assert.equal(await find('#learn-form [name=subject]').first().inputValue(), '热饮')
+      const sameName = await page.evaluate(async () => (await (await fetch('/api/info')).json()).methods[0])
+      await find('#learn-form [name=name]').fill(sameName.name + '！')
+      await visible('#name-match a')
+      assert.equal(await find('#name-match a').getAttribute('href'), '#method/' + sameName.id)
       const answers = {
         name: tag + '让曲线引导视线',
         why: '弧线能把视线带回主角',
@@ -407,6 +415,7 @@ async function run() {
         terms: '特有轨迹,弯道',
       }
       for (const [name, val] of Object.entries(answers)) await find('#learn-form [name=' + name + ']').fill(val)
+      await find('#name-match').waitFor({ state: 'hidden' })
       await find('#learn-form [name=confirmed]').check()
       await click('#learn-form [type=submit]')
       await waitForSel('#panel-name', tag)
@@ -419,6 +428,9 @@ async function run() {
       await visible('.photo-detail')
       await waitForSel('.detail-scroll .key-question', tag)
       await act('close')
+      await click('#categories [data-key=mine]')
+      await waitForSel('#count', '1 种方法')
+      assert.equal(await find('.method-card').count(), 1)
       await find('#query').fill(answers.name)
       await waitForSel('.method-card', tag)
       await click('.method-card button')

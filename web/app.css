@@ -1174,7 +1174,7 @@ summary {
 .evidence summary::-webkit-details-marker {
   display: none;
 }
-.evidence[open] summary svg {
+.evidence[open] > summary svg {
   transform: rotate(180deg);
 }
 .evidence div {

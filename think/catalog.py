@@ -46,6 +46,8 @@ CREATE TABLE IF NOT EXISTS observations (
     id TEXT NOT NULL, space TEXT NOT NULL, revision INTEGER NOT NULL,
     updated INTEGER NOT NULL, content TEXT, PRIMARY KEY (id,space)
 );
+CREATE INDEX IF NOT EXISTS observation_space ON observations(space) WHERE content IS NOT NULL;
+CREATE INDEX IF NOT EXISTS contributor_space ON contributors(space);
 CREATE TABLE IF NOT EXISTS uploads (
     id TEXT PRIMARY KEY, created INTEGER NOT NULL
 );
@@ -366,10 +368,26 @@ class Catalog:
             "local": m.get("local", False),
         }
 
-    def summary(self):
+    def _contributed(self, space):
+        """只用于当前浏览器筛选。结果集按图片或方法编号取交集，不返回浏览器标识。"""
+        return {
+            r[0]
+            for r in self.db.rows(
+                """SELECT item FROM contributors WHERE space=?
+            UNION SELECT id FROM observations WHERE space=? AND content IS NOT NULL""",
+                (space, space),
+            )
+        }
+
+    def summary(self, space=None):
         self.refresh()
         with self.lock, self.db.mutex:
+            own = self._contributed(space) if space else set()
             return {
+                "mine": {
+                    "pictures": len(own & self.rows.keys()),
+                    "methods": len(own & self.methods.keys()),
+                },
                 "pictures": len(self.rows),
                 "methods": [self._method(k) for k in self.methods],
                 "posts": [{k: v[k] for k in ("id", "name", "layer")} for v in self.net.posts.values()],
@@ -657,11 +675,11 @@ class Catalog:
             action(self.net, "auto" if active else "pause", key, "站内成员在方法详情调整使用状态")
         return self.method(key, space)
 
-    def find_methods(self, query="", layer="", favorite=None, *, pictures=None):
+    def find_methods(self, query="", layer="", favorite=None, *, pictures=None, contributor=None):
         query = clean(query)
         if layer not in ("", "创意", "元素", "表现"):
             raise ValueError("未知方法分类")
-        allowed = None if favorite is None else set(strings(favorite, 500))
+        allowed = None if favorite is None else {key: i for i, key in enumerate(strings(favorite, 500))}
         traces = {}
         if query:
             photos = self.search(query=query, limit=7)["pictures"] if pictures is None else pictures
@@ -669,6 +687,7 @@ class Catalog:
         exact = normalize(query)
         self.refresh()
         with self.lock, self.db.mutex:
+            own = self._contributed(contributor) if contributor else None
             order = list(traces)
             if not query or len(exact) <= 40:
                 first = [
@@ -700,13 +719,18 @@ class Catalog:
                                 order.append(key)
                             traces.setdefault(key, [query])
             if not query:
-                order.sort(key=lambda k: not self.methods[k].get("local"))
+                if allowed is None:
+                    order.sort(key=lambda k: not self.methods[k].get("local"))
+                else:
+                    order.sort(key=lambda k: allowed.get(k, len(allowed)))
             choices = []
             for k in order:
+                if own is not None and k not in own:
+                    continue
                 short = self._method(k)
                 if layer and layer != short["layer"] or (allowed is not None and k not in allowed):
                     continue
-                if query and short["status"] != "在用" and allowed is None:
+                if short["status"] != "在用" and allowed is None and own is None:
                     continue
                 refs = self._related(k)
                 choices.append(
@@ -758,6 +782,7 @@ class Catalog:
         shape="",
         method="",
         favorite=None,
+        contributor=None,
         offset=0,
         limit=36,
         order="featured",
@@ -779,7 +804,9 @@ class Catalog:
         integer(limit, 1, 60)
         integer(offset, 0, 1_000_000)
         integer(seed, 0, 2**31)
-        allowed = None if favorite is None else set(strings(favorite, 10000))
+        allowed = (
+            None if favorite is None else {key: i for i, key in enumerate(strings(favorite, 10000))}
+        )
         self.refresh()
         with self.lock:
             keys = list(self.rows)
@@ -787,6 +814,9 @@ class Catalog:
                 keys = self._related(method)
             if allowed is not None:
                 keys = [k for k in keys if k in allowed]
+            if contributor:
+                own = self._contributed(contributor)
+                keys = [k for k in keys if k in own]
             if way:
                 keys = [k for k in keys if self.rows[k]["way"] == way]
             if source:
@@ -815,6 +845,8 @@ class Catalog:
                 keys.sort(key=featured)
             elif query:
                 keys, excerpts = rank(self, keys, query, featured)
+            elif allowed is not None and not method:
+                keys.sort(key=allowed.__getitem__)
             elif not method:
                 keys.sort(key=featured)
             if order == "newest":

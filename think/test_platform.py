@@ -407,6 +407,43 @@ class Application(unittest.TestCase):
         self.assertEqual(self.get("/api/photo/" + pid).json()["title"], "新的名字丙戊")
         self.assertFalse(self.get("/api/photo/" + pid).json()["hasPrompt"])
 
+    def test_my_records_and_favorite_order(self):
+        keys = list(self.lib.featured)[:4]
+        order = [keys[3], keys[0], keys[2]]
+        self.assertEqual([v["id"] for v in self.post("search", {"favorite": order})["pictures"]], order)
+        methods = ["C09", "C02"]
+        self.assertEqual(
+            [v["id"] for v in self.post("methods", {"favorite": methods})["methods"]], methods
+        )
+        for url in ["search", "methods"]:
+            for data in ({"mine": "true"}, {"contributor": "local"}, {"space": "local"}):
+                self.post(url, data, 400)
+        with TestClient(create_app(self.studio)) as visitor:
+            self.assertEqual(visitor.get("/api/info").json()["mine"], {"pictures": 0, "methods": 0})
+
+            def own():
+                return visitor.post("/api/search", json={"mine": True}, headers=API_HEADERS).json()[
+                    "pictures"
+                ]
+
+            self.assertEqual(own(), [])
+            item = self.lib.write_note({"title": "只标识上传者"}, sample(195), space="another")
+            visitor.post(
+                "/api/observe", headers=API_HEADERS, json={"id": item["id"], "insight": "两个杯子叠放"}
+            )
+            self.assertEqual(visitor.get("/api/info").json()["mine"]["pictures"], 1)
+            self.assertEqual([v["id"] for v in own()], [item["id"]])
+            self.assertNotIn(
+                item["id"], [v["id"] for v in self.post("search", {"mine": True})["pictures"]]
+            )
+            visitor.post(
+                "/api/observe",
+                headers=API_HEADERS,
+                json={"id": item["id"], "revision": 1, "remove": True},
+            )
+            self.assertEqual(own(), [])
+            self.assertEqual(self.lib.search(contributor="another")["pictures"][0]["id"], item["id"])
+
     def test_independent_observations(self):
         pid = self.pic
         self.get("/api/info")

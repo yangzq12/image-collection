@@ -33,6 +33,12 @@ module.exports = async function contribute(browser, host, tag) {
       if (i === 1) assert.equal(await p.locator('.observation').filter({ hasText: tag }).count(), 2)
     }
     for (const [i, p] of pages.entries()) {
+      await action(p, 'close')
+      await p.locator('#categories [data-key=mine]').click()
+      await p.waitForFunction(() => document.querySelectorAll('.photo-open').length === 1)
+      await p.locator('.photo-open').first().click()
+      await p.locator('.detail-scroll').waitFor()
+      assert.equal(p.url(), address)
       await p.reload()
       await action(p, 'edit-note')
       assert.equal(await p.locator('#note-form [name=insight]').inputValue(), tag + i)

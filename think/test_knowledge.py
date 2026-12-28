@@ -95,6 +95,11 @@ class Knowledge(unittest.TestCase):
                 with self.assertRaises(Busy):
                     other.use_method(disable)
                 self.assertEqual(other.find_methods(code), [])
+                self.assertNotIn(code, [m["id"] for m in other.find_methods()])
+                self.assertEqual(other.find_methods(contributor="other"), [])
+                self.assertEqual(other.find_methods(contributor="local")[0]["status"], "停用·人工")
+                self.assertEqual(other.summary("local")["mine"]["methods"], 1)
+                self.assertEqual(other.summary("other")["mine"]["methods"], 0)
                 self.assertEqual(studio.get(saved["id"])["methods"], [code])
                 with self.assertRaises(ValueError):
                     reader.start("下一张海报", 1, focus=[code])

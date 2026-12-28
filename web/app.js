@@ -81,10 +81,20 @@ const tabs = (names, selected, action) =>
   names
     .map(
       ([key, label]) =>
-        `<button data-act="${action}" data-key="${e(key)}" aria-pressed="${selected === key}" class="chip" aria-label="${e(label)}">${action === 'way' && label.length > 2 ? `<span class="long-label">${e(label)}</span><span class="short-label">${e(key === '感染' ? '情绪' : key)}</span>` : e(label)}</button>`,
+        `<button data-act="${action}" data-key="${e(key)}" aria-pressed="${selected === key}" class="chip" aria-label="${e(label)}">${action === 'way' && key !== 'mine' && label.length > 2 ? `<span class="long-label">${e(label)}</span><span class="short-label">${e(key === '感染' ? '情绪' : key)}</span>` : e(label)}</button>`,
     )
     .join('')
 
+function categories() {
+  const methods = isMethods(),
+    savedTab = state.view === 'saved'
+  const value = methods ? layer : current.way
+  const own = state.info.mine?.[methods ? 'methods' : 'pictures']
+  const choices = [['', '全部']]
+  if (!savedTab && (own || value === 'mine')) choices.push(['mine', methods ? '我提炼的' : '我记录的'])
+  const names = methods ? ['创意', '元素', '表现'] : state.info.ways
+  return tabs([...choices, ...names.map((k) => [k, wayLabel[k] || k])], value, methods ? 'layer' : 'way')
+}
 function layoutControls() {
   return `<div class="layout" aria-label="图片排列">${['natural', 'square'].map((mode, i) => `<button class="icon" data-act="layout" data-key="${mode}" aria-pressed="${layout === mode}" title="${i ? '方形网格' : '瀑布流'}" aria-label="${i ? '方形网格' : '瀑布流'}">${icon(i ? 'grid' : 'columns', 17)}</button>`).join('')}</div>`
 }
@@ -117,22 +127,7 @@ function heading() {
     </div>
   </section>
   <div class="toolbar">
-    <div id="categories" class="chips">
-    ${
-      methods
-        ? tabs(
-            [
-              ['', '全部'],
-              ['创意', '创意'],
-              ['元素', '元素'],
-              ['表现', '表现'],
-            ],
-            layer,
-            'layer',
-          )
-        : tabs([['', '全部'], ...state.info.ways.map((k) => [k, wayLabel[k] || k])], current.way, 'way')
-    }
-    </div>
+    <div id="categories" class="chips">${categories()}</div>
     ${
       methods
         ? savedTab
@@ -180,6 +175,10 @@ function syncSelection() {
     <button class="btn accent" data-act="batch" ${summary ? '' : 'disabled'}>加入方案</button>`
 }
 function toggleSelection(kind, key) {
+  if (kind === 'methods' && state.named.get(key)?.status !== '在用' && !selection.methods.includes(key)) {
+    toast('这条方法已暂停，可以打开查阅')
+    return
+  }
   if (selection[kind].includes(key)) selection[kind] = selection[kind].filter((item) => item !== key)
   else selection = combine(selection, { [kind]: [key] })
   syncSelection()
@@ -347,12 +346,23 @@ async function loadPage(append = false) {
     const page = await (methods
       ? api(
           'methods',
-          { query: current.query, layer, ...(bookmarks ? { favorite: saved('method') } : {}) },
+          {
+            query: current.query,
+            ...(layer === 'mine' ? { mine: true } : { layer }),
+            ...(bookmarks ? { favorite: saved('method') } : {}),
+          },
           signal,
         )
       : api(
           'search',
-          { ...current, offset, limit: 36, related, ...(bookmarks ? { favorite: saved('image') } : {}) },
+          {
+            ...current,
+            ...(current.way === 'mine' ? { way: '', mine: true } : {}),
+            offset,
+            limit: 36,
+            related,
+            ...(bookmarks ? { favorite: saved('image') } : {}),
+          },
           signal,
         ))
     if (signal.aborted) return
@@ -436,7 +446,7 @@ function filterPanel() {
     ${methodField(current.method ? [current.method] : [], 'filter')}
     <label>排列方式<select name="order">${options(
       [
-        ['featured', '精选优先'],
+        ['featured', state.view === 'saved' ? '最近收藏' : '精选优先'],
         ['newest', '最近编辑'],
         ['shuffle', '随机排列'],
       ],
@@ -454,7 +464,20 @@ function inlinePics(items) {
 }
 function methodLink(m) {
   return `<button class="method-link" data-act="method" data-key="${m.id}">
-    <span class="layer-icon">${icon('book', 17)}</span><span><b>${e(m.name)}</b><small>${e(m.why)}</small></span>${icon('right', 17)}</button>`
+    <span class="layer-icon">${icon('book', 17)}</span><span><b>${e(m.name)}${m.status !== '在用' ? ' · 已暂停' : ''}</b><small>${e(m.why)}</small></span>${icon('right', 17)}</button>`
+}
+function photoMethods(methods) {
+  // 先显示少量在用方法，旧关联仍可回查。
+  const active = methods.filter((m) => m.status === '在用')
+  const top = active.slice(0, 3)
+  const rest = methods.filter((m) => !top.includes(m))
+  return (
+    top.map(methodLink).join('') +
+    (rest.length
+      ? `<details class="evidence extra-methods">
+   <summary>其他关联 · ${rest.length} ${icon('down', 16)}</summary>${rest.map(methodLink).join('')}</details>`
+      : '')
+  )
 }
 function sourceLink(kind, key) {
   const route = kind + '/' + encode(key)
@@ -496,7 +519,7 @@ function photoDetail(p) {
    ${tags.length ? `<div class="tiny-tags detail-tags">${tags.map((t) => `<button data-act="tag" data-key="${e(t)}" title="搜索相关图片">${e(t)}</button>`).join('')}</div>` : ''}
    <div class="case-heading"><h3>设计方法</h3>
      <button class="text-link" data-act="learn-from">${icon('plus', 14)}用这张图提炼</button></div>
-   ${p.methods.map(methodLink).join('')}
+   ${photoMethods(p.methods)}
    ${
      r.keys?.length
        ? `<details class="evidence"><summary>画面细节与依据 · ${r.keys.length} 处 ${icon('down', 16)}</summary>
@@ -521,7 +544,10 @@ async function saveMethod(form) {
   if (!form.isConnected) return
   selection = null
   syncSelection()
-  if (isGallery()) await loadPage()
+  if (isGallery()) {
+    $('#categories').innerHTML = categories()
+    await loadPage()
+  }
   if (form.isConnected) await openDetail('method', item.id)
   toast('已收录，原图和方法已关联')
 }
@@ -611,6 +637,7 @@ async function writeNote(form, remove) {
   await refresh()
   if (!form.isConnected) return
   if (isGallery()) {
+    $('#categories').innerHTML = categories()
     if (form.dataset.edit === 'upload' && state.view === 'home') {
       resetQuery()
       current.order = 'newest'

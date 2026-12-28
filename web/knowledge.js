@@ -204,6 +204,31 @@ function illustration(pic, index, value) {
   </section>`
 }
 
+const plainName = (text) =>
+  text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, '')
+function methodAnchor(m) {
+  return `<a class="text-link" target="_blank" rel="noopener" href="#method/${encode(m.id)}">${e(m.name)} ${icon('right', 15)}</a>`
+}
+function commonMethods(details) {
+  const shared = details[0].methods.filter(
+    (m) => m.status === '在用' && details[1].methods.some((k) => k.id === m.id),
+  )
+  if (!shared.length) return ''
+  return `<details class="evidence already-linked"><summary>两图已共用的方法 · ${shared.length} ${icon('down', 15)}</summary>
+    ${shared.map((m) => `<p>${methodAnchor(m)}</p>`).join('')}</details>`
+}
+function checkName(form) {
+  const field = form.elements.namedItem('name')
+  const name = plainName(field.value)
+  const existing = name && state.info.methods.find((m) => plainName(m.name) === name)
+  const box = $('#name-match', form)
+  box.hidden = !existing
+  field.setCustomValidity(existing ? '方法名已存在，请区别于已有做法。' : '')
+  box.innerHTML = existing ? `已有同名方法 ${methodAnchor(existing)}` : ''
+}
 function principle() {
   const layers = ['创意', '元素', '表现']
   const groups = layers
@@ -220,6 +245,7 @@ function principle() {
       <label>方法名称<input maxlength="40" name="name" required placeholder="例如，让轨迹指向主体"></label>
       <label>用于哪个环节<select name="post" required><option value="">选择环节</option>${groups}</select></label>
     </div>
+    <div id="name-match" class="warning" role="status" hidden></div>
     <label>怎么做<textarea name="how" rows="2" maxlength="350" required placeholder="写出换个主体也能照做的步骤"></textarea></label>
     <label>为什么有效<textarea name="why" rows="2" maxlength="220" required placeholder="观众会从这些细节看懂什么？"></textarea></label>
     <div class="form-row">
@@ -241,6 +267,7 @@ async function compare(photos, work, writing = false) {
     <form id="learn-form" class="form-pad" novalidate>
       <div id="compare">
         <p class="muted">核对已有记录，找出不同主体上都成立的做法。点击图片查看原图。</p>
+        ${commonMethods(details)}
         <div class="pair">${details
           .map((p, i) =>
             illustration(
@@ -274,7 +301,11 @@ async function compare(photos, work, writing = false) {
     updateWork({ ...answers(form), writing: form.dataset.writing === 'true' })
     $('#learn-state').textContent = '草稿已暂存'
   }
-  form.oninput = remember
+  checkName(form)
+  form.oninput = (ev) => {
+    if (ev.target.name === 'name') checkName(form)
+    remember()
+  }
   $('#learn-back').onclick = () => {
     if (form.dataset.writing === 'true') {
       stage(form, false)
@@ -342,15 +373,7 @@ export async function submitMethod(form) {
   const body = answers(form)
   if (!writing) {
     const [a, b] = body.examples
-    const same = (k) =>
-      a[k]
-        .replace(/[\s\p{P}]/gu, '')
-        .normalize('NFKC')
-        .toLowerCase() ===
-      b[k]
-        .replace(/[\s\p{P}]/gu, '')
-        .normalize('NFKC')
-        .toLowerCase()
+    const same = (k) => plainName(a[k]) === plainName(b[k])
     if (same('subject') || same('see')) throw new Error('请对比不同主体，分别填入它们的可见依据')
     updateWork({ ...body, writing: true })
     stage(form, true)
