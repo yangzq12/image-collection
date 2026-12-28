@@ -12,13 +12,22 @@ module.exports = async function browse(browser, host) {
   const act = (k) => click('[data-act=' + k + ']')
   try {
     await page.goto(host)
+    await page.fill('#query', 'absent778812xy')
+    await page.press('#query', 'Enter')
+    await visible('#listing .empty')
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'query')
     await page.fill('#query', '不要出现价格和优惠')
     await visible('#summary .excluded')
     assert.match(await page.innerText('#summary'), /按文字记录排除「价格、优惠」/)
     assert.equal(await find('.related-method, [data-act=brief]').count(), 0)
     assert.ok(await find('.photo-card').count())
     await page.fill('#query', '汽车')
-    await page.waitForFunction(() => history.state?.browse?.current?.query === '汽车')
+    await page.press('#query', 'Enter')
+    await page.waitForFunction(
+      () =>
+        history.state?.browse?.current?.query === '汽车' &&
+        document.activeElement === document.querySelector('#listing .photo-open'),
+    )
     await act('more')
     await page.waitForFunction(() => document.querySelectorAll('.photo-card').length > 36)
     const target = find('#wall .photo-open').nth(37)

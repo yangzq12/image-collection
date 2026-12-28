@@ -206,8 +206,7 @@ async function renderBrowser(restoreCount = 0, firstPage) {
     if (evt.isComposing) return
     if (evt.key === 'Enter') {
       evt.preventDefault()
-      updateQuery(input.value, 0)
-      input.blur()
+      submitQuery(input).catch(report)
     }
     if (evt.key === 'Escape') {
       evt.preventDefault()
@@ -249,6 +248,17 @@ function favoritesChanged(kind) {
 }
 function saveBrowse() {
   remember({ current, layer, savedMethods, count: state.images.length })
+}
+// 输入时保留光标。明确按回车后才跳到第一条结果，已经完成的查询不用重复请求。
+async function submitQuery(input) {
+  clearTimeout(searchTimer)
+  const value = input.value.trim()
+  const result = () => $('#listing .photo-open, #listing .method-card > button')
+  if (loading || controller?.signal.aborted || value !== current.query || !result()) {
+    current.query = value
+    if (!(await loadPage())) return
+  }
+  if (input.isConnected && document.activeElement === input && !panel.open) result()?.focus()
 }
 function updateQuery(value, delay = 200) {
   clearTimeout(searchTimer)
