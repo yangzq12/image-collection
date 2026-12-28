@@ -685,6 +685,7 @@ export async function action(btn, navigate) {
       job: j,
       selected: m.selected,
       parent: art?.ready ? art : p.art.find((a) => a.token === art?.parent && a.ready),
+      retry: art && !art.ready && art.digest ? art : undefined,
       note: act === 'journey-revise-advice' ? art.review.next : art && !art.ready ? art.note : '',
       done: (item) => {
         if (m !== current) return

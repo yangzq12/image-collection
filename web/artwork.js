@@ -146,13 +146,14 @@ function specifications(remarks, notes, unknown = []) {
    `
 }
 
-export function paintForm(record, { job, selected = 0, parent, note = '', done } = {}) {
+export function paintForm(record, { job, selected = 0, parent, retry, note = '', done } = {}) {
   const online = state.info.codex
   const data = {
     ...entry(record),
     source: job?.token || '',
     number: selected,
     parent: parent?.token || '',
+    ...(retry ? { retry: retry.token } : {}),
   }
   const confirmation = {
     previous: record.art?.[0]?.token,

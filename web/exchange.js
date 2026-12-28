@@ -34,6 +34,12 @@ export function outputPhoto(key, large = false) {
   return '/api/art/' + encodeURIComponent(key) + (large ? '?full=1' : '')
 }
 
+export function galleryPreview(item, large = false) {
+  return item.saved
+    ? '/api/attachment/' + encodeURIComponent(item.saved.art) + '?position=' + item.saved.position
+    : thumb(item, large)
+}
+
 function inputUrl(item, index, art, large) {
   if (item.kind === 'product') return productUrl(item.key, large)
   if (item.kind === 'guide') {
@@ -52,8 +58,9 @@ export function refs(packet, art = '', small = false) {
     .map((ref) => {
       if (ref.kind === 'guide') guide++
       const title = `图 ${ref.index} · ${e(ref.label)}`
-      const src = inputUrl(ref, guide, art, false)
-      const large = inputUrl(ref, guide, art, true)
+      const old = ref.kind === 'guide' && !art && packet.available?.find((r) => r.id === ref.key && r.saved)
+      const src = old ? galleryPreview(old) : inputUrl(ref, guide, art, false)
+      const large = old ? src : inputUrl(ref, guide, art, true)
       return `<a class="ref-file" href="${e(large)}" target="_blank" rel="noopener noreferrer" title="在新窗口打开${title}">
       <img src="${e(src)}" alt="${small ? title : ''}" loading="lazy" decoding="async">
       ${

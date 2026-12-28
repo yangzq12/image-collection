@@ -1,20 +1,6 @@
 // 方案预览、确认页、复制和下载都以服务端整理的输入为准。只读案例使用离线归档。
-import {
-  $,
-  $$,
-  panel,
-  api,
-  show,
-  icon,
-  panelClose,
-  copy,
-  escape as e,
-  options,
-  thumb,
-  toast,
-  cut,
-} from './ui.js'
-import { asFile, textOf, nativeBlock, refs, nativeHint } from './exchange.js'
+import { $, $$, panel, api, show, icon, panelClose, copy, escape as e, options, toast, cut } from './ui.js'
+import { asFile, textOf, nativeBlock, refs, nativeHint, galleryPreview } from './exchange.js'
 
 function lookup(m, version = '') {
   const task = m.job?.token || ''
@@ -189,14 +175,14 @@ export async function inputAction(m, btn) {
 function available(p) {
   if (!p.available.length) return ''
   return `<details class="choose-references expander">
-     <summary>添加图库参考 <small>可选，最多两张</small>${icon('down', 15)}</summary>
-     <p>仅发送选定的图片。图库案例只借鉴所选特征，主体与文字以你的资料为准。</p>
+     <summary>图库参考 <small>可选，最多两张</small>${icon('down', 15)}</summary>
+     <p>${p.available.some((item) => item.saved) ? '已沿用上次指定的参考图。可更改用途，或选「不发送」取消。' : '仅发送选定的图片。'}图库案例只借鉴所选特征，主体与文字以你的资料为准。</p>
      <div class="guide-list">${p.available
        .map(
          (item, i) => `<div class="guide-row">
-       <a href="${e(thumb(item, true))}" target="_blank" rel="noopener noreferrer"><img src="${e(thumb(item))}" loading="lazy" alt="查看参考图 ${i + 1}"></a>
-       <b>${e(cut(item.title, 34))}</b>
-       <select data-guide="${e(item.id)}" aria-label="参考图 ${i + 1} 的用途">${options([['', '不发送'], ...Object.entries(p.uses)], '')}</select>
+       <a href="${e(galleryPreview(item, true))}" target="_blank" rel="noopener noreferrer"><img src="${e(galleryPreview(item))}" loading="lazy" alt="查看参考图 ${i + 1}"></a>
+       <b>${item.saved ? '<small>上次参考</small> ' : ''}${e(cut(item.title, 34))}</b>
+       <select data-guide="${e(item.id)}" aria-label="参考图 ${i + 1} 的用途">${options([['', '不发送'], ...Object.entries(p.uses)], item.saved?.use || '')}</select>
        </div>`,
        )
        .join('')}</div>
@@ -215,7 +201,7 @@ export function paintPreview() {
 }
 
 // 一个表单只允许提交最近一次核对通过的输入。修改备注或参考用途后，旧响应必须失效。
-export function connectPreview(form, base, initial = []) {
+export function connectPreview(form, base) {
   const box = $('.paint-packet', form),
     text = $('.print-preview', box),
     actions = $('.paint-handoff', box),
@@ -233,14 +219,17 @@ export function connectPreview(form, base, initial = []) {
     $$('[data-guide]', area)
       .filter((s) => s.value)
       .map((s) => ({ id: s.dataset.guide, use: s.value }))
-  const chosen = () => ({ ...base, note: note.value.trim(), guides: built ? guides() : initial })
+  const chosen = () => ({ ...base, note: note.value.trim(), guides: guides() })
   const matches = () => last && JSON.stringify(last.query) === JSON.stringify(chosen())
   const valid = () => !!matches() && (!base.parent || !!note.value.trim())
   function sync() {
     const busy = form.dataset.busy
     submit.disabled = !!busy || !valid()
     for (const b of $$('[data-send]', box)) b.disabled = !!busy || !matches()
-    for (const s of $$('[data-guide]', area)) s.disabled = !!busy || (!s.value && guides().length >= 2)
+    const chosenCount = guides().length
+    for (const s of $$('[data-guide]', area)) s.disabled = !!busy || (!s.value && chosenCount >= 2)
+    const label = $('summary small', area)
+    if (label) label.textContent = chosenCount ? '已选 ' + chosenCount + ' 张，可更改' : '可选，最多两张'
     note.readOnly = !!busy
   }
   function changed(now = false) {
@@ -267,7 +256,6 @@ export function connectPreview(form, base, initial = []) {
         area.innerHTML = available(packet)
         built = true
         for (const option of $$('[data-guide]', area)) {
-          option.value = initial.find((c) => c.id === option.dataset.guide)?.use || ''
           option.onchange = () => changed(true)
         }
       }

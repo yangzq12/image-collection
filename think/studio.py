@@ -716,23 +716,57 @@ class Studio:
         options = list(dict.fromkeys([*record.get("images", []), *(i["id"] for i in cases)]))
         return current, source, number, spec, options
 
+    def _guide_options(self, keys, previous, spec):
+        """改图或重试时先列出上次选定的实际附件。再次提交仍以这次逐张指定的用途为准。"""
+        self.library.refresh()
+        options = {}
+        if previous:
+            old = [im for im in spec.get("prepared", {}).get("images", []) if im["kind"] == "guide"]
+            for index, image in enumerate(old, 1):
+                key = image["key"]
+                options[key] = {
+                    "id": key,
+                    "title": self.library.rows.get(key, {}).get("title") or "上一版的" + image["label"],
+                    "saved": {
+                        "art": previous,
+                        "position": index,
+                        "use": image["mode"],
+                        "sha256": image["sha256"],
+                    },
+                }
+        for key in keys:
+            item = self.library.rows.get(key)
+            if item and item["hasImage"] and key not in options:
+                options[key] = {"id": key, "title": item["title"]}
+        return list(options.values())
+
+    def _guide(self, option):
+        if saved := option.get("saved"):
+            image = self.rt.illustrations.view(saved["art"], self.space, saved["position"])
+            if recording.digest(image) != saved["sha256"]:
+                raise Busy("先前的参考图与记录不一致，请先取消这张参考图。")
+            return image
+        return handoff.reference(self.library, option["id"])
+
     def _prepare(self, body, *, paint=False):
         art = self.rt.illustrations
         parent = identifier(body["parent"]) if body.get("parent") else ""
         record, source, number, spec, keys = self._draft(body, paint=paint)
-        self.library.refresh()
-        options = [
-            {"id": key, "title": self.library.rows[key]["title"]}
-            for key in keys
-            if key in self.library.rows and self.library.rows[key]["hasImage"]
-        ]
-        guides, extras = handoff.selected(self.library, body.get("guides", []), options)
+        retry = identifier(body["retry"]) if body.get("retry") else ""
+        previous = {}
+        if parent:
+            previous = art.require_parent(parent, self.space, record["id"], source, number, spec)
+        if retry:
+            previous = art.require_parent(
+                retry, self.space, record["id"], source, number, spec, retry_parent=parent
+            )
+        options = self._guide_options(keys, retry or parent, previous)
+        guides, extras = handoff.selected(body.get("guides", []), options, self._guide)
         spec["guides"] = guides
         uses = (spec.get("sheet") or {}).get("references", [])
         refs = [*recording.products(spec["products"], uses), *guides]
         files = [materials.image(self.db, self.space, k) for k in spec["products"]] + extras
         if parent:
-            art.require_parent(parent, self.space, record["id"], source, number, spec)
             refs.append(recording.artwork(parent))
             files.append(art.view(parent, self.space))
         spec["prepared"] = handoff.compose(spec, refs, files)

@@ -167,19 +167,23 @@ class Illustrations:
         self.pool.submit(self._execute, token, space, review_only=True)
         return self.status(token, space)
 
-    def require_parent(self, parent, space, key, source, number, spec):
+    def require_parent(self, parent, space, key, source, number, spec, *, retry_parent=None):
         original = self.status(parent, space)
+        valid = original["ready"]
+        if retry_parent is not None:
+            valid = original["state"] in ("failed", "stopped") and original["parent"] == retry_parent
         if (
-            not original["ready"]
+            not valid
             or original["project"] != key
             or original["source"] != source
             or original["number"] != number
         ):
-            raise ValueError("请选择同一方向的一张成图继续修改")
+            raise ValueError("请选择同一方向的图片进行修改或重试")
         prior = json.loads(self._find(parent, space, "a.spec")[0])
         # 选图和编辑可能在不同窗口同时发生，不能将新产品套到旧手稿上。
         if any(prior[k] != spec[k] for k in ("products", "ratio", "instructions")):
             raise Busy("素材或制图说明已经变化，请先按当前方案重新生图")
+        return prior
 
     def start(self, record, space, token, source, number, spec, *, parent="", previous=None, guides=()):
         key = record["id"]

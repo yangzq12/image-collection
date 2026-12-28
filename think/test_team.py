@@ -1158,6 +1158,31 @@ class CreativeSpace(unittest.TestCase):
         self.assertEqual([c["role"] for c in calls], ["paint", "proof"])
         self.post("traces", {"id": p["id"]}, 404, self.b)
         self.check_record_pack({"id": p["id"]})
+        # 底图所用图库照片已经移除，修改版仍可沿用归档副本，且不自动发送未选图片。
+        new = self.request(p, parent=job["token"], previous=job["token"], note="保留底图结构")
+        show = self.post("render-input", new)
+        self.assertEqual([entry["saved"]["use"] for entry in show["available"]], ["palette", "texture"])
+        self.assertEqual([item["kind"] for item in show["images"]], ["product", "parent"])
+        self.post("render-input", {**new, "retry": job["token"]}, 400)
+        self.post("render-input", new, 404, self.b)
+        current = {**new, "guides": [{**a, "use": "layout"}]}
+        modified = self.post("render-input", current)
+        self.assertEqual(modified["images"][1]["sha256"], saved["images"][2]["sha256"])
+        self.assertEqual(modified["images"][1]["label"], "构图参考")
+        self.assertEqual(self.check_file_pack(current, modified)[1], files[2])
+        self.draw.side_effect = codex_client.ProviderError(codex_client.LIMIT)
+        self.post("paint", {**current, "digest": modified["digest"]})
+        failed = self.wait(current, "painting")
+        self.assertEqual(failed["state"], "failed")
+        retry = {**current, "retry": failed["token"]}
+        same = self.post("render-input", retry)
+        self.assertEqual(modified["digest"], same["digest"])
+        self.assertEqual(same["available"][0]["saved"]["use"], "layout")
+        self.post("render-input", {**retry, "parent": ""}, 400)
+        self.post("render-input", retry, 404, self.b)
+        calls = self.post("traces", {"id": p["id"]})["calls"]
+        self.assertEqual(calls[-1]["issue"], codex_client.LIMIT)
+        self.assertIsNone(calls[-1]["response"])
 
     def test_no_phantom_files_or_undelivered_copy(self):
         self.reply = lambda t: example(t, plain=True)

@@ -32,7 +32,7 @@ def reference(library, key, expected=None):
     return data
 
 
-def selected(library, choices, options):
+def selected(choices, options, load):
     """仅对用户逐张指定、且属于该方案的图库图做格式转换。检索候选默认不随图发送。"""
     if not isinstance(choices, list) or len(choices) > 2:
         raise ValueError("最多选择两张图库参考")
@@ -53,7 +53,7 @@ def selected(library, choices, options):
         seen.add(key)
         label, use = USES[option["use"]]
         refs.append({"kind": "guide", "key": key, "label": label, "use": use, "mode": option["use"]})
-    images = [reference(library, ref["key"]) for ref in refs]
+    images = [load(available[ref["key"]]) for ref in refs]
     return refs, images
 
 
