@@ -5,8 +5,9 @@ import secrets
 import time
 from io import BytesIO
 
-from catalog import image_files, strings
+from catalog import image_files, integer, strings
 from PIL import Image
+from storage import Busy
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS materials(
@@ -14,7 +15,59 @@ CREATE TABLE IF NOT EXISTS materials(
  width INTEGER NOT NULL, height INTEGER NOT NULL, created INTEGER NOT NULL,
  content BLOB NOT NULL, thumb BLOB NOT NULL, UNIQUE(space,digest)
 );
+CREATE INDEX IF NOT EXISTS recent_materials ON materials(space,created DESC);
 """
+
+# 所有引用都在方案空间内。更换方案素材后，旧的岗位记录和手稿成图仍能找到当时的照片。
+USED = """
+WITH used(id) AS (
+    SELECT m.value FROM project_spaces s JOIN projects p USING(id)
+    JOIN json_each(p.body, '$.products') m WHERE s.space=:space
+    UNION
+    SELECT m.value FROM project_spaces s JOIN project_runs r ON s.id=r.project
+    JOIN json_each(r.original, '$.products') m WHERE s.space=:space
+    UNION
+    SELECT m.value FROM project_spaces s JOIN illustrations a ON s.id=a.project
+    JOIN json_each(a.spec, '$.products') m WHERE s.space=:space
+)
+"""
+PAGE_SIZE = 24
+
+
+def available(db, space):
+    return bool(db.first("SELECT 1 FROM materials WHERE space=? LIMIT 1", (space,)))
+
+
+def recent(db, space, offset):
+    offset = integer(offset, 0, 1_000_000)
+    rows = db.rows(
+        USED
+        + """
+        SELECT id,width,height,created,id IN (SELECT id FROM used) AS used
+        FROM materials WHERE space=:space ORDER BY created DESC,rowid DESC LIMIT :n OFFSET :offset""",
+        {"space": space, "n": PAGE_SIZE + 1, "offset": offset},
+    )
+    return {
+        "pictures": [{**dict(row), "used": bool(row["used"])} for row in rows[:PAGE_SIZE]],
+        "more": len(rows) > PAGE_SIZE,
+    }
+
+
+def discard(db, space, key):
+    """删除前在事务内复查，避免旧窗口删除另一个窗口刚刚保存的素材。"""
+    with db.transaction():
+        row = db.first(
+            USED
+            + """SELECT id IN (SELECT id FROM used) FROM materials
+                WHERE space=:space AND id=:id""",
+            {"space": space, "id": key},
+        )
+        if not row:
+            raise KeyError("没有这张素材")
+        if row[0]:
+            raise Busy("这张照片仍用于方案或创作记录，需要保留")
+        db.rows("DELETE FROM materials WHERE space=? AND id=?", (space, key))
+        return {"removed": True, "more": available(db, space)}
 
 
 def upload(db, space, raw):

@@ -312,9 +312,19 @@ class Studio:
             ),
         )
 
+    def photos(self, body):
+        return materials.recent(self.db, self.space, body.get("offset", 0))
+
+    def discard_photo(self, body):
+        if body.get("confirmed") is not True:
+            raise ValueError("请先确认要删除这张未使用的照片")
+        return materials.discard(self.db, self.space, identifier(body.get("id")))
+
     def save(self, body):
         data = self._body(body)
         with self.db.transaction():
+            # _body 中校验后，另一窗口可能刚刚清除了未使用的照片。
+            materials.validate(self.db, self.space, data["products"])
             if "id" in body:
                 record = self._check(body)
             else:

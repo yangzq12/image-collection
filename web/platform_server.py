@@ -167,6 +167,7 @@ def create_app(studio):
             "model": health["model"],
             "codex": health["ready"],
             "example": example_available(EXAMPLE_FILES),
+            "hasMaterials": materials.available(studio.db, space),
             "bookExample": example_available(BOOK_FILES),
             "ratios": RATIOS,
             "active": health["active"],
@@ -176,7 +177,9 @@ def create_app(studio):
         path = request.url.path
         if path == "/":
             return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
-        if path in ("/think", "/think/", "/library", "/library/", "/upload"):
+        if path in ("/think", "/think/"):
+            return RedirectResponse("/#create", status_code=303)
+        if path in ("/library", "/library/", "/upload"):
             return RedirectResponse("/#home", status_code=303)
         if path == "/favicon.ico":
             return Response(status_code=204)
@@ -287,6 +290,8 @@ def create_app(studio):
     }
     personal_actions = {
         "save": "save",
+        "materials": "photos",
+        "discard-material": "discard_photo",
         "preview": "preview",
         "plans": "list_plans",
         "archive": "archive",

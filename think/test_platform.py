@@ -158,7 +158,9 @@ class Application(unittest.TestCase):
             "/assets/delivery.js",
         ):
             self.assertTrue(self.get(path).content)
-        for path in ("/think", "/think/", "/library", "/library/", "/upload"):
+        for path in ("/think", "/think/"):
+            self.assertEqual(self.get(path, 303).headers["location"], "/#create")
+        for path in ("/library", "/library/", "/upload"):
             self.assertEqual(self.get(path, 303).headers["location"], "/#home")
         for path in (
             "/.env",

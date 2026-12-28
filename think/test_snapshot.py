@@ -14,8 +14,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from catalog import ASSETS
+from illustrations import TABLE as PAINT
+from materials import SCHEMA as MATERIALS
 from runtime import TABLE
-from snapshot import DB, LEDGER, MANIFEST, create, verify
+from snapshot import DB, EXAMPLE, LEDGER, MANIFEST, create, verify
 from storage import Store
 from studio import SCHEMA
 
@@ -34,6 +36,7 @@ class Snapshot(unittest.TestCase):
         self.local = ["data/collection/" + self.key + suffix for suffix in (".webp", ".small.webp")]
         self.private = [
             *self.local,
+            *sorted(EXAMPLE),
             LEDGER,
             "data/think/cache/" + self.key + ".json",
             "data/observe/restore-prompts.json",
@@ -43,6 +46,7 @@ class Snapshot(unittest.TestCase):
             *self.private,
             *self.media,
             "data/password.txt",
+            "data/think/showcase/private.json",
             ".env",
             "data/think/dev/confidential.txt",
         ]:
@@ -69,12 +73,38 @@ class Snapshot(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify(file, restore=target)
 
+    def test_private_material_and_finished_drawing_in_database(self):
+        with closing(Store(self.root / DB)) as db:
+            db.conn.executescript(MATERIALS + PAINT)
+            db.rows(
+                "INSERT INTO materials VALUES(?,?,?,?,?,?,?,?)",
+                ("photo", "space", "digest", 1, 1, 0, b"private photo", b"thumb"),
+            )
+            db.rows("""INSERT INTO illustrations
+                       (token,project,revision,source,number,parent,spec,state,phase,owner,created,updated)
+                       VALUES('image','plan',1,'',0,'','{}','running','drawing','owner',0,0)""")
+            with self.assertRaisesRegex(ValueError, "生图"):
+                create(self.root)
+            db.rows(
+                "UPDATE illustrations SET state='done',phase='done',content=?,thumb=?",
+                (b"private artwork", b"thumb"),
+            )
+            verify(create(self.root), restore=self.out)
+        with closing(sqlite3.connect(self.out / DB)) as saved:
+            self.assertEqual(
+                saved.execute("SELECT content FROM materials").fetchone()[0], b"private photo"
+            )
+            self.assertEqual(
+                saved.execute("SELECT content FROM illustrations").fetchone()[0], b"private artwork"
+            )
+
     def test_reject_malformed(self):
         valid = create(self.root)
         for broken in (
             "../outside",
             "data/password.txt",
             "data/think/dev/private.json",
+            "data/think/showcase/private.json",
             ".env",
             "images/unauthorized.png",
             LEDGER,

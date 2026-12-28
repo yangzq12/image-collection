@@ -171,6 +171,45 @@ class CreativeSpace(unittest.TestCase):
         for sensitive in ["intro", "products", "art", "runs", "个人说明", key]:
             self.assertNotIn(sensitive, pack(data))
 
+    def test_reuse_only_my_photos_and_discard_unused(self):
+        self.assertFalse(self.a.get("/api/info").json()["hasMaterials"])
+        key = self.upload()
+        self.assertTrue(self.a.get("/api/info").json()["hasMaterials"])
+        self.assertFalse(self.b.get("/api/info").json()["hasMaterials"])
+        self.assertEqual(self.post("materials", {}, browser=self.b)["pictures"], [])
+        self.post("materials", {"offset": True}, 400)
+        listing = self.post("materials", {})
+        self.assertEqual(len(listing["pictures"]), 1)
+        photo = listing["pictures"][0]
+        self.assertEqual(photo["id"], key)
+        self.assertFalse(photo["used"])
+        self.assertEqual(set(photo), {"id", "width", "height", "created", "used"})
+        drop = {"id": key, "confirmed": True}
+        self.post("discard-material", drop, 404, self.b)
+        self.post("discard-material", {"id": key}, 400)
+        p = self.plan(products=[key])
+        self.assertTrue(self.post("materials", {})["pictures"][0]["used"])
+        self.post("discard-material", drop, 409)
+        self.post("save", {**p, "products": []})
+        self.assertTrue(self.post("discard-material", drop)["removed"])
+        self.assertFalse(self.a.get("/api/info").json()["hasMaterials"])
+        self.assertEqual(self.a.get("/api/material/" + key).status_code, 404)
+        self.post("discard-material", drop, 404)
+        self.assertNotEqual(self.upload(), key)
+        self.assertEqual(self.calls, [])
+
+    def test_photos_needed_by_history_survive_new_brief(self):
+        for mode in ("draft", "job"):
+            key = self.upload(raw=sample(78 if mode == "draft" else 96))
+            plan = self.plan(products=[key], picture="先拍钥匙")
+            req = self.request(plan)
+            self.post("paint" if mode == "draft" else "generate", req)
+            job = self.wait(req, "painting" if mode == "draft" else "job")
+            self.assertEqual(job["state"], "done", job)
+            self.post("save", {**plan, "products": []})
+            self.post("discard-material", {"id": key, "confirmed": True}, 409)
+            self.assertEqual(self.a.get("/api/material/" + key).status_code, 200)
+
     def test_independent_roles_and_real_retrieval(self):
         pic = next(iter(self.lib.featured))
         p = self.plan(images=[pic])

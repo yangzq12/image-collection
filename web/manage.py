@@ -145,7 +145,7 @@ class Service:
         if current.get("platform") != "image-collection":
             raise RuntimeError("端口的服务标识有变化，已保留原进程")
         if current.get("active"):
-            raise RuntimeError("仍有写作任务，请先在方案中结束任务")
+            raise RuntimeError("仍有创作或生图任务，请等待完成或在方案中停止")
         start = self.stamp(pid)
         if start is None or self.pid() != pid:
             raise RuntimeError("进程已经变更，请检查状态")

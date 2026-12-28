@@ -1,5 +1,6 @@
 // 商品实拍与图库参考分开。浏览器草稿只保存素材编号，不写原图或文件名。
-import { $, icon, panelClose, show, toast, escape as e, api } from './ui.js'
+import { $, $$, icon, panel, panelClose, show, close, state, toast, escape as e, api } from './ui.js'
+import { localDrafts } from './drafts.js'
 
 const formats = ['image/jpeg', 'image/png', 'image/webp']
 const max = 3
@@ -26,8 +27,10 @@ export function materialFields(data) {
         <input type="file" class="products-input" accept="image/png,image/webp,image/jpeg" multiple hidden>
         <button type="button" class="attach-product" aria-label="添加照片" title="JPG、PNG 或 WebP，最多 3 张">${icon('photo', 18)}添加照片</button>
         <button type="button" class="add-intro" aria-controls="intro" aria-expanded="${open}">${icon('plan', 17)}补充介绍</button>
+        <button class="my-materials" type="button" hidden>已有照片</button>
         <span class="material-state" role="status"></span>
       </div>
+      <p class="material-privacy" hidden>照片保存在这个浏览器对应的方案空间，不加入共享图库。</p>
       <div id="intro" ${open ? '' : 'hidden'}>
         <div class="intro-label"><label for="description">已有介绍</label>
         <input type="file" class="notes-input" accept=".txt,.md,text/plain,text/markdown" hidden>
@@ -42,9 +45,140 @@ function thumbnail(id, i, count) {
     <button type="button" class="inspect-product" data-product="${id}" title="放大照片" aria-label="查看第 ${i + 1} 张素材">
       <img src="${productUrl(id)}" alt="素材 ${i + 1}">
     </button>
-    ${count > 1 ? (i === 0 ? '<span>主图</span>' : `<button type="button" class="prioritize" data-primary="${id}" aria-label="将第 ${i + 1} 张设为主图">设为主图</button>`) : ''}
+    ${count > 1 ? (i === 0 ? '<span>主图</span>' : `<button type="button" class="prioritize" data-primary="${id}" aria-label="设为主图，第 ${i + 1} 张素材">设为主图</button>`) : ''}
     <button type="button" class="remove-photo" data-remove="${id}" aria-label="移除第 ${i + 1} 张素材">${icon('close', 14)}</button>
   </div>`
+}
+
+// 浏览器能复用自己上传的照片。本机草稿、已保存方案和历史记录里仍被用到的照片都要保留。
+async function openPhotos(holder, ids, apply) {
+  const selected = new Set()
+  const inDraft = () => new Set(localDrafts('', true).flatMap((item) => item.products))
+  show(
+    `<div class="dialog-bar"><h2 id="panel-name">已有照片</h2>${panelClose}</div>
+    <div class="material-library">
+      <p class="muted">来自当前浏览器。已保存的方案、历史记录和本机草稿用到的照片会保留。</p>
+      <div class="my-photos" aria-label="我的照片"></div>
+      <p class="photo-message" role="status">正在查看照片…</p>
+      <button type="button" class="text-link more-photos" hidden>加载更多</button>
+    </div>
+    <div class="dialog-foot">
+      <span class="selection-total" role="status"></span>
+      <button type="button" class="btn plain" data-act="close">取消</button>
+      <button type="button" class="btn accent use-photos" disabled>添加照片</button>
+    </div>`,
+    'personal-photos',
+  )
+  const list = $('.my-photos', panel)
+  const more = $('.more-photos', panel)
+  const message = $('.photo-message', panel)
+  const choose = $('.use-photos', panel)
+  const count = $('.selection-total', panel)
+  let fetching = false
+  const stillHere = () => list.isConnected && panel.open && holder.isConnected
+  const redraw = () => {
+    for (const btn of $$('[data-select-photo]', list)) {
+      const key = btn.dataset.selectPhoto
+      const added = selected.has(key)
+      const attached = ids.includes(key)
+      btn.disabled = attached || (!added && ids.length + selected.size >= max)
+      btn.setAttribute('aria-pressed', String(attached || added))
+      const remove = $('[data-discard]', btn.parentNode)
+      if (remove) remove.disabled = added
+    }
+    count.textContent = '已选 ' + (ids.length + selected.size) + ' / ' + max + ' 张'
+    choose.disabled = selected.size === 0
+    if (!list.childElementCount && !fetching) message.textContent = '这里暂时还没有可选的照片。'
+  }
+  async function load() {
+    if (fetching || !stillHere()) return
+    fetching = true
+    more.disabled = true
+    try {
+      const data = await api('materials', { offset: list.childElementCount })
+      if (!stillHere()) return
+      const drafts = inDraft()
+      for (const item of data.pictures) {
+        const id = item.id
+        if (!safe(id) || $('[data-select-photo="' + id + '"]', list)) continue
+        const pinned = ids.includes(id)
+        const used = item.used || drafts.has(id)
+        const dimensions = Number(item.width) + ' × ' + Number(item.height)
+        const index = list.childElementCount + 1
+        list.insertAdjacentHTML(
+          'beforeend',
+          `<div>
+         <button type="button" data-select-photo="${id}" aria-label="选择第 ${index} 张照片，${dimensions}">
+         <img src="${productUrl(id)}" loading="lazy" alt=""><span>${icon('check', 16)}</span>
+         </button>
+         <div class="personal-caption"><small>${dimensions}</small>
+          ${pinned || used ? `<small>${pinned ? '已添加' : '使用中'}</small>` : `<button type="button" data-discard="${id}" aria-label="删除第 ${index} 张照片">删除</button>`}</div>
+         </div>`,
+        )
+      }
+      message.textContent = ''
+      more.hidden = !data.more
+      more.textContent = '加载更多'
+      state.info.hasMaterials = !!list.childElementCount
+      $('.my-materials', holder).hidden = !state.info.hasMaterials
+    } catch (err) {
+      message.textContent = err.message
+      more.hidden = false
+      more.textContent = '重新加载'
+    } finally {
+      more.disabled = false
+      fetching = false
+      if (stillHere()) redraw()
+    }
+  }
+  list.onclick = async (ev) => {
+    const btn = ev.target.closest('button')
+    if (!btn || btn.disabled || fetching || !stillHere()) return
+    const id = btn.dataset.selectPhoto
+    if (id) {
+      if (selected.has(id)) selected.delete(id)
+      else if (!ids.includes(id) && selected.size + ids.length < max) selected.add(id)
+      redraw()
+      return
+    }
+    const key = btn.dataset.discard
+    if (!key || ids.includes(key) || selected.has(key)) return
+    if (inDraft().has(key)) {
+      toast('这张照片仍用于本机草稿，需要保留')
+      return
+    }
+    if (!confirm('从方案空间删除这张照片？其他标签页里还没保存的输入也将无法使用它。')) return
+    fetching = true
+    btn.disabled = true
+    try {
+      const result = await api('discard-material', { id: key, confirmed: true })
+      state.info.hasMaterials = result.more
+      if (holder.isConnected) $('.my-materials', holder).hidden = !result.more
+      if (!stillHere()) return
+      btn.closest('.my-photos > div').remove()
+      message.textContent = '已删除这张照片'
+      ;(
+        $('[data-select-photo]:not(:disabled)', list) ||
+        (more.hidden && $('[data-act=close]', panel)) ||
+        more
+      ).focus({ preventScroll: true })
+    } catch (err) {
+      if (stillHere()) {
+        btn.disabled = false
+        toast(err.message)
+      }
+    } finally {
+      fetching = false
+      if (stillHere()) redraw()
+    }
+  }
+  more.onclick = load
+  choose.onclick = () => {
+    if (!stillHere() || selected.size + ids.length > max) return
+    close()
+    apply([...selected])
+  }
+  await load()
 }
 
 export function bindMaterials(container, data, commit) {
@@ -54,6 +188,8 @@ export function bindMaterials(container, data, commit) {
     field = $('textarea', intro),
     strip = $('.product-strip', holder),
     add = $('.attach-product', holder),
+    existing = $('.my-materials', holder),
+    privacy = $('.material-privacy', holder),
     expand = $('.add-intro', holder),
     message = $('.material-state', holder),
     notes = $('.notes-input', holder)
@@ -61,6 +197,9 @@ export function bindMaterials(container, data, commit) {
   let ids = (data.products || []).filter(safe).slice(0, max)
   function render(save = false) {
     strip.hidden = !ids.length
+    privacy.hidden = !ids.length
+    existing.hidden = !state.info.hasMaterials && !ids.length
+    existing.disabled = pending
     strip.innerHTML = ids.map((id, i) => thumbnail(id, i, ids.length)).join('')
     add.disabled = pending || ids.length === max
     add.title = ids.length === max ? '最多 3 张，移除后可更换' : 'JPG、PNG 或 WebP，支持拖放和粘贴'
@@ -103,6 +242,7 @@ export function bindMaterials(container, data, commit) {
         const form = new FormData()
         form.set('image', file)
         const { id } = await api('material', form)
+        state.info.hasMaterials = true
         if (!holder.isConnected) break
         if (!safe(id)) throw new Error('未能保存照片，请再试一次')
         if (ids.includes(id)) throw new Error('这张照片已经添加')
@@ -127,6 +267,14 @@ export function bindMaterials(container, data, commit) {
   notes.onchange = () => {
     input(notes.files)
     notes.value = ''
+  }
+  existing.onclick = () => {
+    if (!pending)
+      openPhotos(holder, ids, (items) => {
+        if (!holder.isConnected || pending) return
+        ids = [...new Set([...ids, ...items])].slice(0, max)
+        render(true)
+      }).catch((err) => toast(err.message))
   }
   add.onclick = () => files.click()
   expand.onclick = () => toggleIntro(intro.hidden)

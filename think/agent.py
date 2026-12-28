@@ -99,7 +99,7 @@ def agent(studio):
 
     @app.tool(structured_output=False)
     def think_step(session: str, answers: str = "", revision: str = "") -> str:
-        """免费读取或提交当前步骤。提交时填写任务 id 对应答案的 JSON 字符串，并原样传回 revision。
+        """读取或提交当前步骤，不调用模型。提交时填写任务 id 对应答案的 JSON 字符串，并原样传回 revision。
         盲读只把每个任务自己的 rules、input 和 schema 单独交给没看过需求的独立读者。"""
         try:
             if not answers:
