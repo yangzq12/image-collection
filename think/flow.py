@@ -1041,6 +1041,18 @@ class Flow:
         return self._slots(s, answers)
 
 
+def task_signature(task):
+    return hashlib.sha256(pack(task).encode()).hexdigest()
+
+
+class Rejected(ValueError):
+    """重交仍有不合格的部分。留下任务编号，用于下一次续写。"""
+
+    def __init__(self, tasks, errors):
+        super().__init__("答案校验未通过　" + " / ".join(errors[:4]))
+        self.tasks = [task["id"] for task in tasks]
+
+
 def corrections(tasks, answers, errors):
     """同阶段只重问有问题的任务。不能归属的跨任务错误只给通用提示。"""
     mapping = {t["id"]: [] for t in tasks}
@@ -1079,6 +1091,8 @@ def corrections(tasks, answers, errors):
         key = t["id"]
         if not mapping[key]:
             continue
+        # 修正与原任务指向同一份交付。该标记只在派工时使用，不交付给岗位。
+        t = {**t, "repair_of": task_signature(t)}
         if t["stage"] == "盲读":
             out.append({**t, "rules": t["rules"] + "\n上一次格式不完整，请遵守所有必填字段。"})
         else:
@@ -1103,7 +1117,7 @@ def complete(flow, value, do):
             if not errors:
                 break
             if attempt:
-                raise ValueError("答案校验未通过　" + " / ".join(errors[:4]))
+                raise Rejected(corrections(tasks, answers, errors), errors)
             wanted = {t["id"] for t in tasks}
             base = answers if isinstance(answers, dict) else {}
             missing = wanted - base.keys()

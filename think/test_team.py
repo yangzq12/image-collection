@@ -342,6 +342,41 @@ class CreativeSpace(unittest.TestCase):
         self.assertEqual([k for k, n in counts.items() if n > 1], ["E-1-E1"])
         self.assertEqual(counts["E-1-E1"], 2)
 
+    def test_recover_valid_correction_when_peer_disconnects_or_fails(self):
+        for failure in ("disconnect", "invalid"):
+            with self.subTest(failure=failure):
+                self.calls.clear()
+
+                def deliver(t, fail=failure):
+                    answer = example(t)
+                    if t["id"] not in {"E-1-E1", "E-2-E1"}:
+                        return answer
+                    if "请按原格式重交" not in t["input"]:
+                        answer["slots"][0]["design"] = ""
+                    elif t["id"] == "E-1-E1":
+                        answer["slots"][0]["design"] = "修正后保留钥匙轮廓"
+                    elif fail == "disconnect":
+                        raise codex_client.ProviderError(codex_client.INTERRUPTED)
+                    else:
+                        answer["slots"][0]["design"] = ""
+                    return answer
+
+                self.reply = deliver
+                req = self.request(self.plan(topic=TOPIC + failure))
+                self.post("generate", req)
+                paused = self.wait(req)
+                self.assertEqual(paused["state"], "failed")
+                self.assertEqual(paused["stage"], "元素")
+                self.reply = example
+                self.post("job", {**req, "action": "retry"})
+                done = self.wait(req)
+                self.assertEqual(done["state"], "done", done["error"])
+                counts = Counter(t["id"] for t, _, _ in self.calls)
+                self.assertEqual(counts["E-1-E1"], 2)
+                self.assertEqual(counts["E-2-E1"], 3)
+                self.assertIn("修正后保留钥匙轮廓", pack(done["result"]["ideas"]))
+                self.assertEqual([k for k, n in counts.items() if n > 1 and not k.endswith("-E1")], [])
+
     def test_resume_after_interrupted_role_and_no_credentials(self):
         def deliver(t):
             if t["id"] == "E-2-E1":

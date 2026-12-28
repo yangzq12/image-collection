@@ -1,13 +1,12 @@
 """每个岗位独立提交、停止与恢复。页面只展示岗位交付物和派工依据。"""
 
-import hashlib
 import json
 import time
 from concurrent.futures import wait
 
 import codex_client
 import materials
-from flow import Flow
+from flow import Flow, task_signature
 from storage import pack
 from team import TITLES, collect
 
@@ -47,14 +46,16 @@ class Assignments:
         with self.db.mutex:
             self.db.conn.executescript(TABLE)
 
-    def invalidate(self, sid):
-        """只重问本步出错的岗位。其它已通过字段校验的答卷仍可复用。"""
-        s = self.db.session(sid)
-        self.db.rows(
-            """UPDATE role_calls SET state='failed',answer=NULL WHERE sid=? AND stage=? AND pass=?
-               AND attempts>1""",
-            (sid, s["stage"], 2 if s.get("revised") else 1),
-        )
+    def invalidate(self, sid, tasks):
+        """只重问仍不合格的岗位。其他岗位已修正的交付仍可复用。"""
+        with self.db.transaction():
+            s = self.db.session(sid)
+            for key in tasks:
+                self.db.rows(
+                    """UPDATE role_calls SET state='failed',answer=NULL WHERE sid=? AND stage=? AND pass=?
+                       AND task=?""",
+                    (sid, s["stage"], 2 if s.get("revised") else 1, key),
+                )
 
     def answer(self, sid, tasks, check):
         s = self.db.session(sid)
@@ -92,10 +93,12 @@ class Assignments:
     def _execute(self, batch, task, photos, check):
         check()
         key = (*batch, task["id"])
-        signature = hashlib.sha256(pack(task).encode()).hexdigest()
+        repair = task.get("repair_of")
+        signature = repair or task_signature(task)
         where = " WHERE sid=? AND stage=? AND pass=? AND task=?"
         row = self.db.first("SELECT * FROM role_calls" + where, key)
-        if row["state"] == "done" and row["signature"] == signature and row["answer"]:
+        # 修正时必须重问。续写时，同轮同输入的修正版可直接重新参加整体验收。
+        if not repair and row["state"] == "done" and row["signature"] == signature and row["answer"]:
             return json.loads(row["answer"])
         self.db.rows(
             """UPDATE role_calls SET state='running',attempts=attempts+1,signature=?,

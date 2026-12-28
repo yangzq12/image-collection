@@ -11,7 +11,7 @@ from pathlib import Path
 
 import codex_client
 import lookup_rank
-from flow import STAGES, complete, form_templates, validate
+from flow import STAGES, Rejected, complete, form_templates, validate
 from illustrations import Illustrations
 from net import Net, family, preference, topic_key
 from preflight import with_checks
@@ -328,8 +328,9 @@ class Runtime:
             self._set(token, "stopped")
         except codex_client.ProviderError as exc:
             self._set(token, "failed", str(exc))
-        except ValueError:
-            self.assignments.invalidate(self._job(token)["sid"])
+        except ValueError as exc:
+            if isinstance(exc, Rejected):
+                self.assignments.invalidate(self._job(token)["sid"], exc.tasks)
             self._set(token, "failed", "本步的交稿未通过核对。已保留前面的结果，可以继续。")
         except Exception as exc:
             LOG.error("终止写作任务 %s", type(exc).__name__)
