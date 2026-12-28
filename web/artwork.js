@@ -6,14 +6,12 @@ import { inspectArtwork } from './inspection.js'
 import { productUrl } from './materials.js'
 import { connectPreview, paintPreview } from './handoff.js'
 import { outputPhoto } from './exchange.js'
-import { sampleImage } from './examples.js'
 
 export const phases = {
   queued: '等候生图',
   preparing: '整理制图要求',
   drawing: '正在生成图片',
   finishing: '正在接收原图',
-  reviewing: '正在校对成图',
   done: '成图已保存',
   stopped: '已停止生图',
   stopping: '正在停止生图',
@@ -21,7 +19,7 @@ export const phases = {
 }
 export const picture = outputPhoto
 const download = (art, cls = 'btn plain') =>
-  `<a class="${cls}" download="设计稿.png" href="${sampleImage(art.token) ? picture(art.token, true) : picture(art.token) + '?download=1'}">${icon('download', 16)}下载原图</a>`
+  `<a class="${cls}" download="设计稿.png" href="${picture(art.token) + '?download=1'}">${icon('download', 16)}下载原图</a>`
 export const artThumb = (item) => `<img src="${picture(item.token)}" loading="lazy" alt="生成的设计图">`
 const selectArt = (model) =>
   model.record.art.filter((a) => a.source === (model.job?.token || '') && a.number === model.selected)
@@ -69,28 +67,6 @@ export function pictureFrame(model) {
     }
     ${art.note ? `<details class="art-note"><summary>本版调整 ${icon('down', 14)}</summary><p>${e(art.note)}</p></details>` : ''}
   </div>`
-}
-
-export function proofCard(art, allowEdit) {
-  if (!art?.ready) return ''
-  if (!art.review)
-    return art.error
-      ? `<div class="warning proof-retry">
-       <p>${e(art.error)}</p>
-       ${allowEdit && !active(art) && state.info.codex ? '<button class="text-link" type="button" data-act="journey-proof">只补校对</button>' : ''}
-     </div>`
-      : ''
-  const r = art.review
-  const points = (title, items) =>
-    items?.length ? `<div><b>${title}</b><ul>${items.map((s) => `<li>${e(s)}</li>`).join('')}</ul></div>` : ''
-  return `<details class="proof-card">
-    <summary>${icon('check', 16)} 成图校对 <small>${r.concerns.length ? '有 ' + r.concerns.length + ' 处建议复查' : '未发现明显问题'}</small>${icon('down', 16)}</summary>
-    <p class="muted">以下为 Codex 目测建议，发布前请对照原件检查文字、商标与细节。</p>
-    ${r.copy ? `<p>读到的标题&emsp;${e(r.copy)}</p>` : ''}
-    ${points('保留了哪些特征', r.kept)}${points('建议复查', r.concerns)}
-    <p>${e(r.next)}</p>
-    ${allowEdit && r.next ? '<button type="button" data-act="journey-revise-advice" class="text-link">用这条建议调整</button>' : ''}
-  </details>`
 }
 
 export function enlarge(model, compare = false) {
@@ -147,7 +123,7 @@ function specifications(remarks, notes, unknown = []) {
    `
 }
 
-export function paintForm(record, { job, selected = 0, parent, retry, note = '', done } = {}) {
+export function paintForm(record, { job, selected = 0, parent, retry, guides, note = '', done } = {}) {
   const online = state.info.codex
   const data = {
     ...entry(record),
@@ -163,7 +139,7 @@ export function paintForm(record, { job, selected = 0, parent, retry, note = '',
   }
   const index = job?.result.ideas.findIndex((i) => i['编号'].endsWith('-' + selected))
   const idea = job?.result.ideas[index]
-  if (job && !idea) throw new Error('请重新选择已交付的方向')
+  if (job && !idea) throw new Error('请先查看已完成的提示词')
   const text = idea ? idea['创意']['画面'] : record.picture
   const line = idea ? idea['创意']['主要的一句字'] : record.line
   const preview = idea
@@ -177,7 +153,7 @@ export function paintForm(record, { job, selected = 0, parent, retry, note = '',
     `<div class="dialog-bar"><h2 id="panel-name">${parent ? '在这张图上修改' : '生成图片'}</h2>${panelClose}</div>
     <form class="form-pad" id="paint-form">
       <div class="paint-source">${parent ? artThumb(parent) : ''}<div>
-      <b>${selected ? '方向 ' + selected : '已保存的主画面'}${record.ratio ? ' · ' + e(record.ratio) : ''}</b>
+      <b>${selected ? '第一阶段交付的画面' : '已保存的主画面'}${record.ratio ? ' · ' + e(record.ratio) : ''}</b>
       <p>${e(text)}</p>
       <p class="print-line"><strong>${parent ? '原方案主文案' : '主文案'}</strong>${e(line || '未单独指定')}</p></div></div>
       <div class="preflight" aria-live="polite">${preview}</div>
@@ -185,7 +161,7 @@ export function paintForm(record, { job, selected = 0, parent, retry, note = '',
         <textarea rows="3" name="note" maxlength="600" ${parent ? 'required autofocus' : ''} placeholder="例如，保留瓶身和标签，标题再小一些。">${e(note)}</textarea>
       </label>
       ${paintPreview()}
-      <p class="muted">${online ? '确认后把上述提示词和所列附件交给 Codex 生图并校对，使用本站的 ChatGPT 额度。图片保存在本方案中。' : e(noClient) + ' 仍可复制提示词或下载完整输入包。'}</p>
+      <p class="muted">${online ? '单独确认后使用本站 ChatGPT 额度，由 Codex 生成一张图。图片保存后即结束。' : e(noClient) + ' 仍可复制提示词或下载完整输入包。'}</p>
       <p class="paint-error" role="alert" hidden></p>
       <div class="dialog-foot"><button type="button" class="btn plain" data-act="close">取消</button>
         <button type="submit" class="btn accent" disabled ${online ? '' : 'hidden'}>${icon('spark', 16)}${parent ? '生成修改版' : '确认生图'}</button>
@@ -195,7 +171,7 @@ export function paintForm(record, { job, selected = 0, parent, retry, note = '',
   )
   const form = $('#paint-form')
   const button = $('[type=submit]', form)
-  const previewer = connectPreview(form, data)
+  const previewer = connectPreview(form, data, guides)
   if (!job) {
     const section = $('.preflight', form)
     api('preview', { ...content(record), ...entry(record) })

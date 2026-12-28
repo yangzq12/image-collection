@@ -180,13 +180,29 @@ def claims(text):
     return result
 
 
+# 仅过滤画面描述里有明确制图语境的比例和焦距。上版文字、价格、规格照常核对。
+_VISUAL = re.compile(
+    r"(?:(?:占据?|占到|占了|留出|预留|保留)(?:整[个张]?)?(?:画面|画布|版面|海报|全图|图幅|图面|图)"
+    r"(?:的)?(?:宽度|高度|面积|空间|宽|高)?(?:的)?|(?:画面|画布|版面|海报|全图)(?:宽度|高度|面积|宽|高)(?:的)?|留白)"
+    r"(?:约为|大约|约|为)?\s*\d+(?:\.\d+)?\s*%"
+    r"|(?:焦距|焦段|等效)(?:约为|约|为)?\s*\d+(?:\.\d+)?\s*(?:mm|毫米)"
+    r"|\d+(?:\.\d+)?\s*(?:mm|毫米)\s*(?:的)?(?:标准|中焦|长焦|广角|定焦|等效)?(?:镜头|焦距|焦段)",
+    re.I,
+)
+
+
+def without_visual_parameters(text):
+    return _VISUAL.sub(" ", unicodedata.normalize("NFKC", text))
+
+
 def _sources(idea):
     core = idea["创意"]
     for name in ("画面", "主要的一句字", "靠的真相"):
         if core.get(name):
-            yield name, core[name]
+            yield name, without_visual_parameters(core[name]) if name == "画面" else core[name]
     for name, slot in idea.get("元素", {}).items():
-        yield slot.get("岗位", name), slot["决定"]
+        text = slot["决定"]
+        yield slot.get("岗位", name), text if name == "E4" else without_visual_parameters(text)
     # 镜头、字号、版面比例都不是产品数据。只有明确引用的上版字样需要再查。
     for name, slot in idea.get("表现", {}).items():
         for q in _QUOTED.findall(slot["决定"]):

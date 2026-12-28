@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import handoff
 from catalog import Catalog
 from codex_client import ProviderError
 from mcp.server import MCPServer
@@ -38,6 +39,21 @@ def describe(exc):
     if isinstance(exc, ProviderError):
         return str(exc), 503
     return str(exc)[:300], 400
+
+
+def pack_result(value):
+    """分步接口只有文字。向调用方提供与网页相同的可直接复制的完整输入。"""
+    if value.get("done") and value.get("story") and len(value.get("ideas", [])) == 1:
+        sheet = value["ideas"][0]["制图"]
+        if not sheet.get("references"):
+            packet = handoff.compose(
+                {"sheet": sheet, "ratio": sheet["ratio"], "products": [], "note": ""}, [], []
+            )
+            value = {
+                **value,
+                "model_input": {"text": handoff.prompt(packet), "images": [], "ratio": packet["ratio"]},
+            }
+    return pack(value)
 
 
 def agent(studio):
@@ -71,45 +87,41 @@ def agent(studio):
     @app.tool(structured_output=False)
     async def think(
         topic: str,
-        n: int = 3,
         codex: StrictBool = False,
         methods: list[str] | None = None,
-        steady: int = 0,
-        fresh: int = 0,
         token: str = "",
         ratio: str = "",
     ) -> str:
-        """在同一套流程中按需求写 1–3 稿。默认返回当前步骤，后续使用 think_step。
+        """按需求逐岗完善同一张画面稿，交付可供生图使用的提示词，不生图。默认返回当前步骤，后续使用 think_step。完成后直接取 model_input 的 text。
         仅在用户同意后传 codex=true，以服务器已登录的 ChatGPT 运行独立岗位，使用其额度。此工具只发文字。
         ratio 为宽高比，可留空，也可填 1:1、3:4、16:9 等站点画幅。
-        methods 最多指定三种优先方法。可提供两类采纳次数。token 为 32 位小写十六进制幂等编号。"""
+        methods 最多指定三种优先方法。token 为 32 位小写十六进制幂等编号。"""
         try:
             opts = {
-                "profile": {"steady": steady, "fresh": fresh},
                 "focus": methods or [],
                 "ratio": ratio,
             }
             token = identifier(token) if token else secrets.token_hex(16)
             if not codex:
-                return pack(rt.guide(topic, n, token, **opts))
-            job = await asyncio.to_thread(rt.start, topic, n, token, wait=True, **opts)
-            return pack(job["result"] if job["state"] == "done" else job)
+                return pack_result(rt.guide(topic, 1, token, **opts))
+            job = await asyncio.to_thread(rt.start, topic, 1, token, wait=True, **opts)
+            return pack_result(job["result"] if job["state"] == "done" else job)
         except ERRORS as exc:
             return pack({"error": describe(exc)[0]})
 
     @app.tool(structured_output=False)
     def think_step(session: str, answers: str = "", revision: str = "") -> str:
         """读取或提交当前步骤，不调用模型。提交时填写任务 id 对应答案的 JSON 字符串，并原样传回 revision。
-        盲读只把每个任务自己的 rules、input 和 schema 单独交给没看过需求的独立读者。"""
+        一次只提交一个岗位的结果。按当前任务的 rules、input 和 schema 交付，story 中保留画面稿变化。"""
         try:
             if not answers:
-                return pack(rt.sheet(session))
+                return pack_result(rt.sheet(session))
             if len(answers.encode()) > MAX_BODY:
                 raise ValueError("本步文字过长")
             data = json.loads(answers)
             if not isinstance(data, dict) or not revision:
                 raise ValueError("请提供答案对象和本轮 revision")
-            return pack(rt.sheet(session, answers=data, revision=revision))
+            return pack_result(rt.sheet(session, answers=data, revision=revision))
         except RecursionError:
             return pack({"error": "输入嵌套太深"})
         except ERRORS as exc:
@@ -117,7 +129,7 @@ def agent(studio):
 
     @app.tool(structured_output=False)
     def think_select(session: str, number: int) -> str:
-        """记录实际采纳的原始路径编号。每次交付至多选一条，0 撤销。"""
+        """记录是否采纳本次提示词，1 采纳，0 撤销。"""
         try:
             return pack(rt.select(session, number))
         except ERRORS as exc:

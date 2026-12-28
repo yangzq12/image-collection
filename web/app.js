@@ -376,7 +376,6 @@ const resize = new ResizeObserver(([entry]) => {
   cancelAnimationFrame(resizeFrame)
   resizeFrame = requestAnimationFrame(() => arrange())
 })
-resize.observe(main)
 function requestListing(methods, offset, related, signal) {
   const filter = listedFavorites ? { favorite: listedFavorites } : {}
   if (methods) {
@@ -993,6 +992,7 @@ async function route(firstPage) {
   const seq = ++routing
   const entry = here()
   const target = entry.trail.at(-1)
+  let anchor
   let [view, id, token, direction] = entry.base.split('/')
   if (!Object.hasOwn(titles, view)) view = 'home'
   document.title = titles[view] + ' · 图片知识库'
@@ -1008,7 +1008,11 @@ async function route(firstPage) {
     studio?.leaveWorkspace()
     leaveStart()
     journey?.leave()
+    resize.disconnect()
+    cancelAnimationFrame(resizeFrame)
+    previousWidth = undefined
     state.view = view
+    if (isGallery()) resize.observe(main)
     savedDirty = false
     listedFavorites = null
     state.images = []
@@ -1034,7 +1038,7 @@ async function route(firstPage) {
       try {
         journey = await import('./journey.js')
         if (seq !== routing) return
-        await journey.open(view, id, token, direction)
+        anchor = await journey.open(view, id, token, direction)
       } catch (error) {
         if (seq !== routing) return
         main.innerHTML = empty(
@@ -1068,7 +1072,8 @@ async function route(firstPage) {
       }
     }
     if (seq !== routing) return
-    window.scrollTo({ top: entry.top, behavior: 'instant' })
+    if (anchor) anchor.scrollIntoView({ block: 'start', behavior: 'instant' })
+    else window.scrollTo({ top: entry.top, behavior: 'instant' })
     remember()
   }
   if (view === 'roles' && id) return (await import('./roles.js')).openDesign(id)

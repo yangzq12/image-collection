@@ -1,109 +1,112 @@
-"""把入选画面写成还原式生图输入。统稿补足可见细节，文案原文、图序、指定画幅由程序保留。"""
+"""同一份画面稿直接组装为还原式提示词。原图、图序和逐字文案不交给统稿重写。"""
 
 import re
 
-from flow import E, L, S, T, brief, evidence, rule, task
+from positions import ELEMENTS, EXPRESSION, NAMES
 from preflight import claims, price_labels
-from quality import added_claims, compact
+from protocol import E, L, S, T, evidence
+from quality import added_claims, added_visual_claims
 from revision import RATIOS
-from storage import pack
+
+RULES = """只为已确定的这一幅图统稿，不能改变画面关系，也不另创方案。
+picture 直接描述能看得到的整张画面，交代主角、空间层次、动作与气氛，约 80 至 160 字。与前面各项决定保持一致。
+已落实的主体、元素、表现、排版和文案原文将由程序逐项附在后面，不在概述中逐条重复，不改写文案或补字。
+ratio 遵守指定宽高比，没有指定时以构图需要为准。avoid 只写本张图容易画错的地方，禁止添加新事实或占位字。
+references 按用户所附素材的顺序，每图一句交代它提供的外观依据、应保留的特征或可借鉴之处。
+同一物品的多个角度不代表多个实物。图库检索结果不属于附件，无图就返回空数组，正文不提虚构的参考图。
+why 给用户一句可核查的交付说明，不写入提示词。"""
 
 PARTS = {
-    "medium": "画幅与媒介",
-    "subject": "主体与标记",
-    "layout": "构图与空间",
-    "view": "视角与焦点",
-    "setting": "场景与细节",
-    "light": "光线、色彩与材质",
-    "typography": "文字版式",
-    "avoid": "特别避免",
+    "ratio": ("ratio", "画幅，宽比高"),
+    "P6": ("medium", "媒介与质感"),
+    "picture": ("picture", "整体画面"),
+    "E1": ("subject", "主体与标记"),
+    "E2": ("people", "人物与动作"),
+    "E3": ("setting", "环境与道具"),
+    "E5": ("graphic", "图形与标注"),
+    "P1": ("layout", "构图与空间"),
+    "P2": ("view", "视角与焦点"),
+    "P3": ("light", "光线与阴影"),
+    "P4": ("palette", "色彩"),
+    "P5": ("typography", "文字排版"),
+    "E4": ("copy", "画面文字原文，逐字逐行保留"),
+    "avoid": ("avoid", "特别避免"),
 }
 
 
-def assign(s, path, posts):
+def schema(s):
     count = len(s["materials"]["products"])
-    i = path["idea"]
-    decisions = [
-        {"分工": posts[a["post"]]["name"], "执行": a["slot"]["design"]}
-        for layer in ("元素", "表现")
-        for a in path.get(layer, [])
-    ]
-    source = (
-        brief(s)
-        + "\n本稿原始附件数量　"
-        + str(count)
-        + "\n已确定的画面\n"
-        + pack(
-            {
-                "画面": i["picture"],
-                "主文案原文": i["line"],
-                "制作决定": decisions,
-                "须核实，不上图": i.get("confirm", ""),
-            }
-        )
-    )
-    # 只有需要编排信息或有文案岗时才提取附加原文。决策说明本身永远不直接排印。
-    copy = s["read"]["plain"] or any(a["post"] in ("E4", "E5") for a in path.get("元素", []))
-    instructions = rule("compose")
-    if copy:
-        instructions += "\n" + rule("compose-copy")
-    schema = S(
+    return S(
+        picture=T,
         ratio=E(s["ratio"]) if s.get("ratio") else E(*RATIOS[1:]),
-        **dict.fromkeys(PARTS, T),
-        references=L(T, 3),
-        **({"additional": L(T, 24)} if copy else {}),
+        avoid=T,
+        references={**L(T, count), "minItems": count},
+        why=T,
     )
-    return {**task(f"compose-{path['no']}", "统稿", instructions, source, schema), "path": path["no"]}
 
 
-def validate_copy(s, path, lines):
+def validate_copy(s, line):
     original = evidence(s)
-    allowed = [s["topic"], *s["intake"]["facts"], path["idea"]["picture"]]
-    for a in path.get("元素", []):
-        if a["post"] in ("E4", "E5"):
-            allowed.extend(re.findall(r'[「“『"]([^」”』"\n]+)[」”』"]', a["slot"]["design"]))
+    if re.search("待定|待核|待补|待确认|待提供|待填写|待公布|待通知|请填|占位|线下补|后续补", line):
+        return "line 只留已确定的画面文字，不能包含待填写的内容。"
+    if claims(line).keys() - claims(original).keys() or added_claims(original, line):
+        return "文案不能补造日期、价格、参数或承诺。"
     amounts = {(label, value) for label, value, _ in price_labels(original)}
-    originals = set(claims(original))
-    primary = path["idea"]["line"]
-    seen = {compact(primary), *(compact(line) for line in primary.splitlines())}
-    for line in lines:
-        if (
-            compact(line) in seen
-            or not line.strip()
-            or re.search(
-                "待定|待核|待补|待确认|待提供|待填写|待公布|待通知|请填|占位|线下补|后续补", line
-            )
-            or not any(line in source for source in allowed)
+    if amounts and any((label, value) not in amounts for label, value, _ in price_labels(line)):
+        return "请保持品名和价格的原始对应关系。"
+    if s["read"]["copy"] == "literal":
+        lines = [v.strip() for v in line.splitlines() if v.strip()]
+        intro = s["materials"]["intro"].strip()
+        if any(v not in original for v in lines):
+            return "请逐字照录指定原文，行内标点、空格和价格必须一致。"
+        rows = [v.strip() for v in intro.splitlines() if v.strip()]
+        if rows and (
+            all(any(price_labels(row)) for row in rows)
+            or re.search("全文|全部原文|原文全保留|逐行照录|逐行保留|逐字逐行", s["topic"])
         ):
-            return "additional 只留可以直接排印、能在已给资料中逐字找到的附加原文，不重复主文案。没有就留空。"
-        if claims(line).keys() - originals or added_claims(original, line):
-            return "additional 不能新增数字、时间、价格或承诺。"
-        if amounts and any((label, value) not in amounts for label, value, _ in price_labels(line)):
-            return "additional 内的每一项价格都要与原文品名逐一对应。"
-        seen.add(compact(line))
+            if rows != lines:
+                return "请按介绍原有的顺序逐行保留全部条目，不增删或合并。"
     return None
 
 
-def validate(s, path, reply):
-    if reply.get("additional") and (error := validate_copy(s, path, reply["additional"])):
-        return error
+# 文案原文可以合法包含“图 2”。只检查岗位写的画面指示。
+_ORDINAL = r"[0-9０-９]+|[一二三四五六七八九十]"
+# “构图三分法”“图一角”和“图片 3:4”不是附件编号。冒号后是说明文字时仍须核对图序。
+_IMAGE_NUMBER = re.compile(
+    rf"(?:附件|参考图|附图|图片|素材图?|照片|(?<![构地意])图|(?<![a-z])(?:image|photo|attachment)\b)"
+    rf"\s*(?:第|[#＃])?\s*({_ORDINAL})"
+    r"(?![0-9０-９一二三四五六七八九十]|[比：:/／]\s*\d|[%％]|分[法之]|角|侧|半|部分|片|组|张)"
+    rf"|第\s*({_ORDINAL})\s*张(?:图|照片|素材|附件)",
+    re.I,
+)
+_UNPROVIDED = re.compile(r"参照附件|参考图(?![形标案表层])|所附照片|商品原图|素材照|用户上传的图片")
+
+
+def check_references(s, *lines):
+    count = len(s["materials"]["products"])
+    for line in lines:
+        if not count and _UNPROVIDED.search(line):
+            return "此次没有附图，请完整描述画面，不能引用未提供的参考图。"
+        for match in _IMAGE_NUMBER.finditer(line):
+            value = match.group(1) or match.group(2)
+            index = int(value) if value.isdecimal() else "〇一二三四五六七八九十".index(value)
+            if not 1 <= index <= count:
+                return f"实际附图为 {count} 张，请勿引用不存在的第 {index} 张图。图库检索不增加附件。"
+    return None
+
+
+def validate(s, reply):
     n = len(s["materials"]["products"])
     if len(reply["references"]) != n:
         return f"按顺序逐一说明 {n} 张附件用途，不能增减。没有附件请返回空数组。"
-    if not all(v.strip() for v in [*(reply[k] for k in PARTS), *reply["references"]]):
-        return "每一项都要写出具体画面或明确约束，不能留空。"
-    if not n and any(
-        re.search(
-            r"(?:见|参照|根据|还原|按照|依照|保持)(?:所给|用户)?(?:附件|参考图|原照片|商品原图)",
-            reply[k],
-        )
-        for k in PARTS
+    if not all(
+        v.strip() for v in (reply["picture"], reply["avoid"], reply["why"], *reply["references"])
     ):
-        return "此次没有附图，请完整描述画面，不要引用未提供的参考图。"
-    # 相对尺寸要求属于构图参数。排除项不为商品提供事实依据。
-    new = added_claims(evidence(s), reply["subject"], reply["setting"], *reply["references"])
-    if new:
-        return "不得增加未经资料证实的产品参数或承诺　" + "、".join(new)
+        return "请写出具体画面、注意事项与每张附图的用途。"
+    if error := check_references(s, reply["picture"], reply["avoid"], *reply["references"]):
+        return error
+    if extra := added_visual_claims(evidence(s), reply["picture"], *reply["references"]):
+        return "请删除未提供的参数或承诺　" + "、".join(extra)
     return None
 
 
@@ -111,42 +114,113 @@ def block(key, title, text):
     return {"key": key, "title": title, "text": text.strip()}
 
 
-def finish(s, idea, reply):
+def attach_origins(story, sections):
+    """按实际写入记录回指提示词字段。固定说明及用户后加的要求没有虚构的岗位。"""
+    latest = {}
+    for index, step in enumerate(story.get("steps", []), 1):
+        for change in step["changes"]:
+            latest[change["field"]] = (index, step["role"], change["after"])
+    fields = {key: field for field, (key, _) in PARTS.items()}
+    for section in sections:
+        field = fields.get(section["key"])
+        if not field:
+            continue
+        if field in story.get("initial", {}) and story["initial"][field] == section["text"]:
+            section["origin"] = {"field": field, "kind": "brief"}
+            continue
+        implicit = field == "E4" and field not in latest
+        if implicit:
+            field = "copy"
+        if field in latest:
+            index, role, value = latest[field]
+            if value == section["text"] or implicit and value == "不另加文字":
+                section["origin"] = {"kind": "step", "step": index, "role": role, "field": field}
+    return sections
+
+
+def finish(s):
+    frame = s["frame"]
     sections = []
-    for key, label in PARTS.items():
-        value = reply[key]
-        if key == "medium":
-            value = reply["ratio"] + "　" + value
-        if key == "avoid":
-            line = idea["创意"]["主要的一句字"].strip()
-            extra = "\n".join(reply.get("additional", []))
-            if line:
-                sections.append(block("copy", "主文案原文，逐字保留", line))
-            if extra:
-                sections.append(block("extra", "附加文字原文，逐行保留", extra))
-            if not line and not extra:
-                sections.append(
-                    block("copy", "画面文字", "不另加标题或宣传文案。保留必要的主体标记和已指定的信息。")
-                )
-        sections.append(block(key, label, value))
-    preference = s["materials"].get("iteration", {}).get("adjustment")
-    if preference:
-        sections.append(block("preference", "本轮偏好，仅用于制图", preference))
+    for field, (key, label) in PARTS.items():
+        if (
+            field == "E4"
+            and "\n" not in frame.get("E4", "")
+            and s.get("read", {}).get("copy") != "literal"
+        ):
+            label = "画面文字原文，逐字保留，按版式分行"
+        if field in frame:
+            sections.append(block(key, label, frame[field]))
+        elif field == "E4":
+            sections.append(
+                block(key, "画面文字", "不另加标题、宣传文案或说明字。只保留指定的主体原有标记。")
+            )
     sections.append(
         block(
             "limits",
             "文字与真实性约束",
-            "指定的文字与标点必须准确。不得把画幅比例、调整要求、待核对项或说明文字印上图。"
+            "指定的文字与标点必须准确。不得把比例、制图说明或待确认项印上图。"
             "未明确的品牌、数字、规格、价格、日期与承诺不补造。禁止占位文字、二维码、签名或额外水印。",
         )
     )
     return {
-        "version": 1,
-        "ratio": reply["ratio"],
-        "sections": sections,
-        "references": reply["references"],
+        "version": 2,
+        "ratio": frame["ratio"],
+        "sections": attach_origins(s.get("story", {}), sections),
+        "references": s["final"]["references"],
     }
 
 
 def render(sheet):
     return "\n\n".join("【" + b["title"] + "】\n" + b["text"] for b in sheet["sections"])
+
+
+def delivery(s):
+    sheet = finish(s)
+    frame = s["frame"]
+    steps = {step["role"]: step for step in s["story"]["steps"] if step["status"] == "done"}
+    picked = steps["concept"]["selection"]["agent"]
+
+    def slots(codes):
+        return {
+            code: {
+                "岗位": NAMES[code],
+                "决定": frame[code],
+                "为什么": steps[code]["why"],
+                "Agent": steps[code]["selection"]["agent"]["name"],
+            }
+            for code in codes
+            if code in steps
+        }
+
+    return {
+        "编号": s["id"] + "-1",
+        "创意": {
+            "岗位": picked["name"],
+            "靠的真相": frame["truth"],
+            "画面": frame["picture"],
+            "主要的一句字": frame.get("E4", ""),
+            "思路": steps["concept"]["why"],
+        },
+        "元素": slots(ELEMENTS),
+        "表现": slots(EXPRESSION),
+        "发布前核对": frame.get("unknown", ""),
+        "制图": sheet,
+        "制作说明": render(sheet),
+    }
+
+
+def trail(s):
+    used = [step for step in s["story"]["steps"] if step["status"] == "done"]
+    agents = {step["role"]: step["selection"]["agent"]["id"] for step in used}
+    methods = [item for step in used for item in step["methods"]]
+    return {
+        "no": 1,
+        "post": agents["concept"],
+        "agents": agents,
+        "item": s["concept"]["item"],
+        "picture": s["frame"]["picture"],
+        "元素": [r for r in ELEMENTS if r in agents],
+        "表现": [r for r in EXPRESSION if r in agents],
+        "used_items": methods,
+        "checked": methods,
+    }

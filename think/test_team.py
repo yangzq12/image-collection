@@ -31,42 +31,8 @@ from runtime import ACTIVE, Runtime
 from storage import pack
 from studio import Studio
 from team import collect
-from test_flow import TOPIC, fixture
+from test_flow import PHOTO, TOPIC, example
 from test_platform import API_HEADERS, sample
-
-REVIEW = {"kept": ["颜色一致"], "concerns": ["请对照原始标签"], "copy": "认领", "next": "核对文案"}
-PHOTO = "绝不能当作公共图库图片"
-
-
-def example(task, *, needs=("E1", "E3", "P1"), plain=False):
-    key = task["id"]
-    if key == "intake":
-        return {
-            "subject": "钥匙",
-            "facts": ["失物招领"],
-            "direction": "把钥匙作为识别标记",
-            "visible": [] if "附图数量　0" in task["input"] else [PHOTO],
-            "unknown": ["领取时间"],
-            "search": ["钥匙", "认领"],
-        }
-    if task["stage"] == "统稿":
-        n = int(task["input"].split("本稿原始附件数量　")[1].splitlines()[0])
-        return dict(
-            ratio=task["schema"]["properties"]["ratio"]["enum"][0],
-            **({"additional": []} if "additional" in task["schema"]["properties"] else {}),
-            medium="静物摄影海报。",
-            subject="一把铜色钥匙，表面能见到磨损的痕迹。",
-            layout="钥匙偏右，左侧留出文字区。",
-            view="从桌面上方俯拍，焦点落在齿口。",
-            setting="浅色桌面，背景干净。",
-            light="左侧柔光，金属边缘明亮。",
-            typography="文案左对齐，用深色粗体字。",
-            avoid="不要画多余的钥匙。",
-            references=["根据图中可见外观还原轮廓。"] * n,
-        )
-    if task["stage"] == "创意":
-        return fixture([{**task, "id": "idea"}], needs=needs)["idea"]
-    return fixture([task], plain=plain)[key]
 
 
 class CreativeSpace(unittest.TestCase):
@@ -101,12 +67,18 @@ class CreativeSpace(unittest.TestCase):
 
         self.enterContext(patch("worklog.perform", side_effect=deliver))
         self.draw = self.enterContext(patch.object(codex_client, "draw", return_value=sample(33)))
-        self.review = self.enterContext(patch.object(codex_client, "ask", return_value=REVIEW))
+        self.review = self.enterContext(
+            patch.object(codex_client, "ask", side_effect=AssertionError("禁止校对调用"))
+        )
 
     def post(self, action, data, code=200, browser=None):
         res = (browser or self.a).post("/api/" + action, headers=API_HEADERS, json=data)
         self.assertEqual(res.status_code, code, res.text[:180])
         return res.json()
+
+    def confirmed_input(self, req):
+        packet = self.post("render-input", req)
+        return {**req, "digest": packet["digest"]}
 
     def upload(self, browser=None, raw=None, code=200):
         res = (browser or self.a).post(
@@ -134,7 +106,7 @@ class CreativeSpace(unittest.TestCase):
             "revision": record["revision"],
             "token": secrets.token_hex(16),
             "confirmed": True,
-            "n": 2,
+            "n": 1,
             **more,
         }
 
@@ -251,7 +223,10 @@ class CreativeSpace(unittest.TestCase):
             key = self.upload(raw=sample(78 if mode == "draft" else 96))
             plan = self.plan(products=[key], picture="先拍钥匙")
             req = self.request(plan)
-            self.post("paint" if mode == "draft" else "generate", req)
+            self.post(
+                "paint" if mode == "draft" else "generate",
+                self.confirmed_input(req) if mode == "draft" else req,
+            )
             job = self.wait(req, "painting" if mode == "draft" else "job")
             self.assertEqual(job["state"], "done", job)
             self.post("save", {**plan, "products": []})
@@ -261,7 +236,7 @@ class CreativeSpace(unittest.TestCase):
     def test_questions_are_not_repeated_as_confirmed_facts(self):
         def echo(task):
             answer = example(task)
-            if task["id"] in ("intake", "read"):
+            if task["id"] == "intake":
                 answer["facts"] = ["失物招领", "领取时间？", "领取时间在周末"]
             return answer
 
@@ -272,14 +247,14 @@ class CreativeSpace(unittest.TestCase):
         self.assertEqual(done["state"], "done", done["error"])
         self.assertEqual(done["network"]["intake"]["unknown"], ["领取时间"])
         records = self.post("traces", {"id": request["id"], "source": request["token"]})["calls"]
-        for call in [c for c in records if c["role"] in ("intake", "read")]:
+        for call in [c for c in records if c["role"] == "intake"]:
             self.assertIn("领取时间？", call["response"]["facts"])
             self.assertEqual(call["adjusted"], {"facts": ["失物招领", "领取时间在周末"]})
         for section in (done["network"]["intake"], done["read"]):
             self.assertEqual(section["facts"], ["失物招领", "领取时间在周末"])
         for task, _, _ in self.calls:
-            if task["stage"] == "创意":
-                self.assertIn("未知，不得自行编造　领取时间", task["input"])
+            if task["id"] == "concept":
+                self.assertIn('"尚未确认":"领取时间"', task["input"])
                 self.assertNotIn("领取时间？", task["input"])
 
     def test_independent_roles_and_real_retrieval(self):
@@ -295,50 +270,52 @@ class CreativeSpace(unittest.TestCase):
         self.assertEqual(trace["sources"][0]["id"], pic)
         self.assertTrue(trace["sources"][0]["selected"])
         self.assertTrue(all(k in self.lib.methods for k in trace["suggested"]))
-        self.assertEqual(len(trace["paths"]), 2)
         self.assertEqual(len(trace["calls"]), len(self.calls))
         self.assertTrue(all(c["state"] == "done" for c in trace["calls"]))
         self.assertEqual(
-            Counter(t["stage"] for t, _, _ in self.calls),
-            Counter(
-                {
-                    "资料": 1,
-                    "审题": 1,
-                    "创意": 2,
-                    "盲读": 2,
-                    "核对": 1,
-                    "元素": 4,
-                    "表现": 2,
-                    "优选": 1,
-                    "统稿": 2,
-                }
-            ),
+            [t["id"] for t, _, _ in self.calls],
+            [
+                "intake",
+                "read",
+                "concept",
+                "elements",
+                "E1",
+                "E3",
+                "E4",
+                "expression",
+                "P6",
+                "P1",
+                "P2",
+                "P3",
+                "P4",
+                "P5",
+                "compose",
+            ],
         )
+        self.assertEqual(len(trace["story"]["steps"]), 18)
+        self.assertIn("用户选择的站内参考", self.calls[2][0]["input"])
         for t, role, photos in self.calls:
-            self.assertTrue(role)
-            self.assertEqual(len(photos), int(t["stage"] in ("资料", "统稿")))
-            if t["stage"] == "盲读":
-                self.assertEqual(set(json.loads(t["input"])), {"画面", "图上文字"})
-                for private in (PHOTO, TOPIC, p["intro"], "3:4", pic):
-                    self.assertNotIn(private, t["input"])
-            if t["stage"] in ("创意", "元素", "表现"):
-                self.assertEqual(t["input"].count("【岗位 "), 1)
+            self.assertIn(t["choice"]["agent"]["name"], role)
+            self.assertEqual(len(photos), int(t["id"] in ("intake", "concept", "E1", "compose")))
+        self.assertEqual(len(done["result"]["ideas"]), 1)
+        self.assertNotIn("review", done["result"])
+        self.draw.assert_not_called()
         self.post("job", {**req, "action": "status"}, 404, self.b)
         self.post("adopt", {**req, "number": 1}, 404, self.b)
         for changes in ({"products": []}, {"intro": "新介绍"}, {"images": []}):
             p = self.post("save", {**p, **changes})
             self.post("adopt", {**req, "number": 1, "revision": p["revision"]}, 409)
 
-    def test_new_directions_keep_originals_history_and_reader_independence(self):
+    def test_revision_works_on_one_new_frame_and_keeps_earlier_delivery(self):
         p = self.plan()
         first = self.request(p)
         self.post("generate", first)
         first_job = self.wait(first)
         self.assertEqual(first_job["state"], "done")
-        chosen = next(i for i in first_job["result"]["ideas"] if i["编号"].endswith("-2"))
+        chosen = first_job["result"]["ideas"][0]
         keep = "保留上稿色调，用更轻松的场景"
         base = first["token"]
-        revised = self.request(p, previous=base, basedOn=base, number=2, adjustment=keep, n=1)
+        revised = self.request(p, previous=base, basedOn=base, number=1, adjustment=keep, n=1)
         self.post("generate", {**revised, "confirmed": False}, 400)
         self.post("generate", {**revised, "number": 3}, 400)
         self.post("generate", {**revised, "previous": None}, 409)
@@ -350,13 +327,8 @@ class CreativeSpace(unittest.TestCase):
         self.post("generate", {**revised, "id": other["id"], "previous": None}, 404)
         self.calls.clear()
 
-        def change(task):
-            ans = example(task)
-            if task["stage"] == "创意":
-                ans["ideas"][0]["picture"] = "午后庭院里，铜钥匙挂在小树的枝头，下面是一把藤椅"
-            return ans
-
-        self.reply = change
+        new = "午后庭院里，铜钥匙挂在小树的枝头，下面是一把藤椅"
+        self.reply = lambda task: example(task, picture=new)
         self.post("generate", revised)
         done = self.wait(revised)
         self.assertEqual(done["state"], "done", done["error"])
@@ -366,17 +338,12 @@ class CreativeSpace(unittest.TestCase):
         self.assertEqual(done["materials"]["intro"], p["intro"])
         pic = chosen["创意"]["画面"]
         self.assertEqual(done["materials"]["iteration"]["reference"]["picture"], pic)
-        for task, _, photos in self.calls:
-            if task["stage"] == "盲读":
-                self.assertNotIn(keep, task["input"])
-                self.assertNotIn(pic, task["input"])
-                self.assertFalse(photos)
-            else:
-                self.assertIn(keep, task["input"], task["stage"])
-                self.assertIn(pic, task["input"], task["stage"])
-            if task["stage"] == "创意":
-                self.assertIn("旧稿只用于避重", task["input"])
-        self.assertIn(keep, done["result"]["ideas"][0]["制作说明"])
+        for task, _, _ in self.calls:
+            self.assertIn(keep, task["input"])
+            self.assertIn(pic, task["input"])
+        self.assertEqual(done["network"]["story"]["frame"]["picture"], new)
+        self.assertIn(new, done["result"]["ideas"][0]["制作说明"])
+        self.assertNotIn(pic, done["result"]["ideas"][0]["制作说明"])
         self.assertEqual(self.wait(first), first_job)
         plan = self.a.get("/api/plan/" + p["id"]).json()
         self.assertEqual([r["adjustment"] for r in plan["runs"]], [keep, None])
@@ -404,13 +371,15 @@ class CreativeSpace(unittest.TestCase):
             self.assertEqual(done["state"], "done")
             self.assertEqual(len(done["result"]["ideas"]), 1)
             self.assertEqual(done["network"]["intake"]["visible"], [])
-        self.assertFalse(any("旧稿只用于避重" in t["input"] for t, _, _ in self.calls))
+        self.assertTrue(
+            all('"同题上次采用":{}' in t["input"] for t, _, _ in self.calls if t["id"] == "read")
+        )
 
     def test_exactly_one_retry_for_one_invalid_slot(self):
         def deliver(t):
             answer = example(t)
-            if t["id"] == "E-1-E1" and "请按原格式重交" not in t["input"]:
-                answer["slots"][0]["design"] = ""
+            if t["id"] == "E1" and "repair_of" not in t:
+                answer["design"] = ""
             return answer
 
         self.reply = deliver
@@ -419,47 +388,41 @@ class CreativeSpace(unittest.TestCase):
         done = self.wait(req)
         self.assertEqual(done["state"], "done")
         counts = Counter(t["id"] for t, _, _ in self.calls)
-        self.assertEqual([k for k, n in counts.items() if n > 1], ["E-1-E1"])
-        self.assertEqual(counts["E-1-E1"], 2)
+        self.assertEqual([k for k, n in counts.items() if n > 1], ["E1"])
+        self.assertEqual(counts["E1"], 2)
 
-    def test_recover_valid_correction_when_peer_disconnects_or_fails(self):
-        for failure in ("disconnect", "invalid"):
-            with self.subTest(failure=failure):
-                self.calls.clear()
+    def test_valid_correction_preserved_if_next_role_stops(self):
+        error = "尚未交付"
 
-                def deliver(t, fail=failure):
-                    answer = example(t)
-                    if t["id"] not in {"E-1-E1", "E-2-E1"}:
-                        return answer
-                    if "请按原格式重交" not in t["input"]:
-                        answer["slots"][0]["design"] = ""
-                    elif t["id"] == "E-1-E1":
-                        answer["slots"][0]["design"] = "修正后保留钥匙轮廓"
-                    elif fail == "disconnect":
-                        raise codex_client.ProviderError(codex_client.INTERRUPTED)
-                    else:
-                        answer["slots"][0]["design"] = ""
-                    return answer
+        def deliver(t):
+            answer = example(t)
+            if t["id"] == "E1" and not t.get("repair_of"):
+                answer["design"] = ""
+            if t["id"] == "E3":
+                raise codex_client.ProviderError(error)
+            return answer
 
-                self.reply = deliver
-                req = self.request(self.plan(topic=TOPIC + failure))
-                self.post("generate", req)
-                paused = self.wait(req)
-                self.assertEqual(paused["state"], "failed")
-                self.assertEqual(paused["stage"], "元素")
-                self.reply = example
-                self.post("job", {**req, "action": "retry"})
-                done = self.wait(req)
-                self.assertEqual(done["state"], "done", done["error"])
-                counts = Counter(t["id"] for t, _, _ in self.calls)
-                self.assertEqual(counts["E-1-E1"], 2)
-                self.assertEqual(counts["E-2-E1"], 3)
-                self.assertIn("修正后保留钥匙轮廓", pack(done["result"]["ideas"]))
-                self.assertEqual([k for k, n in counts.items() if n > 1 and not k.endswith("-E1")], [])
+        self.reply = deliver
+        req = self.request(self.plan())
+        self.post("generate", req)
+        failed = self.wait(req)
+        self.assertEqual(failed["state"], "failed")
+        self.assertIn("E1", failed["network"]["story"]["frame"])
+        self.assertNotIn("E3", failed["network"]["story"]["frame"])
+        self.reply = example
+        self.post("job", {**req, "action": "retry"})
+        done = self.wait(req)
+        self.assertEqual(done["state"], "done")
+        counts = Counter(t["id"] for t, _, _ in self.calls)
+        self.assertEqual({k: v for k, v in counts.items() if v > 1}, {"E1": 2, "E3": 2})
+        self.assertEqual(sum(step["role"] == "E1" for step in done["network"]["story"]["steps"]), 1)
+        logs = self.post("traces", {"id": req["id"], "source": req["token"]})["calls"]
+        self.assertEqual([v["state"] for v in logs if v["role"] == "E1"], ["rejected", "done"])
+        self.assertEqual([v["state"] for v in logs if v["role"] == "E3"], ["interrupted", "done"])
 
     def test_resume_after_interrupted_role_and_no_credentials(self):
         def deliver(t):
-            if t["id"] == "E-2-E1":
+            if t["id"] == "E1":
                 raise codex_client.ProviderError(codex_client.NO_LOGIN)
             return example(t)
 
@@ -476,8 +439,8 @@ class CreativeSpace(unittest.TestCase):
         done = self.wait(req)
         self.assertEqual(done["state"], "done")
         counts = Counter(t["id"] for t, _, _ in self.calls)
-        self.assertEqual([k for k, n in counts.items() if n > 1], ["E-2-E1"])
-        self.assertEqual(counts["E-2-E1"], 2)
+        self.assertEqual([k for k, n in counts.items() if n > 1], ["E1"])
+        self.assertEqual(counts["E1"], 2)
 
     def test_drawing_requires_consent_memoizes_and_is_scoped(self):
         p = self.plan(picture="摆在桌面上的钥匙", line="请认领")
@@ -486,19 +449,20 @@ class CreativeSpace(unittest.TestCase):
             self.post("paint", {**req, "confirmed": wrong}, 400)
         self.post("paint", req, 404, self.b)
         self.draw.assert_not_called()
+        self.post("paint", req, 400)
+        req = self.confirmed_input(req)
         self.post("paint", req)
         job = self.wait(req, "painting")
         self.assertEqual(job["state"], "done")
-        self.assertEqual(job["review"], REVIEW)
+        self.assertIsNone(job.get("review"))
         self.assertTrue(job["ready"])
-        self.assertEqual(job, self.post("paint", req))
+        self.assertEqual(job, self.post("paint", self.confirmed_input(req)))
         self.draw.assert_called_once()
-        self.review.assert_called_once()
+        self.review.assert_not_called()
         self.assertEqual(len(self.draw.call_args.args[1]), 1)
-        self.assertEqual(len(self.review.call_args.kwargs["photos"]), 2)
         self.assertNotIn(p["intro"], self.draw.call_args.args[0])
         self.post("paint", {**req, "note": "不同请求"}, 409)
-        self.post("paint", self.request(p), 409)
+        self.post("paint", self.confirmed_input(self.request(p)), 409)
         self.post("painting", {**req, "action": "status"}, 404, self.b)
         route = "/api/art/" + req["token"]
         self.assertEqual(self.b.get(route + "?full=1").status_code, 404)
@@ -512,7 +476,7 @@ class CreativeSpace(unittest.TestCase):
         another = self.plan(picture="另一稿")
         self.post("paint", self.request(another, parent=job["token"]), 400)
         request2 = self.request(p, parent=job["token"], previous=job["token"], note="把标题放大")
-        self.post("paint", request2)
+        self.post("paint", self.confirmed_input(request2))
         self.assertTrue(self.wait(request2, "painting")["ready"])
         self.assertIn("把标题放大", self.draw.call_args.args[0])
         self.assertEqual(len(self.draw.call_args.args[1]), 2)
@@ -523,7 +487,7 @@ class CreativeSpace(unittest.TestCase):
     def test_handwritten_art_keeps_the_right_brief_and_reference(self):
         plan = self.plan(picture="黄底的银色钥匙", line="旧标题", design="竖排")
         req = self.request(plan)
-        self.post("paint", req)
+        self.post("paint", self.confirmed_input(req))
         self.wait(req, "painting")
         latest = self.post("save", {**plan, "line": "新标题", "products": []})
         self.assertNotIn("intro", latest["art"][0]["manual"])
@@ -534,13 +498,13 @@ class CreativeSpace(unittest.TestCase):
         self.post("paint", self.request(latest, parent=req["token"], previous=req["token"]), 409)
         self.draw.assert_called_once()
         second = self.request(latest, previous=req["token"])
-        self.post("paint", second)
+        self.post("paint", self.confirmed_input(second))
         self.assertEqual(self.wait(second, "painting")["manual"]["line"], "新标题")
         self.assertEqual(len(self.draw.call_args.args[1]), 1)
         # 只更新名称不会让当前手稿失效。
         latest = self.post("save", {**latest, "title": "门店活动"})
         third = self.request(latest, previous=second["token"], parent=second["token"], note="加粗字")
-        self.post("paint", third)
+        self.post("paint", self.confirmed_input(third))
         self.assertTrue(self.wait(third, "painting")["ready"])
 
     def test_list_compares_intro_exactly_without_copying_it_for_every_run(self):
@@ -583,9 +547,12 @@ class CreativeSpace(unittest.TestCase):
         self.assertEqual(self.post("progress", {"ids": [record["id"]]}, browser=self.b)["projects"], [])
         for ids in [None, record["id"], [record["id"]] * 25, ["123"]]:
             self.post("progress", {"ids": ids}, 400)
-        req = self.request(record, draw=True)
+        req = self.request(record)
         self.post("generate", req)
         self.wait(req)
+        self.assertFalse(self.post("progress", wanted)["projects"][0]["painted"])
+        req = self.confirmed_input(self.request(record, source=req["token"], number=1))
+        self.post("paint", req)
         self.wait(req, "painting")
         after = self.post("progress", wanted)["projects"][0]
         self.assertEqual(after["state"], "done")
@@ -616,19 +583,19 @@ class CreativeSpace(unittest.TestCase):
         def card():
             return self.post("plans", {})["projects"][0]
 
-        best = job["network"]["order"][0]["no"]
-        chosen = next(p for p in job["network"]["paths"] if p["no"] == best)["idea"]
+        best = 1
+        chosen = job["network"]["story"]["frame"]
         summary = card()
         self.assertEqual(summary["quote"]["number"], best)
-        self.assertEqual(summary["quote"]["text"], chosen["line"] or chosen["picture"])
-        self.assertEqual(summary["directions"], 2)
+        self.assertEqual(summary["quote"]["text"], chosen["E4"] or chosen["picture"])
+        self.assertEqual(summary["directions"], 1)
         self.assertEqual(summary["finishedImages"], 0)
         changed = self.post("save", {**plan, "topic": "改成一份全新的题目"})
         self.assertIsNone(card()["quote"])
         manual = self.post("save", {**changed, "line": "手稿上的字", "picture": "红色钥匙"})
         self.assertEqual(card()["quote"]["text"], "手稿上的字")
         drawing = self.request(manual)
-        self.post("paint", drawing)
+        self.post("paint", self.confirmed_input(drawing))
         self.assertTrue(self.wait(drawing, "painting")["ready"])
         self.assertIsNone(card()["quote"])
         self.assertEqual(card()["finishedImages"], 1)
@@ -638,7 +605,7 @@ class CreativeSpace(unittest.TestCase):
         req = self.request(plan)
         self.post("generate", req)
         self.assertEqual(self.wait(req)["state"], "done")
-        find = {"query": "街边店铺", "includeIdeas": True}
+        find = {"query": "桌角", "includeIdeas": True}
         self.assertFalse(self.post("plans", {**find, "includeIdeas": False})["projects"])
         self.post("plans", {**find, "includeIdeas": 1}, 400)
         self.assertFalse(self.post("plans", find, browser=self.b)["projects"])
@@ -649,11 +616,11 @@ class CreativeSpace(unittest.TestCase):
         self.assertEqual(row["id"], plan["id"])
         hit = row["ideaMatch"]
         self.assertEqual(hit["token"], req["token"])
-        self.assertEqual(hit["number"], 2)
+        self.assertEqual(hit["number"], 1)
         self.assertEqual(hit["term"], find["query"])
         self.assertEqual(hit["field"], "画面")
         self.assertNotIn(plan["intro"], pack(row))
-        self.assertNotIn("帆布袋", pack(row))
+        self.assertNotIn("领取时间", pack(row))
         self.assertFalse(self.post("plans", {**find, "offset": 1})["projects"])
         self.post("archive", {**plan, "archived": True})
         self.assertFalse(self.post("plans", find)["projects"])
@@ -662,7 +629,7 @@ class CreativeSpace(unittest.TestCase):
     def test_continue_starts_from_last_request_and_does_not_bump_revision(self):
         old = self.plan(picture="桌上的钥匙")
         image = self.request(old)
-        self.post("paint", image)
+        self.post("paint", self.confirmed_input(image))
         self.assertTrue(self.wait(image, "painting")["ready"])
         other = self.plan(topic="更晚保存的手稿")
 
@@ -670,7 +637,7 @@ class CreativeSpace(unittest.TestCase):
             return self.post("plans", {})["projects"][0]
 
         self.assertEqual(recent()["id"], other["id"])
-        self.post("paint", image)
+        self.post("paint", self.confirmed_input(image))
         self.assertEqual(recent()["id"], other["id"])
 
         # 早先有图的旧方案换个思路，交稿和已有图片的时间甚至可以相同。
@@ -690,7 +657,7 @@ class CreativeSpace(unittest.TestCase):
         self.assertEqual(view["updated"], old["updated"])
         self.assertEqual(view["revision"], old["revision"])
         next_image = self.request(old, source=req["token"], number=1, previous=image["token"])
-        self.post("paint", next_image)
+        self.post("paint", self.confirmed_input(next_image))
         self.assertTrue(self.wait(next_image, "painting")["ready"])
         self.post("generate", req)
         self.assertTrue(recent()["painted"])
@@ -710,105 +677,90 @@ class CreativeSpace(unittest.TestCase):
         ideas = done["result"]["ideas"]
         first = next(i for i in ideas if i["编号"].endswith("-1"))
         draw = self.request(plan, source=req["token"], number=1)
-        with patch("flow.rendering", side_effect=AssertionError("不应重排已交付的稿子")):
+        with patch("finishing.delivery", side_effect=AssertionError("不应重排已交付的稿子")):
             self.assertEqual(self.wait(req)["result"]["ideas"], ideas)
-            self.post("paint", draw)
+            self.post("paint", self.confirmed_input(draw))
             self.assertTrue(self.wait(draw, "painting")["ready"])
             self.assertIn(first["制作说明"], self.draw.call_args.args[0])
             adopted = self.post("adopt", {**req, "number": 1})
             self.assertEqual(adopted["project"]["picture"], first["创意"]["画面"])
-        # 旧记录没有快照时仍能打开，反馈和检查各自更新。
+        # 历史会话丢失新版画面轨迹时仍可只读已保存的交付，不虚构步骤。
         old = self.rt.store.session(done["session"])
-        self.assertEqual(old.pop("delivery"), ideas)
+        old.pop("story")
         self.rt.store.save(old)
-        self.assertEqual(self.wait(req)["result"]["ideas"], ideas)
+        frozen = self.wait(req)
+        self.assertEqual(frozen["result"]["ideas"], ideas)
+        self.assertIsNone(frozen["network"]["story"])
 
-    def test_recommended_drawing_once_and_no_implicit_adoption(self):
+    def test_first_stage_cannot_implicitly_render_or_adopt(self):
         p = self.plan()
-        req = self.request(p, draw=True)
-        self.post("generate", {**req, "draw": 1}, 400)
+        req = self.request(p)
+        for bad in ({"draw": True}, {"draw": 1}, {"n": 2}, {"n": True}, {"n": 3}):
+            self.post("generate", {**req, **bad}, 400)
+        self.assertEqual(self.calls, [])
         self.post("generate", req)
         done = self.wait(req)
         self.assertEqual(done["state"], "done")
-        self.assertTrue(done["draw"])
-        image = self.wait(req, "painting")
-        self.assertTrue(image["ready"])
-        self.assertEqual(image["number"], done["network"]["order"][0]["no"])
-        self.assertEqual(done, self.post("generate", req))
-        self.draw.assert_called_once()
-        self.post("generate", {**req, "draw": False}, 409)
-        self.assertNotIn("adoption", self.a.get("/api/plan/" + p["id"]).json())
-        self.post("paint", self.request(p, source=req["token"], number=3), 400)
+        self.assertEqual(self.post("generate", req), done)
+        plan = self.a.get("/api/plan/" + p["id"]).json()
+        self.assertEqual(plan["art"], [])
+        self.assertNotIn("adoption", plan)
+        self.assertFalse(plan["picture"])
+        self.assertFalse(done["result"]["ratings"])
+        self.draw.assert_not_called()
+        self.review.assert_not_called()
 
-    def test_keep_completed_png_if_review_fails(self):
-        req = self.request(self.plan(picture="钥匙"))
-        self.review.side_effect = codex_client.ProviderError(codex_client.LIMIT)
-        self.post("paint", req)
-        info = self.wait(req, "painting")
-        self.assertEqual(info["state"], "done")
-        self.assertIn("校对未完成", info["error"])
-        self.assertTrue(info["ready"])
-        self.assertIsNone(info["review"])
-
-    def test_retry_only_proof_never_redraws_or_repeats_request(self):
-        p = self.plan(picture="钥匙")
+    def test_second_stage_needs_current_digest_and_stops_after_one_image(self):
+        p = self.plan()
         req = self.request(p)
-        self.review.side_effect = codex_client.ProviderError(codex_client.INTERRUPTED)
-        self.post("paint", req)
-        before = self.wait(req, "painting")
-        self.assertTrue(before["ready"])
-        original = self.a.get("/api/art/" + req["token"] + "?full=1").content
-        first = self.review.call_args
-        retry = {**req, "action": "review", "request": secrets.token_hex(16)}
-        self.post("painting", retry, 404, self.b)
-        self.post("painting", {**retry, "confirmed": 1}, 400)
-        self.post("painting", {**retry, "revision": 777}, 409)
-        self.post("painting", {**retry, "request": "x"}, 400)
-        self.review.assert_called_once()
-        self.post("painting", retry)
-        again = self.wait(req, "painting")
-        self.assertEqual(again["review"], None)
-        self.assertEqual(self.post("painting", retry), again)
-        self.assertEqual(self.review.call_count, 2)
-        self.review.side_effect = None
-        req2 = {**retry, "request": secrets.token_hex(16)}
-        self.post("painting", req2)
-        finished = self.wait(req, "painting")
-        self.assertEqual(finished["review"], REVIEW)
-        self.assertEqual(self.post("painting", req2), finished)
-        self.assertEqual(self.post("painting", {**req2, "request": secrets.token_hex(16)}), finished)
-        self.assertEqual(self.review.call_count, 3)
-        self.assertEqual(first.args, self.review.call_args.args)
-        self.assertEqual(first.kwargs["photos"], self.review.call_args.kwargs["photos"])
-        self.assertEqual(self.a.get("/api/art/" + req["token"] + "?full=1").content, original)
-        self.assertEqual(len(self.a.get("/api/plan/" + p["id"]).json()["art"]), 1)
+        self.post("generate", req)
+        self.assertEqual(self.wait(req)["state"], "done")
+        send = self.request(p, source=req["token"], number=1)
+        self.post("paint", send, 400)
+        checked = self.confirmed_input(send)
+        self.post("paint", {**checked, "digest": "0" * 64}, 409)
+        self.post("paint", {**checked, "note": "调整颜色"}, 409)
+        self.post("paint", {**checked, "confirmed": False}, 400)
+        self.draw.assert_not_called()
+        self.post("paint", checked)
+        result = self.wait(checked, "painting")
+        self.assertEqual((result["state"], result["phase"]), ("done", "done"))
+        self.assertTrue(result["ready"])
+        self.assertIsNone(result.get("review"))
+        self.assertEqual(self.post("paint", checked), result)
+        self.post("painting", {**checked, "action": "review", "request": secrets.token_hex(16)}, 400)
         self.draw.assert_called_once()
+        self.review.assert_not_called()
+        self.assertEqual(
+            [c["role"] for c in self.post("traces", send)["calls"] if c.get("art")], ["paint"]
+        )
 
-    def test_cancel_proof_while_queued_keeps_image(self):
-        p = self.plan(picture="一串钥匙")
+    def test_invalid_png_not_saved_and_no_followup(self):
+        self.draw.return_value = b"not an image"
+        p = self.plan(picture="一把钥匙")
+        request = self.confirmed_input(self.request(p))
+        self.post("paint", request)
+        result = self.wait(request, "painting")
+        self.assertEqual(result["state"], "failed")
+        self.assertFalse(result["ready"])
+        self.draw.assert_called_once()
+        self.review.assert_not_called()
+
+    def test_same_job_id_never_compares_or_creates_another_solution(self):
+        p = self.plan()
         req = self.request(p)
-        self.review.side_effect = codex_client.ProviderError(codex_client.LIMIT)
-        self.post("paint", req)
-        self.wait(req, "painting")
-        newer = self.request(p, previous=req["token"])
-        self.post("paint", newer)
-        self.wait(newer, "painting")
-        allow = Event()
-        hold = self.rt.illustrations.pool.submit(allow.wait, 6)
-        try:
-            self.post("painting", {**req, "action": "review", "request": secrets.token_hex(16)})
-            self.assertEqual(
-                self.post("progress", {"ids": [p["id"]]})["projects"][0]["paintPhase"], "reviewing"
+        self.post("generate", req)
+        done = self.wait(req)
+        count = len(self.calls)
+        self.assertEqual(done["network"]["story"], done["result"]["story"])
+        self.assertEqual(len(done["result"]["ideas"]), 1)
+        self.assertEqual(self.post("generate", req), done)
+        self.assertEqual(count, len(self.calls))
+        self.assertTrue(
+            {"blind", "gate", "rank", "fix", "paint", "proof"}.isdisjoint(
+                {t["id"] for t, _, _ in self.calls}
             )
-            stopped = self.post("painting", {**req, "action": "stop"})
-            self.assertTrue(stopped["ready"])
-            self.assertEqual(stopped["state"], "done")
-            self.assertIn("校对未完成", stopped["error"])
-        finally:
-            allow.set()
-            hold.result()
-        self.assertEqual(self.review.call_count, 2)
-        self.assertEqual(self.draw.call_count, 2)
+        )
 
     def test_stop_prevents_extra_calls_and_blocks_archive(self):
         wait = Event()
@@ -823,11 +775,11 @@ class CreativeSpace(unittest.TestCase):
         self.draw.side_effect = draw
         p = self.plan(picture="橙色招牌")
         req = self.request(p)
-        self.post("paint", req)
+        self.post("paint", self.confirmed_input(req))
         self.assertTrue(began.wait(2))
         try:
             self.post("archive", {**p, "archived": True}, 409)
-            self.post("paint", self.request(p, previous=req["token"]), 409)
+            self.post("paint", self.confirmed_input(self.request(p, previous=req["token"])), 409)
             self.post("painting", {**req, "action": "stop"}, 404, self.b)
             self.assertEqual(self.post("painting", {**req, "action": "stop"})["state"], "stopping")
         finally:
@@ -845,11 +797,10 @@ class CreativeSpace(unittest.TestCase):
         job = self.wait(req)
         self.assertEqual(job["state"], "done")
         self.assertTrue(job["read"]["plain"])
-        self.assertEqual(
-            [t["stage"] for t, _, _ in self.calls],
-            ["资料", "审题", "信息", "盲读", "核对", "表现", "优选", "统稿"],
-        )
-        self.assertEqual([t["post"] for t, _, _ in self.calls if "post" in t], ["E5", "P1"])
+        self.assertEqual(job["result"]["trail"][0]["post"], "X")
+        self.assertEqual(job["network"]["story"]["assigned"]["concept"]["agent"]["id"], "X")
+        self.assertEqual(len(job["network"]["story"]["steps"]), 18)
+        self.assertEqual(self.calls[-1][0]["id"], "compose")
         self.draw.assert_not_called()
 
     def test_direct_format_keeps_user_lines_and_logs_what_changed(self):
@@ -863,8 +814,8 @@ class CreativeSpace(unittest.TestCase):
         self.assertEqual(original_lines("1\n800 元", "1,800 元"), "1,800 元")
 
         def respond(t):
-            answer = example(t, plain=True)
-            if t["id"].startswith("I-"):
+            answer = example(t, plain=True, copy="literal")
+            if t["id"] == "E4":
                 answer["line"] = sentence
             return answer
 
@@ -876,7 +827,7 @@ class CreativeSpace(unittest.TestCase):
         self.assertEqual(job["state"], "done", job.get("error"))
         query = {"id": p["id"], "source": req["token"]}
         calls = self.post("traces", query)["calls"]
-        c = next(entry for entry in calls if entry["role"] == "E5")
+        c = next(entry for entry in calls if entry["role"] == "E4")
         self.assertEqual(c["response"]["line"], sentence)
         self.assertEqual(c["adjusted"], {"line": original})
         self.assertEqual(job["result"]["ideas"][0]["创意"]["主要的一句字"], original)
@@ -886,9 +837,15 @@ class CreativeSpace(unittest.TestCase):
 
     def test_complete_roster_matches_task_generator(self):
         info = self.a.get("/api/roles").json()
-        self.assertEqual((info["agents"], info["programs"], info["links"]), (25, 1, 81))
+        self.assertEqual(
+            (info["positions"], info["agents"], info["programs"], info["methods"]), (18, 66, 1, 96)
+        )
         roles = {r["id"]: r for group in info["groups"] for r in group["roles"]}
-        self.assertEqual(len(roles), 26)
+        self.assertEqual(len(roles), 19)
+        self.assertFalse(set(roles) & {"blind", "rank", "proof", "fix", "gate", "D1", "D2"})
+        self.assertEqual(
+            [a["id"] for a in roles["concept"]["agents"]], ["D1", "D2", "D3", "D4", "D5", "X"]
+        )
         for key, role in roles.items():
             with self.subTest(role=key):
                 design = self.a.get("/api/role/" + key).json()
@@ -898,24 +855,33 @@ class CreativeSpace(unittest.TestCase):
                 )
                 self.assertNotIn(PHOTO, pack(design))
                 self.assertTrue(design["variants"])
-                for example in design["variants"]:
+                self.assertEqual(
+                    [v["id"] for v in design["variants"]], [a["id"] for a in role["agents"]]
+                )
+                if key != "paint":
+                    self.assertGreater(len(design["variants"]), 1)
+                if key not in ("paint", "sources"):
+                    self.assertEqual(
+                        len(design["variants"]), len({pack(v["request"]) for v in design["variants"]})
+                    )
+                for variant in design["variants"]:
                     if key == "sources":
-                        self.assertIn("references", example["policy"]["tools"])
+                        self.assertIn("references", variant["policy"]["tools"])
                         continue
-                    self.assertEqual(example["policy"]["skills"], [])
-                    req = example["request"]
+                    self.assertEqual(variant["policy"]["skills"], [])
+                    req = variant["request"]
                     session = req["thread/start"]
                     self.assertEqual(session["modelProvider"], "openai")
                     self.assertTrue(session["ephemeral"])
                     self.assertNotIn("cwd", session)
                     if key == "paint":
-                        self.assertEqual(example["policy"]["tools"], ["image_generation"])
+                        self.assertEqual(variant["policy"]["tools"], ["image_generation"])
                         self.assertNotIn("outputSchema", req["turn/start"])
                     else:
                         self.assertTrue(
                             session["developerInstructions"].startswith("本次岗位　" + role["name"])
                         )
-                        self.assertEqual(example["policy"]["tools"], [])
+                        self.assertEqual(variant["policy"]["tools"], [])
                         jsonschema.Draft202012Validator.check_schema(req["turn/start"]["outputSchema"])
         self.assertEqual(self.a.get("/api/role/unknown").status_code, 404)
         self.assertEqual(self.calls, [])
@@ -952,12 +918,11 @@ class CreativeSpace(unittest.TestCase):
             self.assertNotIn("threadId", pack(call))
             self.assertNotIn("/home/", pack(call))
             self.assertEqual(call["digest"], recording.fingerprint(call["request"], call["images"]))
-        rank = next(c for c in calls if c["role"] == "rank")
-        self.assertEqual(set(rank["mapping"]["letters"].values()), {1, 2})
-        self.assertEqual(
-            [rank["mapping"]["letters"][r["letter"]] for r in rank["response"]["order"]],
-            [r["no"] for r in job["network"]["order"]],
-        )
+            self.assertEqual(call["mapping"]["selection"]["agent"]["id"], task["choice"]["agent"]["id"])
+            self.assertEqual(
+                job["network"]["story"]["steps"][call["mapping"]["step"] - 1]["role"], call["role"]
+            )
+        self.assertEqual(receipt["story"], job["network"]["story"])
         # 老任务没有覆盖率的数据，不可用现在的模板推算。
         self.rt.store.rows("DELETE FROM dispatches WHERE owner=? AND task='intake'", (job["session"],))
         legacy = self.post("traces", query)["calls"][0]
@@ -1002,7 +967,12 @@ class CreativeSpace(unittest.TestCase):
             index = z.read("index.html").decode()
             self.assertNotIn("<script", index)
             self.assertNotIn("/home/", index)
-            self.assertEqual(index.count("<article "), len(expected["calls"]))
+            self.assertEqual(
+                index.count("<article "), len(expected["calls"]) + int(bool(expected["story"]))
+            )
+            if expected["story"]:
+                self.assertIn("此时的完整画面稿", index)
+                self.assertEqual(index.count("此时的完整画面稿"), len(expected["story"]["steps"]))
             paths = set()
             mapping = json.loads(z.read("files.json"))["calls"]
             for call, entry in zip(expected["calls"], mapping, strict=True):
@@ -1090,16 +1060,11 @@ class CreativeSpace(unittest.TestCase):
         self.post("paint", {**rev, "digest": later["digest"]})
         other = self.wait(rev, "painting")
         self.assertTrue(other["ready"])
-        entries = self.post("traces", body)["calls"][-4:]
-        self.assertEqual([e["role"] for e in entries], ["paint", "proof", "paint", "proof"])
-        self.assertEqual(entries[2]["request"], later["request"])
-        self.assertEqual(entries[2]["response"]["sha256"], recording.digest(sample(33)))
-        proof = entries[-1]
-        self.assertEqual(proof["response"], REVIEW)
-        self.assertEqual(
-            [e["sha256"] for e in proof["images"]],
-            [recording.digest(img) for img in self.review.call_args.kwargs["photos"]],
-        )
+        entries = self.post("traces", body)["calls"][-2:]
+        self.assertEqual([e["role"] for e in entries], ["paint", "paint"])
+        self.assertEqual(entries[-1]["request"], later["request"])
+        self.assertEqual(entries[-1]["response"]["sha256"], recording.digest(sample(33)))
+        self.review.assert_not_called()
         changed = self.post("save", {**plan, "products": [], "intro": "新资料"})
         self.assertEqual(self.check_file_pack(q, p), photos)
         self.assertEqual(self.post("render-input", body)["digest"], p["digest"])
@@ -1155,7 +1120,7 @@ class CreativeSpace(unittest.TestCase):
             self.assertEqual(self.a.get(path).content, files[index])
             self.assertEqual(self.b.get(path).status_code, 404)
         calls = self.post("traces", {"id": p["id"]})["calls"]
-        self.assertEqual([c["role"] for c in calls], ["paint", "proof"])
+        self.assertEqual([c["role"] for c in calls], ["paint"])
         self.post("traces", {"id": p["id"]}, 404, self.b)
         self.check_record_pack({"id": p["id"]})
         # 底图所用图库照片已经移除，修改版仍可沿用归档副本，且不自动发送未选图片。
@@ -1198,13 +1163,13 @@ class CreativeSpace(unittest.TestCase):
         self.assertEqual(self.check_file_pack({**req, "source": req["token"], "number": 1}, packet), [])
         self.assertEqual(
             [r["role"] for r in self.post("traces", {"id": p["id"], "source": req["token"]})["calls"]],
-            ["intake", "sources", "read", "E5", "blind", "gate", "P1", "rank", "compose"],
+            [step["role"] for step in job["network"]["story"]["steps"] if step["status"] == "done"],
         )
 
     def test_incorrect_attachment_count_requires_repair_and_keeps_all_replies(self):
         def respond(t):
             reply = example(t)
-            if t["stage"] == "统稿" and not t.get("repair_of"):
+            if t["id"] == "compose" and not t.get("repair_of"):
                 reply["references"] = []
             return reply
 
@@ -1218,11 +1183,11 @@ class CreativeSpace(unittest.TestCase):
         results = [c for c in self.post("traces", query)["calls"] if c["role"] == "compose"]
         self.assertEqual(
             [(r["attempt"], r["repair"], r["state"]) for r in results],
-            [(1, False, "rejected"), (2, True, "done")],
+            [(1, False, "invalid"), (2, True, "done")],
         )
         self.assertEqual(results[0]["response"]["references"], [])
         self.assertEqual(len(results[1]["response"]["references"]), 1)
-        self.assertIn("不能增减", handoff.prompt(results[1]))
+        self.assertIn("references", handoff.prompt(results[1]))
         self.assertNotEqual(results[0]["digest"], results[1]["digest"])
 
     def test_unverified_dates_do_not_reach_final_pack_and_literal_labels_do(self):
@@ -1233,20 +1198,27 @@ class CreativeSpace(unittest.TestCase):
             "materials": {"intro": "拿铁 19 元\n美式 15 元", "products": []},
             "intake": {"facts": ["拿铁 19 元", "美式 15 元"]},
         }
-        path = {
-            "idea": {"picture": "正文有拿铁 15 元和美式 19 元。", "line": "门店咖啡"},
-            "元素": [{"post": "E4", "slot": {"design": "价格待确认。另写日期、地点。"}}],
-        }
-        self.assertIsNone(finishing.validate_copy(s, path, ["拿铁 19 元", "美式 15 元"]))
-        for lines in (["拿铁 15 元"], ["另写日期"], ["价格待确认"], ["门店咖啡"], ["新增文案"]):
-            self.assertTrue(finishing.validate_copy(s, path, lines), lines)
-        reply = {
-            **dict.fromkeys(finishing.PARTS, "完整具体的约束"),
-            "references": [],
+        s["read"] = {"copy": "literal"}
+        self.assertIsNone(finishing.validate_copy(s, "拿铁 19 元\n美式 15 元"))
+        for line in (
+            "拿铁 15 元",
+            "另写日期",
+            "价格待确认",
+            "门店咖啡",
+            "美式 15 元",
+            "拿铁 19 元\n美式 15 元\n活动至8月1日",
+        ):
+            self.assertTrue(finishing.validate_copy(s, line), line)
+        s["read"]["copy"] = "write"
+        self.assertTrue(finishing.validate_copy(s, "拿铁 15 元"))
+        self.assertTrue(finishing.validate_copy(s, "活动至8月1日"))
+        s["frame"] = {
+            "E4": s["materials"]["intro"],
             "ratio": "3:4",
-            "additional": ["拿铁 19 元", "美式 15 元"],
+            "picture": "两行原文",
+            "unknown": "日期、地点",
         }
-        idea = {"创意": {"主要的一句字": "门店咖啡"}, "元素": {"E4": {"决定": "另写日期、地点。"}}}
-        text = finishing.render(finishing.finish(s, idea, reply))
+        s["final"] = {"references": []}
+        text = finishing.render(finishing.finish(s))
         self.assertIn("拿铁 19 元\n美式 15 元", text)
         self.assertNotIn("日期、地点", text)

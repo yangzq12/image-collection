@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from preflight import claims, shared, with_checks
-from quality import added_claims, rendering
+from quality import added_claims, added_visual_claims, rendering
 
 
 def draft(text, line="", element="", style=""):
@@ -78,6 +78,19 @@ class PreflightTest(unittest.TestCase):
             ],
         )
         self.assertFalse(claims("不写销量第一，不加官方认证"))
+
+    def test_composition_and_lens_are_separate_from_product_claims(self):
+        spec = "主体占画面高度约 65%，侧面留白 20%，用 50mm 标准镜头，等效焦距 35 毫米。"
+        self.assertFalse(added_visual_claims("咖啡海报", spec))
+        doc = {"topic": "咖啡海报", "ideas": [draft(spec)]}
+        self.assertFalse(with_checks(doc)["preflight"]["drafts"][0]["notes"])
+        self.assertEqual(
+            added_visual_claims("咖啡海报", spec + "杯高 80mm，含量 95%。"), ["80mm", "95%"]
+        )
+        self.assertEqual(
+            added_visual_claims("咖啡海报", "保留 20% 的优惠，单杯 30 元。"), ["20%", "30元"]
+        )
+        self.assertIn("65%", added_claims("上版文字", spec))
 
     def test_named_prices_match_the_right_item(self):
         self.equivalent("¥20.00", "２０元", "二十块钱", "人民币20", "20 RMB", "CNY 20")

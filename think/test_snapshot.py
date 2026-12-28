@@ -118,6 +118,26 @@ class Snapshot(unittest.TestCase):
                 saved.execute("SELECT content FROM illustrations").fetchone()[0], b"private artwork"
             )
 
+    def test_older_showcase_stays_private(self):
+        previous = "data/think/showcase/case-2.zip"
+        (self.root / previous).write_bytes(b"earlier example")
+        fresh = create(self.root)
+        old = self.root / "earlier.zip"
+        with ZipFile(fresh) as src, ZipFile(old, "w") as dst:
+            table = json.loads(src.read(MANIFEST))
+            self.assertNotIn(previous, table)
+            for key in table:
+                dst.writestr(key, src.read(key))
+            table[previous] = sha256(b"earlier example").hexdigest()
+            dst.writestr(previous, b"earlier example")
+            dst.writestr(MANIFEST, json.dumps(table))
+        self.assertEqual(verify(old, restore=self.out), len(table))
+        self.assertFalse((self.out / "data/think/showcase").exists())
+        archived = self.out / "data/think/private/showcase"
+        self.assertEqual((archived / "case-2.zip").read_bytes(), b"earlier example")
+        self.assertTrue((archived / "case.json").is_file())
+        self.assertTrue((self.out / DB).is_file())
+
     def test_reject_malformed(self):
         valid = create(self.root)
         for broken in (

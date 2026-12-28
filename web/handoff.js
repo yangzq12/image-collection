@@ -1,11 +1,67 @@
 // 方案预览、确认页、复制和下载都以服务端整理的输入为准。只读案例使用离线归档。
-import { $, $$, panel, api, show, icon, panelClose, copy, escape as e, options, toast, cut } from './ui.js'
+import {
+  $,
+  $$,
+  panel,
+  api,
+  show,
+  close,
+  icon,
+  panelClose,
+  copy,
+  escape as e,
+  options,
+  toast,
+  cut,
+} from './ui.js'
 import { asFile, textOf, nativeBlock, refs, nativeHint, galleryPreview } from './exchange.js'
+
+// 增补内容按任务和原稿隔离。只将选项保存在本标签页，原始交付与已发送的版本始终可读。
+const optionKey = (m) =>
+  'ic.input.' + (m.job?.token || m.record.id + '.' + m.record.revision) + '.' + m.selected
+export function adjustments(m) {
+  if (m.demo || (!m.job && m.art)) return {}
+  const key = optionKey(m)
+  if (m.inputOptions?.key === key) return m.inputOptions.value
+  try {
+    const value = JSON.parse(sessionStorage.getItem(key) || '{}')
+    if (
+      value &&
+      typeof value.note === 'string' &&
+      Array.isArray(value.guides) &&
+      typeof value.digest === 'string'
+    ) {
+      return { note: value.note, guides: value.guides, digest: value.digest }
+    }
+  } catch {
+    /* 关闭存储时只用当前页面的选择。 */
+  }
+  return {}
+}
+function rememberOptions(m, value) {
+  const key = optionKey(m)
+  m.inputOptions = { key, value }
+  try {
+    if (value.digest) sessionStorage.setItem(key, JSON.stringify(value))
+    else sessionStorage.removeItem(key)
+  } catch {
+    toast('浏览器存储不可用，刷新前请先下载输入包。')
+  }
+  m.inputs?.clear()
+}
+const original = (m) => ({
+  id: m.record.id,
+  source: m.job?.token || '',
+  number: m.selected,
+  revision: m.record.revision,
+})
 
 function lookup(m, version = '') {
   const task = m.job?.token || ''
   const item = !version
-    ? m.art
+    ? m.job
+      ? null
+      : m.art
     : version === 'base'
       ? null
       : m.record.art.find((a) => a.token === version && a.number === m.selected && a.source === task)
@@ -13,7 +69,7 @@ function lookup(m, version = '') {
   const art = item?.digest ? item : null
   const query = art
     ? { id: m.record.id, art: art.token }
-    : { id: m.record.id, source: task, number: m.selected, revision: m.record.revision }
+    : { ...original(m), ...(version ? {} : adjustments(m)) }
   const key = m.demo || JSON.stringify(query)
   m.inputs ||= new Map()
   if (!m.inputs.has(key)) {
@@ -22,7 +78,7 @@ function lookup(m, version = '') {
     request.catch(() => m.inputs.delete(key))
   }
   return m.inputs.get(key).then((value) => {
-    // 选择的是实际提交的那版。若输出图附加了图库参考，它会与方案起初的输入不同。
+    // 第一阶段默认显示提示词原稿或显式调整的输入。查看成图记录时按具体来源取回当时的数据。
     const packet = !m.demo
       ? value
       : art
@@ -36,7 +92,7 @@ function lookup(m, version = '') {
 
 async function transfer(packet, query) {
   const archive = packet.archive
-  if (archive && /^(?:case|book|price)-(?:[123]|poster|revision)\.zip$/.test(archive)) {
+  if (archive && /^(?:case|book|price)-1\.zip$/.test(archive)) {
     const a = document.createElement('a')
     a.href = '/api/example/' + archive
     a.download = '生图输入-' + packet.digest.slice(0, 8) + '.zip'
@@ -51,7 +107,7 @@ async function transfer(packet, query) {
 export function promptCard(m) {
   if (!m.job && m.art && !m.art.digest)
     return '<p class="team-note">此版手稿只保存了最初的制图说明，无法核对当时的完整请求。</p>'
-  return `<section class="input-summary" aria-label="生图输入"><div class="input-title"><h3>生图输入</h3>
+  return `<section class="input-summary" aria-label="生图输入"><div class="input-title"><h3>最终提示词</h3>
      <small>正在核对提示词与附件…</small></div></section>`
 }
 function facts(packet, art) {
@@ -59,7 +115,7 @@ function facts(packet, art) {
   return [
     art ? (art.ready ? '此版已提交' : '此版已保存') : '可直接提交',
     packet.ratio,
-    n ? n + ' 张参考图' : '无图片附件',
+    n ? n + ' 张附件' : '纯文字',
   ]
     .filter(Boolean)
     .join(' · ')
@@ -71,21 +127,34 @@ export function previewInput(m) {
   lookup(m)
     .then(({ packet: p, art }) => {
       if (!target.isConnected) return
-      const excerpt =
-        p.sections.find((r) => r.key === 'layout') || p.sections.find((r) => r.key === 'manuscript')
+      const config = adjustments(m)
+      const adjusted = !!config.digest
+      const hasInputs = !m.demo && (m.job || !m.art)
+      const groups = { product: 0, guide: 0, parent: 0 }
+      for (const item of p.images) groups[item.kind]++
+      const sources = [
+        groups.product && (m.demo ? '示例原图' : '上传素材') + ' ' + groups.product + ' 张',
+        groups.guide && '手选图库图 ' + groups.guide + ' 张',
+        groups.parent && '修改底图 1 张',
+      ].filter(Boolean)
+      const detail = [...sources, config.note ? '已补充要求' : ''].filter(Boolean).join(' · ')
       target.innerHTML = `<div class="input-title">
-       <h3>生图输入</h3><small>${e(m.art && !art ? '旧稿重整 · 未保存当时的完整输入' : facts(p, art))}</small></div>
+       <h3>${m.job ? '最终提示词' : art ? '本版生图输入' : '手稿提示词'}</h3><small>${e(facts(p, art))} · ${textOf(p).length.toLocaleString('zh-CN')} 字符</small></div>
        <div class="input-peek">${refs(p, art?.token, true)}
-       <p>${e(cut(excerpt?.text || textOf(p), 106))}</p></div>
+        <div><b>${e(detail || '无需参考图')}</b><p>${p.images.length ? '下载包内含提示词和按序排列的附件。' : '可复制完整提示词，或下载带请求字段的输入包。'}${adjusted ? '本标签页已调整。' : ''}</p></div>
+       </div>
        <div class="input-links">
-       <button type="button" class="text-link read-prompt" data-act="journey-input">查看完整输入 ${icon('right', 14)}</button>
-       <button type="button" class="subtle" data-act="journey-copy">${icon('copy', 15)}复制提示词</button>
-       <button type="button" class="subtle" data-act="journey-zip">${icon('download', 15)}下载输入包</button></div>`
+        <button type="button" class="btn accent read-prompt" data-act="journey-input">查看完整提示词 ${icon('right', 15)}</button>
+        <button type="button" class="subtle" data-act="journey-copy">${icon('copy', 15)}复制提示词</button>
+        <button type="button" class="subtle" data-act="journey-zip">${icon('download', 15)}下载输入包</button>
+        ${hasInputs ? `<button type="button" class="text-link" data-act="journey-configure">${icon('edit', 15)}${p.available?.length ? '选参考图与补充要求' : '补充要求'}</button>` : ''}
+        ${m.job && m.art?.digest ? `<button type="button" class="text-link" data-act="journey-input" data-key="${e(m.art.token)}">查看这版成图的输入</button>` : ''}</div>`
     })
     .catch((err) => {
       if (target.isConnected)
-        target.innerHTML = `<div class="input-title"><h3>生图输入</h3><small>${e(err.message)}</small>
-      <button type="button" class="text-link" data-act="journey-input">重试</button></div>`
+        target.innerHTML = `<div class="input-title"><h3>最终提示词</h3><small>${e(err.message)}</small>
+      <button type="button" class="text-link" data-act="journey-input">重试</button>
+      ${adjustments(m).digest ? '<button type="button" class="text-link" data-act="journey-reset">恢复原始输入</button>' : ''}</div>`
     })
 }
 
@@ -115,13 +184,18 @@ function attachTools(container, getValue) {
   }
 }
 
-function formatted(p) {
-  return `<div class="render-paragraphs">${p.sections
-    .map(
-      (r) => `<div class="render-line"><h4>${e(r.title)}</h4>
-    <p>${e(r.text)}</p></div>`,
-    )
-    .join('')}</div>`
+function formatted(p, story) {
+  const line = ({ title, key, text, origin }) => {
+    const step = story?.steps?.[origin?.step - 1]
+    const source =
+      origin?.kind === 'brief'
+        ? '<span class="given-input">来自原始需求</span>'
+        : step && step.role === origin.role && step.status === 'done'
+          ? `<button class="text-link source-step" type="button" data-act="journey-source" data-key="${e(step.role)}" aria-label="查看${e(title)}的来源，第${origin.step}步${e(story.plan[origin.step - 1].title)}">第 ${origin.step} 步 · ${e(story.plan[origin.step - 1].title)} ${icon('right', 13)}</button>`
+          : ''
+    return `<div class="render-line" data-section="${e(key)}"><div class="line-title"><h4>${e(title)}</h4>${source}</div><p>${e(text)}</p></div>`
+  }
+  return `<div class="render-paragraphs">${p.sections.map(line).join('')}</div>`
 }
 function raw(p) {
   return `<details class="expander"><summary>请求字段与附件校验 ${icon('down', 16)}</summary>${nativeHint}
@@ -130,6 +204,12 @@ function raw(p) {
 
 export async function inputAction(m, btn) {
   const { act, key } = btn.dataset
+  if (act === 'journey-configure' && !m.demo && (m.job || !m.art)) return configure(m)
+  if (act === 'journey-reset') {
+    rememberOptions(m, {})
+    previewInput(m)
+    return
+  }
   const selected = m.selected
   const preview = await lookup(m, key)
   if (!btn.isConnected || m.selected !== selected) return
@@ -142,21 +222,21 @@ export async function inputAction(m, btn) {
       ? '第 ' + (list.length - list.findIndex((a) => a.token === art.token)) + ' 版'
       : ''
   const label = [
-    selected ? '方向 ' + selected : '手稿',
-    key === 'base' ? '未加图库参考的方案输入' : edition,
+    selected ? (art ? '已提交的输入' : '提示词') : '手稿',
+    key === 'base' ? '原始输入' : edition,
     facts(p, art),
   ]
     .filter(Boolean)
     .join(' · ')
   const previous = art?.parent && list.find((a) => a.token === art.parent && a.digest)
-  const returnToCurrent = key && m.art?.digest && m.art.token !== art?.token
-  const compose = m.job?.network.calls.some((c) => c.stage === '统稿' && c.path === selected)
+  const returnToCurrent = key && (m.job || !m.art)
+  const compose = m.job?.network.calls.some((c) => c.task === 'compose' || c.task === 'compose-' + selected)
   const links = [
     previous
       ? `<button type="button" class="text-link" data-act="journey-input" data-key="${e(previous.token)}">${icon('back', 14)}修改前的输入</button>`
       : '',
-    art && compose && !art.parent && p.images.some((im) => im.kind === 'guide')
-      ? '<button type="button" class="text-link" data-act="journey-input" data-key="base">加参考图前的输入</button>'
+    key !== 'base' && ((m.job && art) || adjustments(m).digest)
+      ? '<button type="button" class="text-link" data-act="journey-input" data-key="base">看第一阶段原始输入</button>'
       : '',
     returnToCurrent
       ? `<button type="button" class="text-link" data-act="journey-input">回到当前版 ${icon('next', 14)}</button>`
@@ -176,15 +256,66 @@ export async function inputAction(m, btn) {
      ${links ? `<div class="packet-links">${links}</div>` : ''}</div>
      ${p.images.length ? `<h3>图片附件 <small>按实际图序排列</small></h3>${refs(p, art?.token)}` : ''}
      <h3>完整提示词 <small>${textOf(p).length.toLocaleString('zh-CN')} 字符</small></h3>
-     ${formatted(p)}${raw(p)}
+     ${formatted(p, m.job?.network.story)}${raw(p)}
     </div>
     <div class="dialog-foot">${buttons()}</div>`,
     'input-dialog',
   )
   attachTools(panel, () => ({ packet: p, query }))
+  const wanted = btn.dataset.section
+  if (wanted) {
+    const row = $$('.render-line', panel).find((el) => el.dataset.section === wanted)
+    if (row) {
+      row.classList.add('traced')
+      row.tabIndex = -1
+      row.focus({ preventScroll: true })
+      row.scrollIntoView({ block: 'center' })
+    }
+  }
 }
 
-function available(p) {
+function configure(m) {
+  const options = adjustments(m)
+  show(
+    `<div class="dialog-bar"><h2 id="panel-name">调整生图输入</h2>${panelClose}</div>
+  <form class="form-pad" id="input-form">
+    <p class="muted">只调整本标签页中的提示词和附件，保留原始交付。这里不会调用模型。</p>
+    <label>补充要求（选填）
+      <textarea rows="2" name="note" maxlength="600" placeholder="例如，标题再小一点，保留原有商标">${e(options.note || '')}</textarea>
+    </label>
+    ${paintPreview()}
+    <p class="paint-error" role="alert" hidden></p>
+    <div class="dialog-foot">
+      ${options.digest ? '<button type="button" class="text-link" data-reset>恢复原始输入</button>' : ''}
+      <button type="button" class="btn plain" data-act="close">取消</button>
+      <button type="submit" class="btn accent" disabled>应用到输入包</button>
+    </div>
+  </form>`,
+    'paint-window',
+  )
+  const form = $('#input-form')
+  const view = connectPreview(form, original(m), options.guides)
+  const reset = $('[data-reset]', form)
+  if (reset)
+    reset.onclick = () => {
+      rememberOptions(m, {})
+      close()
+      previewInput(m)
+    }
+  form.onsubmit = (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const value = view.current()
+    if (!value) return
+    const { guides, note, digest } = value
+    rememberOptions(m, guides.length || note ? { guides, note, digest } : {})
+    close()
+    previewInput(m)
+    toast('输入包已更新')
+  }
+}
+
+function available(p, selected) {
   if (!p.available.length) return ''
   return `<details class="choose-references expander">
      <summary>图库参考 <small>可选，最多两张</small>${icon('down', 15)}</summary>
@@ -194,7 +325,7 @@ function available(p) {
          (item, i) => `<div class="guide-row">
        <a href="${e(galleryPreview(item, true))}" target="_blank" rel="noopener noreferrer"><img src="${e(galleryPreview(item))}" loading="lazy" alt="查看参考图 ${i + 1}"></a>
        <b>${item.saved ? '<small>上次参考</small> ' : ''}${e(cut(item.title, 34))}</b>
-       <select data-guide="${e(item.id)}" aria-label="参考图 ${i + 1} 的用途">${options([['', '不发送'], ...Object.entries(p.uses)], item.saved?.use || '')}</select>
+       <select data-guide="${e(item.id)}" aria-label="参考图 ${i + 1} 的用途">${options([['', '不发送'], ...Object.entries(p.uses)], (selected ? selected.find((g) => g.id === item.id)?.use : item.saved?.use) || '')}</select>
        </div>`,
        )
        .join('')}</div>
@@ -213,7 +344,7 @@ export function paintPreview() {
 }
 
 // 一个表单只允许提交最近一次核对通过的输入。修改备注或参考用途后，旧响应必须失效。
-export function connectPreview(form, base) {
+export function connectPreview(form, base, initialGuides) {
   const box = $('.paint-packet', form),
     text = $('.print-preview', box),
     actions = $('.paint-handoff', box),
@@ -260,12 +391,13 @@ export function connectPreview(form, base) {
   async function run() {
     if (!form.isConnected || !panel.open) return
     const ticket = (controller = new AbortController())
-    const query = chosen()
+    const query = !built && initialGuides ? { ...chosen(), guides: initialGuides } : chosen()
     try {
       const packet = await api('render-input', query, ticket.signal)
       if (ticket !== controller || !form.isConnected || !panel.open) return
       if (!built) {
-        area.innerHTML = available(packet)
+        area.innerHTML = available(packet, initialGuides)
+        if (form.id === 'input-form' && $('details', area)) $('details', area).open = true
         built = true
         for (const option of $$('[data-guide]', area)) {
           option.onchange = () => changed(true)

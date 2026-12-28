@@ -22,7 +22,7 @@ import {
 import { renamePage } from './navigation.js'
 import { active, sameBrief, confirmCreation, requestRun } from './writing.js'
 import { materialFields, bindMaterials, reloadProducts, focusIntroduction } from './materials.js'
-import { paintForm, artThumb, phases } from './artwork.js'
+import { artThumb, phases } from './artwork.js'
 import { methodField } from './methods.js'
 import { pickImages, combine, limits } from './picker.js'
 import {
@@ -337,7 +337,7 @@ function editor() {
             locked
               ? ''
               : `<div class="brief-foot"><small>素材不会加入图库</small>
-            <button type="button" class="btn accent" data-act="generate">${icon('spark')} 生成图片思路</button></div>`
+            <button type="button" class="btn accent" data-act="generate">${icon('spark')} 生成提示词</button></div>`
           }
           </div>
           <div id="progress"></div><div id="mobile-references"></div>
@@ -348,7 +348,7 @@ function editor() {
             <label>构图与表现<textarea name="design" maxlength="1800" rows="3" placeholder="视角、位置、色彩、字形与阅读顺序">${e(draft.design)}</textarea></label>
             <label>制作前核对<textarea name="confirm" maxlength="800" rows="2" placeholder="需要确认的产品数据、场地或素材">${e(draft.confirm)}</textarea></label>
           </details>
-          ${locked ? '' : `<button type="button" class="btn light from-manual" data-act="paint-draft">${icon('photo', 17)} 用当前画面生图</button>`}
+          ${locked ? '' : `<button type="button" class="btn light from-manual" data-act="manual-input">${icon('plan', 17)} 查看手稿提示词</button>`}
           <div id="saved-images"></div>
         </section>
         <aside id="sidebar"></aside>
@@ -626,14 +626,12 @@ function renderProgress() {
         .map(
           (a) =>
             `<button type="button" data-act="open-art" data-key="${a.token}">${a.ready ? artThumb(a) : icon('photo', 22)}
-       <span>${a.ready ? (a.number ? '方向 ' + a.number : '手稿') : e(phases[a.phase])}</span></button>`,
+       <span>${a.ready ? (a.number ? '提示词成图' : '手稿') : e(phases[a.phase])}</span></button>`,
         )
         .join('')}</div>`
     : ''
   const generate = $('[data-act=generate]', main)
   if (generate) generate.disabled = runs.some(active)
-  const paint = $('[data-act=paint-draft]', main)
-  if (paint) paint.disabled = art.some(active)
   if (runs.some(active) || art.some(active)) {
     const key = record.id
     const update = async () => {
@@ -797,13 +795,13 @@ export async function planAction(btn, navigate) {
       const art = record.art.find((a) => a.token === key)
       return showRun(navigate, art.source || 'manual', art)
     }
-    case 'paint-draft': {
+    case 'manual-input': {
       if (!draft.picture.trim()) {
         $('#editor [name=picture]').focus()
-        throw new Error('请先填写主画面，或选择生成图片思路')
+        throw new Error('请先填写主画面，或选择生成提示词')
       }
       const p = await saveDraft()
-      if (p && record?.id === p.id && !dirty) paintForm(p)
+      if (p && record?.id === p.id && !dirty) return navigate('journey/' + p.id + '/manual', { draft: true })
       return
     }
     default:

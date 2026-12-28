@@ -28,11 +28,32 @@ MEDIA = re.compile(
 )
 LOCAL = re.compile(r"data/(?:think/cache/[0-9a-f]{64}\.json|collection/[0-9a-f]{64}(?:\.small)?\.webp)")
 EXAMPLE = {"data/think/showcase/" + k for files in SHOWCASES.values() for k in files}
+# 仅恢复旧快照时识别这些文件。旧示例整组转存到私有目录，绝不自动对外提供旧的输入包。
+EARLIER_EXAMPLES = {
+    "data/think/showcase/" + k
+    for k in (
+        "book-2.zip",
+        "case-2.zip",
+        "case-revision.zip",
+        "price-poster.zip",
+        "price-revision.zip",
+        "price-texture.webp",
+        *(
+            f"{base}{ext}"
+            for base in ("poster", "revision", "book", "price", "price-edit")
+            for ext in (".webp", ".png", "-sent.webp")
+        ),
+    )
+}
 MANIFEST = "manifest.json"
 
 
 def allowed(name):
-    return name in TEXT | EXAMPLE | {DB, LEDGER} or LOCAL.fullmatch(name) or MEDIA.fullmatch(name)
+    return (
+        name in TEXT | EXAMPLE | EARLIER_EXAMPLES | {DB, LEDGER}
+        or LOCAL.fullmatch(name)
+        or MEDIA.fullmatch(name)
+    )
 
 
 def uploads(db):
@@ -49,7 +70,7 @@ def uploads(db):
         if db.execute(
             "SELECT 1 FROM illustrations WHERE state IN ('queued','running','stopping')"
         ).fetchone():
-            raise ValueError("请等待生图与校对结束后备份")
+            raise ValueError("请等待生图任务结束后备份")
     for (key,) in db.execute("SELECT id FROM uploads"):
         if not re.fullmatch(r"upload/[0-9a-f]{64}", key):
             raise ValueError("上传记录不完整")
@@ -157,6 +178,10 @@ def verify(archive, *, restore=None):
             if set(uploads(db)) - table.keys():
                 raise ValueError("快照不含完整的上传图片")
         if restore is not None:
+            if EARLIER_EXAMPLES.intersection(table):
+                archived = base / "data/think/private/showcase"
+                archived.parent.mkdir(mode=0o700)
+                (base / "data/think/showcase").rename(archived)
             base.rename(restore)
         return len(table)
 

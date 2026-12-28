@@ -1,4 +1,4 @@
-"""核对创作每份模板的任务编号、空白判断与修改轮次。"""
+"""每步只发一份表单。不能替用户作出多选里的决定，只有唯一合法值时可以预填。"""
 
 import sys
 import unittest
@@ -7,58 +7,47 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from runtime import Runtime
-from storage import pack
-from test_flow import TOPIC, UPDATE, fixture
+from test_flow import TOPIC, fixture
 
 
 class AnswerForms(unittest.TestCase):
-    def walkthrough(self, plain=False):
+    def walkthrough(self, *, plain=False, copy="write"):
         with closing(Runtime()) as rt:
-            step = rt.guide(TOPIC, 3, "8" * 32)
+            step = rt.guide(TOPIC, 1, "8" * 32)
+            visited = []
             while not step["done"]:
-                rows = step["templates"]
-                stage = step["stage"]
-                self.assertEqual(set(rows), {t["id"] for t in step["tasks"]})
-                if stage == "修改" and not plain:
-                    answers = {
-                        "fix-2": {"picture": UPDATE[1], "line": "来取钥匙", "note": "改动", "ok": True}
-                    }
-                else:
-                    answers = fixture(
-                        step["tasks"],
-                        plain=plain,
-                        needs=["E2", "E4", "P3"],
-                        fail=[2] if step["revision"] == "核对-1" else [],
-                    )
-                for task, answer in answers.items():
-                    row = rows[task]
-                    self.assertEqual(set(row), set(answer))
-                    for k, name in [
-                        ("fit", "post"),
-                        ("ideas", "path"),
-                        ("slots", "post"),
-                        ("order", "letter"),
-                        ("rows", "no"),
-                    ]:
-                        if k in row:
-                            self.assertEqual(
-                                sorted(v[name] for v in row[k]), sorted(v[name] for v in answer[k])
-                            )
-                if stage == "盲读":
-                    self.assertNotIn("内部委托", pack(step))
-                    self.assertTrue(
-                        all(v == {"message": "", "evidence": "", "clear": None} for v in rows.values())
-                    )
-                if not plain and step["revision"] == "核对-2":
-                    self.assertEqual(rows["gate"]["rows"][0]["core"], "钥匙")
-                    self.assertIsNone(rows["gate"]["rows"][0]["same_core"])
+                self.assertEqual(len(step["tasks"]), 1)
+                task = step["tasks"][0]
+                self.assertEqual(step["story"]["current"]["role"], task["id"])
+                self.assertNotIn(task["id"], visited)
+                visited.append(task["id"])
+                self.assertEqual(set(step["templates"]), {task["id"]})
+                value = step["templates"][task["id"]]
+                answers = fixture(step["tasks"], plain=plain, copy=copy)
+                self.assertEqual(set(value), set(answers[task["id"]]))
+                if task["id"] == "elements":
+                    self.assertEqual(value["E2"], {"agent": "skip", "why": ""})
+                    self.assertEqual(value["E3"]["agent"], "")
+                if task["id"] == "read":
+                    self.assertEqual(value["agent"], "")
+                if task["id"] == "compose":
+                    self.assertEqual(value["references"], [])
                 step = rt.sheet(step["session"], revision=step["revision"], answers=answers)
-                self.assertNotIn("errors", step, step.get("errors"))
+                self.assertNotIn("errors", step)
             self.assertNotIn("templates", step)
-            self.assertEqual(len(step["ideas"]), 3)
+            self.assertEqual(len(step["ideas"]), 1)
+            self.assertEqual(step["read"]["plain"], plain)
+            return visited
 
     def test_creative(self):
-        self.walkthrough()
+        ids = self.walkthrough()
+        self.assertEqual(ids[0], "intake")
+        self.assertEqual(ids[-1], "compose")
 
-    def test_plain(self):
-        self.walkthrough(True)
+    def test_no_extra_words(self):
+        ids = self.walkthrough(copy="none")
+        self.assertNotIn("P5", ids)
+        self.assertNotIn("E4", ids)
+
+    def test_direct_uses_same_contract(self):
+        self.assertEqual(self.walkthrough(), self.walkthrough(plain=True))

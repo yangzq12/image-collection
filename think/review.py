@@ -236,69 +236,48 @@ def report(net, op="status", key=None):
 
 
 def outcomes(store):
-    """只汇总创作已完成的交付。按创意和说明分开，不返回原题、原稿或用户标识。"""
+    """核对每次交付的画面稿是否可重放。只汇总执行和采纳数，排除个人资料。"""
     rows = {}
     for row in store.rows("SELECT sid,body FROM sessions WHERE phase='完成' ORDER BY rowid"):
         s = json.loads(row["body"])
-        if "history" not in s or "assignment" not in s:
-            raise ValueError("创作记录格式不符，请核对数据库")
-        branch = "说明" if s["read"]["plain"] else "创意"
-        key = branch
+        key = "说明" if s["read"]["plain"] else "创意"
         info = rows.setdefault(
             key,
             Counter(
-                dict.fromkeys(
-                    [
-                        "交稿会话",
-                        "有成稿",
-                        "初稿盲读",
-                        "初次通过",
-                        "退改",
-                        "二次盲读",
-                        "改后通过",
-                        "退改未过",
-                        "交付稿数",
-                        "未交路径",
-                        "采用会话",
-                        "两类均交付",
-                        "可比采用稳",
-                        "可比采用奇",
-                    ],
-                    0,
-                )
+                dict.fromkeys(["交稿会话", "交付稿数", "采用会话", "已执行", "无需处理", "旧版会话"], 0)
             ),
         )
         info["交稿会话"] += 1
-        trail = {v["no"]: v for v in s["trail"]}
-        info["交付稿数"] += len(trail)
-        info["有成稿"] += int(bool(trail))
-        info["未交路径"] += len(s["dropped"])
-        phases = {}
-        for read in s["history"]:
-            no = read["no"]
-            previous = phases.get(no, [])
-            if bool(previous) != read["revision"] or len(previous) > 1 or any(previous):
-                raise ValueError("盲读轮次或重复记录有误")
-            phases.setdefault(no, []).append(read["pass"])
-            info["二次盲读" if read["revision"] else "初稿盲读"] += 1
-            if read["pass"]:
-                info["改后通过" if read["revision"] else "初次通过"] += 1
-            elif not read["revision"]:
-                info["退改"] += 1
-        if any(not phases.get(i) or not phases[i][-1] for i in trail):
-            raise ValueError("发现未通过盲读的创作稿")
-        info["退改未过"] += sum(not path[-1] for path in phases.values())
-        adopted = store.ratings(row["sid"])
-        valid = {row["sid"] + "-" + str(no): v["post"] for no, v in trail.items()}
-        if len(adopted) > 1 or not all(k in valid and v is True for k, v in adopted.items()):
+        info["交付稿数"] += len(s["trail"])
+        votes = store.ratings(row["sid"])
+        valid = {row["sid"] + "-" + str(v["no"]) for v in s["trail"]}
+        if not set(votes) <= valid or sum(votes.values()) > 1:
             raise ValueError("采用记录应为至多一条有效交付")
-        info["采用会话"] += int(bool(adopted))
-        posts = set(valid.values())
-        if posts.intersection(("D1", "D2")) and posts.intersection(("D3", "D4", "D5")):
-            info["两类均交付"] += 1
-            if adopted:
-                post = valid[next(iter(adopted))]
-                info["可比采用稳" if post in ("D1", "D2") else "可比采用奇"] += 1
+        info["采用会话"] += int(any(votes.values()))
+        if "story" not in s:
+            info["旧版会话"] += 1
+            continue
+        if len(s["trail"]) != 1 or len(s["delivery"]) != 1:
+            raise ValueError("本次会话应只有一张画面稿")
+        story = s["story"]
+        frame = story["initial"].copy()
+        for plan, step in zip(story["plan"], story["steps"], strict=True):
+            if plan["role"] != step["role"]:
+                raise ValueError("岗位步骤与执行记录不一致")
+            if step["status"] == "skip":
+                if step["changes"] or not step["why"]:
+                    raise ValueError("未启用的岗位不能改动画面且必须说明原因")
+                info["无需处理"] += 1
+            elif step["status"] == "done" and step["selection"].get("agent"):
+                info["已执行"] += 1
+            else:
+                raise ValueError("已交付画面中存在未结束的岗位")
+            for delta in step["changes"]:
+                if frame.get(delta["field"], "") != delta["before"]:
+                    raise ValueError("画面稿的变更缺少前一步")
+                frame[delta["field"]] = delta["after"]
+        if frame != s["frame"] or frame["picture"] != s["delivery"][0]["创意"]["画面"]:
+            raise ValueError("逐步重放结果和最终交付不一致")
     return {k: dict(v) for k, v in sorted(rows.items())}
 
 

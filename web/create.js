@@ -1,6 +1,6 @@
 import { $, main, state, api, icon, escape as e, options, number, unique, media, toast, refresh } from './ui.js'
 import { materialFields, bindMaterials, reloadProducts } from './materials.js'
-import { preference, quantities, generationNotice, working, projectStatus, followProgress } from './writing.js'
+import { generationNotice, working, projectStatus, followProgress } from './writing.js'
 import { content, entry, nameOf, implicitRequest, newId, writeDraft } from './drafts.js'
 
 import { examplesFor } from './examples.js'
@@ -8,14 +8,13 @@ import { examplesFor } from './examples.js'
 let desk = null
 let samples
 const key = 'ic.composer'
-const seed = { topic: '', intro: '', products: [], ratio: '', n: '2' }
+const seed = { topic: '', intro: '', products: [], ratio: '' }
 const examples = ['给这款咖啡做一张海报', '给周末旧书交换会做张招募海报', '给新到的背包做一张商品主图']
 let localCopy
 const loadInput = () => {
   try {
     const saved = JSON.parse(localCopy === undefined ? sessionStorage.getItem(key) : localCopy)
-    if (saved && typeof saved === 'object')
-      return { ...seed, ...content(saved), n: ['1', '2', '3'].includes(saved.n) ? saved.n : '2' }
+    if (saved && typeof saved === 'object') return { ...seed, ...content(saved) }
   } catch {
     /* 浏览器可以关闭暂存。 */
   }
@@ -53,9 +52,9 @@ function preview(key) {
         <path d="m251 178 14 6-11 11" stroke="#6679de" stroke-width="1.9"/>
       </svg>
       <div class="case-pill">${icon('spark', 15)}<span>${item.label}</span></div>
-      <div class="case-print"><img src="/api/example/${item.cover}.webp" alt=""></div>
+      <div class="case-print"><small>${icon('plan', 15)} 还原提示词</small><strong>${item.head}</strong><div>${item.lines.map(([name, value]) => `<b>${name}</b><span>${value}</span>`).join('')}</div><small>${book ? '纯文字' : '附 1 张商品照'} ${icon('check', 13)}</small></div>
     </div>
-    <div class="case-foot"><span><b>${item.title}</b><small>${item.key === 'price' ? '看商品照、参考图和底图如何配合' : '看每个岗位怎样接力完成'}</small></span>
+    <div class="case-foot"><span><b>${item.title}</b><small>看各岗位如何完善同一张画面稿</small></span>
        <span class="case-go">看过程 ${icon('next', 17)}</span></div>
   </a>
   <div class="case-tag"><i></i>创作示例
@@ -72,7 +71,7 @@ function createForm(input) {
   const ratios = state.info.ratios.map((r) => [r, r || '自动画幅'])
   return `<div class="compose">
     <h1>你想做一张什么图<span>？</span></h1>
-    <p class="create-lead">一句话或一张照片，看看创意如何变成画面。</p>
+    <p class="create-lead">从一句需求或一张照片，得到可直接生图的提示词。</p>
     <form id="start-form">
       <div class="start-input">
         <label for="request" class="sr-only">设计需求</label>
@@ -81,8 +80,7 @@ function createForm(input) {
       </div>
       <div class="create-options">
         <label class="start-select">${icon('photo', 16)}<select name="ratio" aria-label="画幅">${options(ratios, input.ratio)}</select>${icon('down', 14)}</label>
-        <label class="start-select"><select name="n" aria-label="方向数量">${quantities(input.n)}</select>${icon('down', 14)}</label>
-        <label class="start-toggle"><input type="checkbox" name="draw">同时生成推荐图</label>
+        <span class="phase-note">先拿到提示词和附件，再决定是否生图</span>
       </div>
       <button class="btn accent start-go" type="submit"></button>
       <small class="notice"></small>
@@ -96,11 +94,10 @@ function createForm(input) {
 
 function actionName(page) {
   if (!page.ready) return '保存为方案'
-  return page.form.elements.draw.checked ? '生成思路和推荐图' : '生成图片思路'
+  return '生成提示词'
 }
 function renderActions(page) {
   const { ready, form } = page
-  for (const key of ['draw', 'n']) form.elements[key].closest('label').hidden = !ready
   $('.start-go', form).innerHTML =
     `${icon(ready ? 'spark' : 'save', 20)}<span>${actionName(page)}</span>${icon('next', 19)}`
   $('.notice', form).innerHTML = ready
@@ -151,14 +148,14 @@ export async function startPage(firstPage) {
   const input = loadInput()
   const page = (desk = { input, saved: null, ready: state.info.codex })
   main.innerHTML = `<div class="create-wrap">
-    <section class="start-layout">${createForm(input)}${preview(input.topic === examples[1] ? 'book' : input.topic === '给这款咖啡做一张店内价签海报' ? 'price' : 'case')}</section>
+    <section class="start-layout">${createForm(input)}${preview(input.topic === examples[1] ? 'book' : input.topic.startsWith('给这款咖啡做一张店内价签海报') ? 'price' : 'case')}</section>
     <section id="recent-projects" aria-label="最近创作"></section>
     <section id="library-picks" aria-label="图片案例"></section>
   </div>`
   const form = (page.form = $('#start-form'))
   renderActions(page)
   const take = () => {
-    for (const field of ['topic', 'ratio', 'intro', 'n']) input[field] = form.elements[field].value
+    for (const field of ['topic', 'ratio', 'intro']) input[field] = form.elements[field].value
     $('.start-error', form).hidden = true
     if (!form.dataset.busy) $('.start-go span', form).textContent = actionName(page)
     cache(input)
@@ -216,8 +213,7 @@ export async function startSubmit(form) {
   }
   data.topic = text || implicitRequest(data)
   const saveOnly = !page.ready
-  const config = { n: Number(input.n), draw: form.elements.draw.checked }
-  const sign = JSON.stringify([data, config])
+  const sign = JSON.stringify(data)
   const busy = $('.start-go span', form)
   busy.textContent = '正在保存需求…'
   form.setAttribute('aria-busy', 'true')
@@ -232,8 +228,6 @@ export async function startSubmit(form) {
       input.topic.trim() !== text ||
       input.intro !== data.intro ||
       input.ratio !== data.ratio ||
-      input.n !== String(config.n) ||
-      config.draw !== form.elements.draw.checked ||
       JSON.stringify(data.products) !== JSON.stringify(input.products) ||
       form.dataset.attaching
     if (changed()) {
@@ -247,7 +241,7 @@ export async function startSubmit(form) {
       return
     }
     busy.textContent = '正在分配岗位…'
-    const job = await api('generate', { ...entry(p), token, confirmed: true, ...config, profile: preference() })
+    const job = await api('generate', { ...entry(p), token, confirmed: true })
     if (desk !== page) return
     const url = 'journey/' + p.id + '/' + job.token
     if (changed()) {
@@ -348,8 +342,8 @@ export async function startAction(button) {
 }
 
 export async function useExample(job, isCurrent, openStart) {
-  const { topic, materials, ratio, n } = job
-  const fields = { topic, intro: materials.intro || '', ratio: ratio || '3:4', n: String(n) }
+  const { topic, materials, ratio } = job
+  const fields = { topic, intro: materials.intro || '', ratio: ratio || '' }
   if (materials.products.length) {
     const image = await fetch('/api/example/product-full.webp')
     if (!image.ok) throw new Error('暂时无法读取示例照片')

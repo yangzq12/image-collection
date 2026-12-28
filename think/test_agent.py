@@ -78,27 +78,37 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
             )
             self.assertIn("3:4", task["tasks"][0]["input"])
             sid = task["session"]
-            for stage in ("审题", "创意", "盲读", "核对", "优选"):
-                self.assertEqual(task["stage"], stage)
+            visited = []
+            first = task["revision"]
+            for _ in range(18):
+                if task["done"]:
+                    break
+                self.assertEqual(len(task["tasks"]), 1)
+                visited.append(task["tasks"][0]["id"])
                 self.assertEqual(task, await call(client, "think_step", session=sid))
                 answers = json.dumps(fixture(task["tasks"]))
-                if stage == "盲读":
-                    self.assertNotIn("topic", task)
-                    self.assertNotIn("3:4", json.dumps(task))
-                    self.assertNotIn("社区海报", json.dumps(task, ensure_ascii=False))
+                if len(visited) == 2:
                     stale = await call(
-                        client, "think_step", session=sid, answers=answers, revision="审题-1"
+                        client, "think_step", session=sid, answers=answers, revision=first
                     )
                     self.assertIn("error", stale)
-                task = await call(
-                    client, "think_step", session=sid, answers=answers, revision=task["revision"]
-                )
+                first = task["revision"]
+                task = await call(client, "think_step", session=sid, answers=answers, revision=first)
+            self.assertEqual(visited[0], "intake")
+            self.assertEqual(visited[-1], "compose")
             self.assertTrue(task["done"])
-            self.assertEqual(len(task["ideas"]), 3)
-            for i, group in ((1, "稳"), (2, "奇"), (0, "")):
+            self.assertEqual(len(task["ideas"]), 1)
+            self.assertEqual(task["ideas"][0]["制图"]["ratio"], "3:4")
+            self.assertEqual(len(task["story"]["steps"]), 18)
+            ready = task["model_input"]
+            self.assertEqual(ready["ratio"], "3:4")
+            self.assertEqual(ready["images"], [])
+            self.assertTrue(ready["text"].startswith("【制图任务】"))
+            self.assertIn(task["ideas"][0]["制作说明"], ready["text"])
+            for i in (1, 0):
                 vote = await call(client, "think_select", session=sid, number=i)
-                self.assertEqual(vote["preference"], group)
                 self.assertTrue(vote["changed"])
+                self.assertNotIn("preference", vote)
             plan = await call(
                 client,
                 "save_plan",

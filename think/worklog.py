@@ -2,14 +2,14 @@
 
 import json
 import time
-from concurrent.futures import wait
 
 import codex_client
 import materials
 import recording
-from flow import Flow, panel, task_signature
+import storyboard
+from flow import Flow, task_signature
 from storage import pack
-from team import TITLES, adjusted_fields, collect
+from team import adjusted_fields
 
 TABLE = """
 CREATE TABLE IF NOT EXISTS role_calls (
@@ -26,11 +26,6 @@ def millis():
     return time.time_ns() // 1000000
 
 
-def label(task, posts):
-    post = task.get("post")
-    return posts[post]["name"] if post else TITLES.get(task["stage"], task["stage"])
-
-
 STAGE_IDS = {
     "资料": "intake",
     "审题": "read",
@@ -42,37 +37,6 @@ STAGE_IDS = {
 }
 
 
-def role_id(task):
-    return task.get("post") or STAGE_IDS.get(task["stage"], task["id"])
-
-
-def task_context(s, task, net):
-    """保留实际分配给当前岗位的方法编号和方向映射。旁注不参与模型输入。"""
-    stage = task["stage"]
-    path = next((p for p in s["paths"] if p["no"] == task.get("path")), None)
-    keys = []
-    mapping = {}
-    if stage == "优选":
-        mapping["letters"] = {key: p["no"] for key, p in panel(s).items()}
-    elif stage == "核对":
-        mapping["directions"] = [p["no"] for p in s["paths"] if not p.get("passed")]
-        keys = [
-            p["idea"]["item"]
-            for p in s["paths"]
-            if not p.get("passed") and p["idea"].get("item") and not s["read"]["plain"]
-        ]
-    elif path:
-        if task.get("post", "").startswith(("E", "P")):
-            layer = "表现" if stage == "表现" else "元素"
-            slot = next((a for a in path.get(layer, []) if a["post"] == task["post"]), {})
-            keys = slot.get("items", [])
-        elif stage in ("创意", "修改"):
-            keys = path["items"]
-    return [
-        {"id": k, "name": net.items[k]["name"]} for k in dict.fromkeys(keys) if k in net.items
-    ], mapping
-
-
 def perform(task, name, check, photos=()):
     check()
     return codex_client.ask(
@@ -81,11 +45,9 @@ def perform(task, name, check, photos=()):
 
 
 class Assignments:
-    def __init__(self, flow, workers):
+    def __init__(self, flow):
         self.db = flow.store
         self.flow = flow
-        self.workers = workers
-        self.catalog = None
         with self.db.mutex:
             self.db.conn.executescript(TABLE + recording.SCHEMA)
 
@@ -102,62 +64,27 @@ class Assignments:
         with self.db.transaction():
             s = self.db.session(sid)
             for key in tasks:
-                self._rejected((sid, s["stage"], 2 if s.get("revised") else 1, key))
+                self._rejected((sid, s["stage"], 1, key))
                 self.db.rows(
                     """UPDATE role_calls SET state='failed',answer=NULL WHERE sid=? AND stage=? AND pass=?
                        AND task=?""",
-                    (sid, s["stage"], 2 if s.get("revised") else 1, key),
+                    (sid, s["stage"], 1, key),
                 )
 
     def answer(self, sid, tasks, check):
         s = self.db.session(sid)
-        stage = s["stage"]
-        if stage == "审题" and "intake" in s and "sources" not in s and self.catalog:
-            query = {"intake": s["intake"], "images": s["materials"]["images"]}
-            task = {"id": "sources", "stage": "检索"}
-            request = {
-                "kind": "program",
-                "version": 1,
-                "request": query,
-                "images": [],
-                "methods": [],
-                "mapping": {},
-                "policy": {"tools": ["references", "find_methods"], "skills": []},
-            }
-            with recording.Dispatch(
-                self.db, "writing", sid, task, "sources", "检索案例", request
-            ) as dispatch:
-                refs = collect(self.catalog, query["intake"], query["images"])
-                with self.db.transaction():
-                    s.update(refs)
-                    self.db.save(s)
-                    dispatch.finish(refs)
-        photos = (
-            materials.for_job(self.db, sid, s.get("materials", {}).get("products", []))
-            if stage in ("资料", "统稿")
-            else []
+        (task,) = tasks
+        photos = materials.for_job(self.db, sid, s["materials"]["products"]) if task["photos"] else []
+        batch = (sid, s["stage"], 1)
+        self.db.rows(
+            """INSERT OR IGNORE INTO role_calls (sid,stage,pass,task,post,path,title,state)
+               VALUES(?,?,?,?,?,?,?,'queued')""",
+            (*batch, task["id"], task["id"], 1, s["stage"] + " · " + task["choice"]["agent"]["name"]),
         )
-        batch = (sid, stage, 2 if s.get("revised") else 1)
-        with self.db.transaction():
-            for task in tasks:
-                self.db.rows(
-                    """INSERT OR IGNORE INTO role_calls (sid,stage,pass,task,post,path,title,state)
-                       VALUES(?,?,?,?,?,?,?,'queued')""",
-                    (
-                        *batch,
-                        task["id"],
-                        task.get("post", ""),
-                        task.get("path", 0),
-                        label(task, self.flow.net.posts),
-                    ),
-                )
-        pending = {
-            t["id"]: self.workers.submit(self._execute, batch, t, photos, check, s) for t in tasks
-        }
-        # 所有同层会话都退出后才允许重试，避免同一任务被两个调用同时写入。
-        wait(pending.values())
+        # 同一会话始终只有一个待交付的岗位。发生中断时保留已提交的响应供原任务复用。
+        reply = self._execute(batch, task, photos, check, s)
         check()
-        return {key: future.result() for key, future in pending.items()}
+        return {task["id"]: reply}
 
     def _execute(self, batch, task, photos, check, s):
         check()
@@ -179,7 +106,11 @@ class Assignments:
         )
         try:
             refs = recording.products(s.get("materials", {}).get("products", [])) if photos else []
-            methods, mapping = task_context(s, task, self.flow.net)
+            methods = task["methods"]
+            mapping = {
+                "selection": storyboard.choice_summary(task["choice"]),
+                "step": len(s["story"]["steps"]) + 1,
+            }
             request = recording.packet(
                 row["title"],
                 task["rules"],
@@ -191,7 +122,7 @@ class Assignments:
                 mapping=mapping,
             )
             with recording.Dispatch(
-                self.db, "writing", batch[0], task, role_id(task), row["title"], request, cycle=batch[2]
+                self.db, "writing", batch[0], task, task["id"], row["title"], request, cycle=batch[2]
             ) as dispatch:
                 reply = perform(task, row["title"], check, photos)
                 good = not Flow._check_schema([task], {task["id"]: reply})
@@ -229,25 +160,8 @@ class Assignments:
             "intake": s.get("intake"),
             "sources": s.get("sources", []),
             "suggested": s.get("suggested", []),
-            "assigned": s.get("assigned", []),
-            "paths": [direction(p) for p in s["paths"]],
-            "dropped": s.get("dropped", []),
-            "readings": s.get("history", []),
-            "order": s.get("order", []),
-            "revised": s.get("revised", False),
+            "story": storyboard.view(s),
         }
-
-
-def direction(p):
-    """过程图只带方向摘要，完整的岗位交付按所属任务单独读取。"""
-    data = {
-        k: p[k] for k in ("no", "post", "why", "items", "idea", "passed", "reader", "edit") if k in p
-    }
-    for layer in ("元素", "表现"):
-        data[layer] = [
-            {k: v[k] for k in ("post", "why", "items", "slot") if k in v} for v in p.get(layer, [])
-        ]
-    return data
 
 
 def writing_records(db, sid, *, active):

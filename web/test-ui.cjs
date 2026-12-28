@@ -138,8 +138,8 @@ async function run() {
     assert.ok(!response.headers()['www-authenticate'])
     await visible('#start-form')
     await checkSizes('开始创作', '#start-form')
-    assert.equal(await find('[name=n]').first().inputValue(), '2')
-    assert.equal(await find('[name=draw]').first().isChecked(), false)
+    assert.equal(await find('[name=n], [name=draw]').count(), 0)
+    assert.match(await page.innerText('#start-form'), /提示词/)
     await click('[data-tab=home]')
     await visible('#wall .photo-card')
     if (!live) {

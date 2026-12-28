@@ -10,6 +10,7 @@ import handoff
 import materials
 import record_files
 import recording
+import storyboard
 from catalog import clean, integer, strings
 from quality import production_slots
 from revision import RATIOS, proof
@@ -46,9 +47,9 @@ FIELDS = {
     "topic": 800,
     "title": 80,
     "picture": 1000,
-    "line": 500,
-    "design": 1800,
-    "confirm": 800,
+    "line": 6000,
+    "design": 6000,
+    "confirm": 1800,
     "ratio": 5,
 }
 ID = re.compile("[a-f0-9]{32}")
@@ -88,8 +89,7 @@ class Studio:
         self.library = catalog
         self.rt = catalog.rt
         self.db = catalog.db
-        self.rt.assignments.catalog = catalog
-        self.rt.on_done = self._fulfill
+        self.rt.flow.catalog = catalog
         with self.db.mutex:
             self.db.conn.executescript(SCHEMA + materials.SCHEMA)
 
@@ -178,10 +178,9 @@ class Studio:
                           json_extract(s.body,'$.topic') AS topic,
                           json_extract(s.body,'$.ratio') AS ratio,
                           json_extract(s.body,'$.focus') AS focus,
-                          json_extract(r.original,'$.draw') AS draw,
                           json_extract(s.body,'$.materials.iteration.adjustment') AS adjustment,
                           r.original,
-                          json_array_length(s.body,'$.paths') AS count
+                          coalesce(json_array_length(s.body,'$.delivery'),0) AS count
                           FROM project_runs r JOIN jobs j USING(token) JOIN sessions s ON j.sid=s.sid
                           WHERE r.project=? ORDER BY j.created DESC,j.rowid DESC""",
                 (key,),
@@ -198,7 +197,6 @@ class Studio:
                         **{k: r[k] for k in r.keys() if k != "original"},
                         "focus": json.loads(r["focus"] or "[]"),
                         "matches": self._same_brief(data, json.loads(r["original"])),
-                        "draw": bool(r["draw"]),
                     }
                     for r in runs
                 ],
@@ -249,7 +247,7 @@ class Studio:
         rows = self.db.rows(
             """SELECT p.id, p.revision, j.state, s.phase,
                       a.state AS painting, a.phase AS paintPhase,
-                      CASE WHEN j.state='done' THEN json_array_length(s.body,'$.paths') ELSE 0 END AS directions,
+                      CASE WHEN j.state='done' THEN coalesce(json_array_length(s.body,'$.delivery'),0) ELSE 0 END AS directions,
                       (SELECT count(*) FROM illustrations img
                          WHERE img.project=p.id AND img.content IS NOT NULL) AS finishedImages,
                       CASE WHEN h.project IS NOT NULL THEN h.painting
@@ -280,14 +278,14 @@ class Studio:
         """每个方案只显示最近一条命中的交付。搜索范围限当前空间中可回看的画面、文案和调整。"""
         rows = self.db.rows(
             """WITH texts AS (
-                SELECT p.id, r.token, r.rowid AS run, json_extract(path.value,'$.no') AS number,
-                       json_extract(path.value,'$.idea.picture') AS picture,
-                       json_extract(path.value,'$.idea.line') AS headline,
+                SELECT p.id, r.token, r.rowid AS run, cast(substr(json_extract(path.value,'$.编号'),-1) as integer) AS number,
+                       json_extract(path.value,'$.创意.画面') AS picture,
+                       json_extract(path.value,'$.创意.主要的一句字') AS headline,
                        json_extract(t.body,'$.materials.iteration.adjustment') AS adjustment
                   FROM project_spaces s JOIN projects p USING(id)
                   JOIN project_runs r ON r.project=p.id
                   JOIN jobs j USING(token) JOIN sessions t ON t.sid=j.sid
-                  JOIN json_each(t.body,'$.paths') path
+                  JOIN json_each(t.body,'$.delivery') path
                  WHERE s.space=? AND p.archived=? AND j.state='done')
                SELECT * FROM texts WHERE instr(lower(picture),lower(?))
                   OR instr(lower(headline),lower(?)) OR instr(lower(adjustment),lower(?))
@@ -322,14 +320,11 @@ class Studio:
         line, scene = data["line"], data["picture"]
         number = None
         if not line and not scene and row["delivered"]:
-            paths, order = json.loads(row["delivered"])
-            by_number = {path["no"]: path["idea"] for path in paths or []}
-            if by_number:
-                number = next(
-                    (r["no"] for r in order or [] if r["no"] in by_number), next(iter(by_number))
-                )
-                idea = by_number[number]
-                line, scene = idea["line"], idea["picture"]
+            items = json.loads(row["delivered"])
+            if items:
+                number = int(items[0]["编号"].split("-")[-1])
+                idea = items[0]["创意"]
+                line, scene = idea["主要的一句字"], idea["画面"]
         if not line and not scene:
             return None
         return {
@@ -363,7 +358,7 @@ class Studio:
                             AND json_extract(latest.original,'$.ratio')=json_extract(p.body,'$.ratio')
                             AND json_extract(latest.original,'$.images')=json_extract(p.body,'$.images')
                             AND json_extract(latest.original,'$.methods')=json_extract(p.body,'$.methods')
-                         THEN json_extract(t.body,'$.paths','$.order') END AS delivered
+                         THEN json_extract(t.body,'$.delivery') END AS delivered
                 FROM projects p JOIN project_spaces s USING(id)
                 LEFT JOIN shared_plans x ON x.project=p.id
                 LEFT JOIN project_activity h ON h.project=p.id
@@ -504,7 +499,7 @@ class Studio:
         inputs = {k: record[k] for k in ("intro", "products", "images")}
         if "basedOn" not in body:
             if "number" in body or "adjustment" in body:
-                raise ValueError("请指定要参考的创作记录和方向")
+                raise ValueError("请指定原始创作记录和稿件")
             return inputs
         source = identifier(body["basedOn"])
         number = integer(body.get("number"), 1, 3)
@@ -512,7 +507,7 @@ class Studio:
         prior = self._run(record["id"], source)
         self._check_brief(record, prior)
         if prior["state"] != "done":
-            raise Busy("请从已经交付的方向换个思路")
+            raise Busy("请先等待提示词交付，再调整思路")
         selected = proposal(self.rt.step(prior["sid"]), number)
         # 只取实际交付的画面。没有补充时就自由发挥，避免上一稿预先限定方向。
         inputs["iteration"] = {
@@ -525,19 +520,17 @@ class Studio:
 
     def generate(self, body):
         if body.get("confirmed") is not True:
-            raise ValueError("请确认使用 Codex 生成图片思路")
+            raise ValueError("请确认使用 Codex 生成提示词")
         token = identifier(body.get("token"))
-        n = integer(body.get("n", 3), 1, 3)
-        draw = body.get("draw", False)
-        if type(draw) is not bool:
-            raise ValueError("请选择是否同时生成推荐稿图片")
+        n = body.get("n", 1)
+        if type(n) is not int or n != 1:
+            raise ValueError("每次只生成一份提示词，请刷新页面后重试。")
+        if body.get("draw", False) is not False:
+            raise ValueError("第一阶段只生成提示词。请在看到完整输入后单独确认生图。")
         with self.db.transaction():
             record = self._check(body)
             existing = self.db.first("SELECT project,original FROM project_runs WHERE token=?", (token,))
-            if existing and (
-                existing["project"] != record["id"]
-                or json.loads(existing["original"]).get("draw", False) != draw
-            ):
+            if existing and existing["project"] != record["id"]:
                 raise Busy("任务编号已被其他方案使用")
             if not existing and self.db.first("SELECT 1 FROM jobs WHERE token=?", (token,)):
                 raise Busy("这个编号已经被其他任务使用")
@@ -555,23 +548,18 @@ class Studio:
                 record["topic"],
                 n,
                 token,
-                profile=body.get("profile"),
                 focus=record["methods"],
                 ratio=record["ratio"],
                 materials=self._materials(record, body),
                 space=self.space,
             )
             if not existing:
-                last = self.db.first(
-                    "SELECT token FROM illustrations WHERE project=? ORDER BY rowid DESC LIMIT 1",
-                    (record["id"],),
-                )
-                original = {**record, "draw": draw, "lastImage": last[0] if last else None}
+                original = record
                 self.db.rows(
                     "INSERT INTO project_runs VALUES(?,?,?)", (token, record["id"], pack(original))
                 )
                 self.db.mark_task(record["id"], token, painting=False)
-            return {**job, "draw": draw}
+            return job
 
     def _limit_workspace(self):
         if self.db.first(
@@ -605,11 +593,10 @@ class Studio:
         token = body.get("token")
         row = self._run(body.get("id"), token)
         op = body.get("action")
-        draw = json.loads(row["original"]).get("draw", False)
         if op == "status":
-            return {**self.rt.status(token), "draw": draw}
+            return self.rt.status(token)
         if op == "stop":
-            return {**self.rt.stop(token), "draw": draw}
+            return self.rt.stop(token)
         if op == "retry" and body.get("confirmed") is True:
             with self.db.transaction():
                 current = self._check(body)
@@ -618,7 +605,7 @@ class Studio:
                 if row["state"] in ("failed", "stopped"):
                     self._limit_workspace()
                     self.db.mark_task(current["id"], token, painting=False)
-                return {**self.rt.retry(token), "draw": draw}
+                return self.rt.retry(token)
         raise ValueError("请检查任务操作并确认使用 Codex")
 
     def adopt(self, body):
@@ -641,40 +628,12 @@ class Studio:
             self._write(record)
         return {"project": self.get(record["id"]), "choice": selected}
 
-    def _fulfill(self, token):
-        """仅在用户本次明确选择时，把实际优选的第一稿交给生图。刷新或恢复服务不会另发请求。"""
-        run = self.db.first(
-            """SELECT ps.space,r.original,j.sid FROM project_runs r JOIN jobs j USING(token)
-                             JOIN project_spaces ps ON ps.id=r.project WHERE r.token=?""",
-            (token,),
-        )
-        if not run:
-            return
-        original = json.loads(run["original"])
-        if not original.get("draw"):
-            return
-        session = self.db.session(run["sid"])
-        delivered = {p["no"] for p in session["paths"]}
-        best = next((item["no"] for item in session["order"] if item["no"] in delivered), None)
-        if best:
-            self.in_space(run["space"]).paint(
-                {
-                    "id": original["id"],
-                    "revision": original["revision"],
-                    "token": token,
-                    "source": token,
-                    "number": best,
-                    "confirmed": True,
-                    "previous": original["lastImage"],
-                }
-            )
-
     def _draft(self, body, *, paint):
         """先核验所属项目和方向，历史稿按当时的素材准备；真正生图还要核对当前版本。"""
         source = identifier(body["source"]) if body.get("source") else ""
         number = integer(body.get("number", 0), 0, 3)
         if bool(number) != bool(source):
-            raise ValueError("请从已交付的方向中选择一稿，或用当前手稿生图")
+            raise ValueError("请使用已交付的提示词或当前手稿")
         current = (
             self._check(body, allow_archive=not paint)
             if paint or not source
@@ -690,7 +649,7 @@ class Studio:
             result = self.rt.step(run["sid"])
             idea = next((i for i in result["ideas"] if i["编号"] == f"{run['sid']}-{number}"), None)
             if not idea:
-                raise ValueError("请选择一个已交付的方向")
+                raise ValueError("请选择已交付的提示词")
             sheet = idea.get("制图")
             spec = {
                 "instructions": idea["制作说明"],
@@ -770,6 +729,8 @@ class Studio:
             refs.append(recording.artwork(parent))
             files.append(art.view(parent, self.space))
         spec["prepared"] = handoff.compose(spec, refs, files)
+        if paint and not body.get("digest"):
+            raise ValueError("请先查看提示词和附件，再确认本次生图。")
         handoff.ensure(spec["prepared"], files, body.get("digest"))
         return record, source, number, spec, options, files, extras, parent
 
@@ -804,9 +765,11 @@ class Studio:
         project = self._get(body.get("id"))
         source = identifier(body["source"]) if body.get("source") else ""
         calls = []
+        story = None
         if source:
             run = self._run(project["id"], source)
             calls = writing_records(self.db, run["sid"], active=run["state"] in ACTIVE)
+            story = storyboard.view(self.db.session(run["sid"]))
         images = self.db.rows(
             "SELECT token,state,number FROM illustrations WHERE project=? AND source=? ORDER BY rowid",
             (project["id"], source),
@@ -815,7 +778,12 @@ class Studio:
             entries = recording.records(self.db, "art", row["token"], active=row["state"] in ACTIVE)
             for entry in entries:
                 calls.append({**entry, "art": row["token"]})
-        return {"version": recording.APP_VERSION, "calls": calls, "images": [dict(r) for r in images]}
+        return {
+            "version": recording.APP_VERSION,
+            "story": story,
+            "calls": calls,
+            "images": [dict(r) for r in images],
+        }
 
     def record_files(self, body):
         # 项目和写作轮次从所属浏览器的数据库中查找，不接受外部指定的记录或文件路径。
@@ -867,10 +835,4 @@ class Studio:
             return info
         if op == "stop":
             return self.rt.illustrations.stop(token, self.space)
-        if op == "review" and body.get("confirmed") is True:
-            with self.db.transaction():
-                self._check(body)
-                return self.rt.illustrations.review_again(
-                    token, self.space, identifier(body.get("request"))
-                )
         raise ValueError("请检查图片操作并确认是否使用 Codex")

@@ -90,10 +90,10 @@ class Application(unittest.TestCase):
             self.assertEqual(self.get("/api/example/" + name).content, name.encode())
         (folder / "unrelated.png").write_bytes(b"not public")
         self.get("/api/example/unrelated.png", 404)
-        (folder / "price-edit.png").unlink()
-        self.get("/api/example/price-edit.png", 404)
+        (folder / "price-inputs.json").unlink()
+        self.get("/api/example/price-inputs.json", 404)
         self.get("/api/example/product.webp", 404)
-        (folder / "price-edit.png").symlink_to(folder / "unrelated.png")
+        (folder / "price-inputs.json").symlink_to(folder / "unrelated.png")
         self.assertFalse(self.get("/api/info").json()["priceExample"])
         self.get("/api/example/price.json", 404)
 
@@ -542,6 +542,29 @@ class Application(unittest.TestCase):
             self.post("observe", dict(id=pid, remove=True, revision=3))
             visitor.post("/api/observe", headers=API_HEADERS, json=dict(id=pid, revision=1, remove=True))
 
+    def test_story_commit_and_gallery_refresh_share_one_lock(self):
+        # 回看画面和保存岗位的结果可能同时刷新目录。先拿到数据库锁时，
+        # 另一个线程不能先占住目录锁再等待前者释放数据库。
+        def can_reserve_catalog():
+            if not self.lib.lock.acquire(blocking=False):
+                return False
+            self.lib.lock.release()
+            return True
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            with self.rt.store.transaction():
+                self.assertFalse(pool.submit(can_reserve_catalog).result(timeout=3))
+                reader = pool.submit(self.lib.summary)
+                self.assertIn("pictures", self.lib.search(query="钥匙"))
+            self.assertTrue(reader.result(timeout=5))
+            for _ in range(2):
+                writing = pool.submit(self.rt.start, "钥匙认领海报", wait=True)
+                reading = pool.submit(self.lib.search, query="钥匙")
+                self.assertIn("pictures", reading.result(timeout=5))
+                r = writing.result(timeout=10)
+                self.assertEqual(r["state"], "done")
+                self.assertEqual(r["result"]["story"]["steps"][1]["role"], "sources")
+
     def test_two_clients_deduplicate_and_refresh(self):
         with closing(Runtime(self.file, writer=fixture)) as rt:
             other = Catalog(rt, root=self.root)
@@ -630,13 +653,13 @@ class Application(unittest.TestCase):
         self.assertEqual(done["result"]["focus"], ["C02"])
         self.assertEqual(done, self.post("generate", {**request, "confirmed": True}))
         self.post("generate", {**request, "token": "e" * 32, "confirmed": True}, 409)
-        self.post("generate", {**request, "n": 2, "confirmed": True}, 409)
+        self.post("generate", {**request, "n": 2, "confirmed": True}, 400)
         other = self.post("save", {"topic": "另一个项目"})
         self.post("job", {**request, "id": other["id"], "action": "status"}, 404)
         self.post("generate", {**request, "confirmed": True, "id": other["id"]}, 409)
         self.assertEqual(len(self.get("/api/plan/" + p["id"]).json()["runs"]), 1)
         previous = ""
-        for n in (1, 2, 0):
+        for n in (1, 0):
             decision = self.post("adopt", {**request, "number": n})
             project = decision["project"]
             self.assertEqual(len(decision["choice"]["ratings"]), int(bool(n)))
@@ -660,7 +683,10 @@ class Application(unittest.TestCase):
         self.assertEqual(done["ratio"], "3:4")
         self.assertEqual(done["result"]["topic"], p["topic"])
         self.assertTrue(
-            all(i["制作说明"].startswith("成图画幅　3:4。") for i in done["result"]["ideas"])
+            all(
+                i["制图"]["ratio"] == "3:4" and "【构图与空间】" in i["制作说明"]
+                for i in done["result"]["ideas"]
+            )
         )
         p = self.post("adopt", {**request, "number": 1})["project"]
         self.assertEqual(p["runs"][0]["focus"], ["C02"])

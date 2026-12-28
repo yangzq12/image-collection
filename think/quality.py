@@ -1,9 +1,9 @@
-"""只查能在程序里确证的问题。能否看懂、逻辑是否成立仍要靠盲选核验。"""
+"""核对文字材料中明确给出的数值与承诺。"""
 
 import re
 import unicodedata
 
-from preflight import prices
+from preflight import prices, without_visual_parameters
 
 MEASURES = re.compile(
     r"(?<![\d.])\d+(?:\.\d+)?(?:%|折|千克|公斤|克|毫升|升|厘米|毫米|公里|千米|分贝|"
@@ -26,44 +26,15 @@ def claims(text):
 
 
 def added_claims(topic, *lines):
-    """只比较带单位的量和高风险承诺。构图比例、机位等表现参数不在这里判。"""
+    """比较价格、带单位的量和高风险承诺。"""
     found = set()
     for line in lines:
         found.update(claims(line))
     return sorted(found - claims(topic))
 
 
-def signature(picture):
-    return re.sub(r"[\W_]", "", compact(picture))
-
-
-def too_close(a, b):
-    a, b = signature(a), signature(b)
-    if not a or not b:
-        return False
-    if a == b:
-        return True
-    if min(len(a), len(b)) < 10:
-        return False
-
-    def fragments(s):
-        return {s[i : i + 3] for i in range(len(s) - 2)}
-
-    left, right = fragments(a), fragments(b)
-    return len(left & right) / min(len(left), len(right)) >= 0.76
-
-
-def publication_check(read, confirm):
-    """在交稿和导出的制作说明中保留核对项，不把它混入广告文案。"""
-    notes = [confirm.strip()] if confirm.strip() else []
-    if read["kind"] == "公益提醒":
-        notes.append(
-            "请发布方核对画中每一个行为。若单看画面会把禁止行为或未经核实的替代处置读成建议，"
-            "请先改画面，再交付。"
-        )
-    if read["plain"] and not notes:
-        notes.append("发布方需逐条核对原始资料中的适用条件、对应结果和例外。请试走一遍查找或操作过程。")
-    return " ".join(notes)
+def added_visual_claims(topic, *lines):
+    return added_claims(topic, *(without_visual_parameters(line) for line in lines))
 
 
 def production_slots(idea):

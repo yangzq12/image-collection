@@ -174,13 +174,13 @@ function foundIdea(p) {
   const hit = p.ideaMatch
   if (!hit) return ''
   return `<a class="idea-match" href="#journey/${p.id}/${hit.token}/${hit.number}">
-    <span>方向 ${hit.number} · ${e(hit.field)} ${icon('right', 14)}</span>
+    <span>提示词 · ${e(hit.field)} ${icon('right', 14)}</span>
     <small>${e(hit.before)}<mark>${e(hit.term)}</mark>${e(hit.after)}</small>
   </a>`
 }
 function concept(quote) {
   if (!quote?.text) return icon('plan', 32)
-  const source = quote.number ? '方向 ' + quote.number : '手稿'
+  const source = quote.number ? '画面稿' : '手稿'
   return `<span class="concept"><small>${e(source)} · ${e(quote.field)}</small><b>${e(quote.text)}</b></span>`
 }
 function card(p) {
@@ -215,7 +215,7 @@ function initialView() {
   return empty(
     'plan',
     '开始第一份方案',
-    '写下需求或放张照片，看图片思路如何变成成图。',
+    '写下需求或添加一张照片，逐步得到可使用的提示词。',
     `<div class="first-actions"><a href="#create" class="btn accent">${icon('spark', 16)} 开始创作</a><button class="btn plain" data-act="first-plan">手动编写</button>
    ${favorites ? '<a class="btn plain" href="#saved">从收藏选用</a>' : ''}</div>`,
   )

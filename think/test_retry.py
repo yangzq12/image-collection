@@ -1,103 +1,84 @@
-"""拆分材料后只更正出错任务，不收费，不触及正式记录。"""
+"""同一岗位只允许一次格式修正。不能在修正中修改其他岗位或进入多稿评审。"""
 
 import sys
 import unittest
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from flow import complete, corrections
-from runtime import Runtime
+from flow import Flow, Rejected, complete, task_signature
 from test_flow import TOPIC, fixture
 
 
-class ScopedRetry(unittest.TestCase):
+class RetryTest(unittest.TestCase):
     def setUp(self):
-        self.rt = Runtime()
-        self.addCleanup(self.rt.close)
-        self.flow = self.rt.flow
+        self.flow = Flow(keep=False)
+        self.addCleanup(self.flow.store.close)
+        self.tasks = []
 
-    def run_example(self, damage, plain=False):
-        seen = {}
+    def run_example(self, role, damage, **opts):
+        inputs = self.flow.open(TOPIC)
 
-        def writer(tasks):
-            stage = tasks[0]["stage"]
-            seen.setdefault(stage, []).append(tasks)
-            data = fixture(tasks, needs=["E2"] if not plain else [], plain=plain)
-            if len(seen[stage]) == 1:
-                damage(stage, data)
+        def do(tasks):
+            (work,) = tasks
+            self.tasks.append(work)
+            data = fixture(tasks, **opts)
+            if work["id"] == role and "repair_of" not in work:
+                return damage(data)
             return data
 
-        result = complete(self.flow, self.flow.open(TOPIC), writer)
-        self.assertEqual(len(result["ideas"]), 3)
-        return seen
+        result = complete(self.flow, inputs, do)
+        self.assertTrue(result["done"])
+        counts = Counter(task["id"] for task in self.tasks)
+        self.assertEqual(dict((k, v) for k, v in counts.items() if v > 1), {role: 2})
+        first, second = (v for v in self.tasks if v["id"] == role)
+        self.assertEqual(second["repair_of"], task_signature(first))
+        self.assertEqual(first["rules"], second["rules"])
+        self.assertEqual(first["schema"], second["schema"])
+        self.assertEqual(first["choice"], second["choice"])
+        self.assertTrue(second["input"].startswith(first["input"]))
+        self.assertEqual(len(result["ideas"]), 1)
+        return result
 
-    def test_product_only(self):
-        def damage(stage, data):
-            if stage == "创意":
-                data["product"]["ideas"][0]["basis"] = ""
+    def test_wrong_post_method(self):
+        self.run_example("concept", lambda a: {"concept": {**a["concept"], "item": "P4-only"}})
 
-        seen = self.run_example(damage)
-        self.assertEqual([t["id"] for t in seen["创意"][1]], ["product"])
+    def test_unsupported_claim(self):
+        r = self.run_example("E4", lambda a: {"E4": {**a["E4"], "line": "单件 98 元"}})
+        self.assertNotIn("98 元", r["ideas"][0]["制作说明"])
 
-    def test_siblings_and_blind(self):
-        def damage(stage, data):
-            if stage == "创意":
-                data["product"]["ideas"][0]["basis"] = "只能让产品看到的内容"
-                data["idea"]["ideas"][1]["item"] = "不在清单里"
-            if stage == "盲读":
-                data["B-2"]["message"] = ""
-                data["B-2"]["evidence"] = "上次读者的内容"
-            if stage == "元素":
-                data["E-1"]["slots"][0]["basis"] = "只给第一份的内容"
-                data["E-3"]["slots"][0]["design"] = ""
-
-        seen = self.run_example(damage)
-        for stage, key in [("创意", "idea"), ("元素", "E-3"), ("盲读", "B-2")]:
-            first, again = seen[stage]
-            self.assertEqual([v["id"] for v in again], [key])
-            task = again[0]
-            self.assertNotIn("的内容", task["input"])
-            if stage == "盲读":
-                self.assertEqual(task["input"], first[1]["input"])
-                self.assertNotIn("内部委托", task["input"])
-            if stage == "创意":
-                self.assertNotIn("例子　", task["input"])
-                self.assertIn("不在清单里", task["input"])
+    def test_unsuitable_agent(self):
+        r = self.run_example(
+            "elements",
+            lambda a: {"elements": {**a["elements"], "E2": {"agent": "E2-base", "why": "增加动作"}}},
+        )
+        self.assertIsNone(r["story"]["assigned"]["E2"]["agent"])
 
     def test_schema_correction_and_missing(self):
-        def damage(stage, data):
-            if stage == "创意":
-                del data["product"]
-            if stage == "盲读":
-                del data["B-3"]["clear"]
+        self.run_example("P4", lambda a: None)
 
-        seen = self.run_example(damage)
-        self.assertEqual([t["id"] for t in seen["创意"][1]], ["product"])
-        self.assertEqual([t["id"] for t in seen["盲读"][1]], ["B-3"])
+    def test_missing_answer(self):
+        self.run_example("P2", lambda a: {})
 
     def test_information_only(self):
-        def damage(stage, data):
-            if stage == "信息":
-                data["I-2"]["slots"][0]["basis"] = ""
+        self.run_example(
+            "compose",
+            lambda a: {"compose": {**a["compose"], "references": ["不存在的图片"]}},
+            plain=True,
+        )
 
-        seen = self.run_example(damage, True)
-        self.assertEqual([t["id"] for t in seen["信息"][1]], ["I-2"])
+    def test_unexpected_task_rejected_no_replacement(self):
+        current = self.flow.open(TOPIC)
+        replies = []
 
-    def test_unassigned_error_stays_private(self):
-        tasks = [dict(id=i, input=i, rules="", stage="创意") for i in ("idea", "product")]
-        out = corrections(tasks, {"idea": {}, "product": {}}, ["未确定来源的内容"])
-        self.assertEqual(len(out), 2)
-        self.assertTrue(all("未确定来源的内容" not in v["input"] for v in out))
+        def corrupt(tasks):
+            replies.extend(tasks)
+            return {**fixture(tasks), "P1": {"design": "越权写入"}}
 
-    def test_refuse_replacement_of_unrequested_work(self):
-        def damaged(tasks):
-            data = fixture(tasks)
-            if tasks[0]["stage"] == "盲读":
-                if len(tasks) == 3:
-                    data["B-1"]["message"] = ""
-                else:
-                    data["B-2"] = {}
-            return data
-
-        with self.assertRaisesRegex(ValueError, "与派工不符"):
-            complete(self.flow, self.flow.open(TOPIC), damaged)
+        with self.assertRaises(Rejected) as error:
+            complete(self.flow, current, corrupt)
+        self.assertEqual(error.exception.tasks, ["intake"])
+        self.assertEqual(len(replies), 2)
+        self.assertEqual(self.flow.resume(current["session"]), current)
+        self.assertNotIn("越权写入", replies[-1]["input"])
+        self.assertEqual(self.flow.store.history_size(), 0)

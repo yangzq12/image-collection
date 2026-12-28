@@ -70,12 +70,12 @@ def products(keys, uses=()):
     ]
 
 
-def artwork(token, *, review=False):
+def artwork(token):
     return {
-        "kind": "review" if review else "parent",
+        "kind": "parent",
         "key": token,
-        "label": "待校对成图" if review else "修改底图",
-        "use": "对照要求核验画面" if review else "保持未要求调整的部分",
+        "label": "修改底图",
+        "use": "保持未要求调整的部分",
     }
 
 

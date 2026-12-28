@@ -123,7 +123,9 @@ class Catalog:
         self.db = runtime.store
         self.root = root
         self.upload_dir = uploads or root / "data/collection"
-        self.lock = threading.RLock()
+        # 刷新索引需要读取数据库，岗位提交也会在事务内检索案例。
+        # 共用可重入锁，避免两个请求分别持有目录、数据库锁并相互等待。
+        self.lock = self.db.mutex
         with self.db.mutex:
             self.db.conn.executescript(ASSETS)
         self.net = runtime.flow.net
@@ -250,7 +252,7 @@ class Catalog:
 
     def refresh(self):
         # 网站与智能体都能读到刚提交的笔记和方法，共用同一套索引。
-        with self.lock, self.db.mutex:
+        with self.lock:
             self.net.refresh()
             stamp = (
                 *self.db.first("SELECT count(*),sum(revision) FROM notes"),
@@ -380,7 +382,7 @@ class Catalog:
 
     def summary(self, space=None):
         self.refresh()
-        with self.lock, self.db.mutex:
+        with self.lock:
             own = self._contributed(space) if space else set()
             return {
                 "mine": {
@@ -417,7 +419,7 @@ class Catalog:
 
     def method(self, key, space=None):
         self.refresh()
-        with self.lock, self.db.mutex:
+        with self.lock:
             short = self._method(key)
             m = self.methods[key]
             linked = self._related(key)
@@ -470,7 +472,7 @@ class Catalog:
 
     def detail(self, key, space=None):
         self.refresh()
-        with self.lock, self.db.mutex:
+        with self.lock:
             item = self._item(key)
             record = self.base.get(key, {})
             note = self.notes.get(key)
@@ -537,7 +539,7 @@ class Catalog:
         remove = body.get("remove") is True
         if not remove and not data["insight"]:
             raise ValueError("请写下在图片上观察到的细节")
-        with self.lock, self.db.transaction():
+        with self.db.transaction():
             old = self.db.first(
                 "SELECT revision,content FROM observations WHERE id=? AND space=?", (key, space)
             )
@@ -648,7 +650,7 @@ class Catalog:
             "status": "在用",
             "support": {"pics": 2, "subjects": 2},
         }
-        with self.lock, self.db.transaction():
+        with self.db.transaction():
             if any(simplified(v) == name for v in self.names.values()) or self.db.first(
                 "SELECT 1 FROM learned WHERE name=?", (name,)
             ):
@@ -691,7 +693,7 @@ class Catalog:
             # 只有排除条件时，图库保留原有排序，不推荐没有正向依据的方法。
             return []
         self.refresh()
-        with self.lock, self.db.mutex:
+        with self.lock:
             own = self._contributed(contributor) if contributor else None
             order = list(traces)
             if len(exact) <= 40:

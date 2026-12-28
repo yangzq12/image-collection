@@ -183,14 +183,6 @@ export async function refresh(initial = false) {
       const ids = (localStorage.getItem('gallery.v2.saved') || '').split(',').filter((k) => state.named.has(k))
       if (ids.length) persist('saved.method', [...new Set(ids)])
     }
-    if (!localStorage.getItem('ic.choices')) {
-      const votes = JSON.parse(localStorage.getItem('gallery.v2.six-picks') || '{}')
-      const kept = Object.entries(votes).filter(
-        ([key, v]) => /^[a-f0-9]{32}$/.test(key) && ['稳', '奇'].includes(v),
-      )
-      if (kept.length) persist('choices', Object.fromEntries(kept))
-      if (localStorage.getItem('gallery.v2.six-use') === '0') persist('adapt', false)
-    }
   } catch {
     /* 浏览器可关闭本机存储，其他读取不依赖它。 */
   }

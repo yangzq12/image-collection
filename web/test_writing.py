@@ -19,8 +19,8 @@ import codex_client
 from agent import current_studio
 from platform_server import create_app
 from runtime import Runtime
+from test_flow import PIC, example
 from test_platform import sample
-from test_team import REVIEW, example
 
 WEB = Path(__file__).resolve().parent
 
@@ -38,10 +38,13 @@ class Example(Runtime):
             raise ValueError("验收步骤未按时停止任务")
         check()
         self.written.append((task, name, photos))
-        answer = example(task, plain=task["stage"] == "审题" and "价目表" in task["input"])
-        if task["id"].startswith("I-") and "内容排成横向" in task["input"]:
-            answer["picture"] = "一张摊开的餐巾，饮料与小食分别放在横向的上下两栏，品名、价格依次对齐"
-        return answer
+        return example(
+            task,
+            plain=task["id"] == "read" and "价目表" in task["input"],
+            picture="一张摊开的餐巾，饮料与小食分别放在横向两栏。"
+            if "内容排成横向" in task["input"]
+            else PIC,
+        )
 
     def stop(self, token):
         response = super().stop(token)
@@ -59,7 +62,7 @@ def main():
         patch.object(
             codex_client,
             "ask",
-            side_effect=[codex_client.ProviderError(codex_client.LIMIT), REVIEW, REVIEW, REVIEW],
+            side_effect=AssertionError("不应校对生成图片"),
         ) as review,
         patch.object(
             codex_client, "connect", side_effect=AssertionError("外部接口不应收到请求")
@@ -98,25 +101,20 @@ def main():
                 provider.assert_not_called()
                 if not rt.written:
                     raise AssertionError("样本记录不符")
-                assert paint.call_count == 3 and review.call_count == 4
-                assert [len(c.args[1]) for c in paint.call_args_list] == [0, 1, 4]
-                assert [len(c.kwargs["photos"]) for c in review.call_args_list] == [1, 1, 2, 5]
-                assert "图 2 · 配色参考" in paint.call_args.args[0]
-                assert "图 3 · 质感参考" in paint.call_args.args[0]
+                assert paint.call_count == 3
+                review.assert_not_called()
+                assert [len(c.args[1]) for c in paint.call_args_list] == [0, 3, 4]
+                for c in paint.call_args_list[1:]:
+                    assert "图 2 · 配色参考" in c.args[0]
+                    assert "图 3 · 质感参考" in c.args[0]
                 assert "图 4 · 修改底图" in paint.call_args.args[0]
-                assert any(photos for task, _, photos in rt.written if task["stage"] == "资料")
+                assert any(photos for task, _, photos in rt.written if task["id"] == "intake")
                 for task, _, photos in rt.written:
-                    text = task["input"]
-                    if task["stage"] == "盲读":
-                        assert (
-                            not photos
-                            and "3:4" not in text
-                            and "写作检查" not in text
-                            and "个人介绍" not in text
-                        )
-                    elif task["stage"] in {"审题", "创意", "元素", "表现"}:
-                        assert "3:4" in text, task["stage"]
-                    assert "只留在我的手稿" not in text
+                    if photos:
+                        assert task["id"] in {"intake", "concept", "E1", "compose"}
+                    assert task["id"] not in {"rank", "gate", "blind", "proof", "fix"}
+                    assert "3:4" in task["input"], task["id"]
+                    assert "只留在我的手稿" not in task["input"]
             finally:
                 rt.release.set()
                 server.should_exit = True

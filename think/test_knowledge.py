@@ -77,12 +77,12 @@ class Knowledge(unittest.TestCase):
                 saved = studio.save(
                     {"methods": [code], "images": [first, second], "topic": "宣传门店领回钥匙"}
                 )
-                run = reader.start(saved["topic"], 3, wait=True, focus=[code])
+                run = reader.start(saved["topic"], 1, wait=True, focus=[code])
                 self.assertEqual(run["state"], "done", run["error"])
-                self.assertEqual(run["result"]["ideas"][0]["创意"]["知识编号"], code)
+                self.assertEqual(run["result"]["trail"][0]["item"], code)
                 reader.select(run["session"], 1)
                 self.assertEqual(report(writer.flow.net, "inspect", code)["won"], 1)
-                self.assertEqual(outcomes(writer.store)["创意"]["可比采用稳"], 1)
+                self.assertEqual(outcomes(writer.store)["创意"]["采用会话"], 1)
                 self.assertTrue(report(writer.flow.net, "status")["status"]["在用"])
                 disable = {"id": code, "active": False, "status": "在用"}
                 with self.assertRaises(ValueError):

@@ -1,7 +1,6 @@
 // 同一个附件清单服务于制图交付和每次岗位记录。缩略图只用于展示，打开后提供完整附件。
 import { escape as e, thumb, icon, copy, $, toast } from './ui.js'
 import { productUrl } from './materials.js'
-import { sampleImage, sampleTexture } from './examples.js'
 
 export const textOf = (packet) => packet.request['turn/start'].input[0].text
 export function asFile(data, filename) {
@@ -31,7 +30,6 @@ export function wireAction(btn) {
 }
 
 export function outputPhoto(key, large = false) {
-  if (sampleImage(key)) return '/api/example/' + key + (large ? '.png' : '.webp')
   return '/api/art/' + encodeURIComponent(key) + (large ? '?full=1' : '')
 }
 
@@ -44,12 +42,10 @@ export function galleryPreview(item, large = false) {
 function inputUrl(item, index, art, large) {
   if (item.kind === 'product') return productUrl(item.key, large)
   if (item.kind === 'guide') {
-    if (item.key === 'texture' && sampleImage(art)) return sampleTexture
     if (!art) return thumb({ id: item.key }) + (large ? '?reference=' + item.sha256 : '')
     return '/api/attachment/' + encodeURIComponent(art) + '?position=' + index
   }
   if (!large) return outputPhoto(item.key)
-  if (sampleImage(item.key)) return '/api/example/' + item.key + '-sent.webp'
   return '/api/attachment/' + encodeURIComponent(item.key)
 }
 
@@ -59,7 +55,12 @@ export function refs(packet, art = '', small = false) {
   return `<div class="input-files${small ? ' compact-refs' : ''}">${packet.images
     .map((ref) => {
       if (ref.kind === 'guide') guide++
-      const title = `图 ${ref.index} · ${e(ref.label)}`
+      const source = {
+        product: ref.key === 'product' ? '示例原图' : '你上传的素材',
+        guide: '你选的图库图',
+        parent: '修改底图',
+      }[ref.kind]
+      const title = `图 ${ref.index} · ${e(source || ref.label)}${source && source !== ref.label ? ' · ' + e(ref.label) : ''}`
       const old = ref.kind === 'guide' && !art && packet.available?.find((r) => r.id === ref.key && r.saved)
       const src = old ? galleryPreview(old) : inputUrl(ref, guide, art, false)
       const large = old ? src : inputUrl(ref, guide, art, true)

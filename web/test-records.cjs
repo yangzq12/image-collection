@@ -75,8 +75,19 @@ module.exports = async function records(browser, host) {
     const info = await read('info')
     const catalog = await read('roles')
     const list = catalog.groups.flatMap((g) => g.roles)
-    assert.equal(list.length, catalog.agents + catalog.programs)
-    assert.equal(catalog.agents, 25)
+    assert.equal(list.length, catalog.positions + 1)
+    assert.equal(catalog.positions, 18)
+    const posts = list.filter((r) => r.kind === 'codex' && r.id !== 'paint')
+    assert.equal(posts.length, 17)
+    assert(posts.every((p) => p.agents.length > 1))
+    assert.equal(
+      catalog.agents,
+      posts.reduce((n, r) => n + r.agents.length, 0),
+    )
+    assert.deepEqual(
+      list.find((p) => p.id === 'concept').agents.map((a) => a.id),
+      ['D1', 'D2', 'D3', 'D4', 'D5', 'X'],
+    )
     assert.equal(catalog.programs, 1)
     await page.goto(host + '/#create')
     await wait('#start-form')
@@ -92,20 +103,16 @@ module.exports = async function records(browser, host) {
       assert(text.includes(role.input) && text.includes(role.output))
       assert(text.includes('工具与技能'))
       assert(text.includes('外部 Skills'))
-      if (design.links.some((edge) => edge.from === 'X')) {
-        assert(text.includes('直接说明 → ' + role.name))
-        assert(!text.includes('X → '))
-      }
-      if (role.id === 'D4') assert(text.includes('只提供候选方法的原理和提问'))
-      if (role.id === 'D2') assert(text.includes('最多两个例子'))
+      assert.equal(design.variants.length, role.agents.length)
       assert.equal(await page.locator('.role-cards details').count(), design.cards.length)
       for (const [i, v] of design.variants.entries()) {
         if (i) {
           await act('role-mode', i)
           await wait(button('role-mode', i) + '[aria-pressed=true]')
         }
+        assert((await page.textContent('.agent-method')).includes(v.label))
         if (role.kind === 'program') {
-          assert(text.includes('find_methods'))
+          assert(v.policy.tools.includes('references'))
           continue
         }
         const native = await raw('#role-template')
@@ -113,8 +120,8 @@ module.exports = async function records(browser, host) {
         assert(!JSON.stringify(native).includes('/home/'))
         assert.equal(v.policy.tools.length, role.id === 'paint' ? 1 : 0)
       }
-      if (['proof', 'E5', 'compose', 'D4'].includes(role.id)) {
-        await click('#role-template .expander>summary')
+      if (['sources', 'E5', 'compose', 'concept'].includes(role.id)) {
+        if (role.kind !== 'program') await click('#role-template .expander>summary')
         if (design.cards.length) await click('.role-cards summary')
         await fit('设计 ' + role.id)
         const file = await save(() => act('role-download'))
@@ -145,83 +152,51 @@ module.exports = async function records(browser, host) {
       const inputs = await read('example/' + prefix + '-inputs.json')
       await page.goto(host + '/' + url)
       await wait('.input-summary .read-prompt')
-      const price = prefix === 'price'
-      const pages = price
-        ? ['revision', 'poster', '1']
-        : prefix === 'case'
-          ? ['revision', '2', '1']
-          : ['2', '1']
-      const original = price ? 'price' : 'poster'
-      const edited = price ? 'price-edit' : 'revision'
-      const first = price ? inputs.poster : inputs['2']
-      if (price)
-        assert.deepEqual(
-          inputs.revision.images.map((i) => i.kind),
-          ['product', 'guide', 'parent'],
-        )
-      for (const key of pages) {
-        if (key === '2' && prefix === 'case') await act('journey-image', 'poster')
-        if (key === 'poster') await act('journey-image', original)
-        if (key === '1' && !price) await act('journey-direction', '1')
-        await wait('.input-summary .read-prompt')
-        const p = inputs[key]
-        const base = price && key === '1'
-        if (!base) await act('journey-copy')
-        await act('journey-input')
-        await wait('.packet-content')
-        if (base) {
-          await click('.packet-links ' + button('journey-input', 'base'))
-          await wait('.packet-links ' + button('journey-input') + ':not([data-key])')
-          await click('[data-send=copy]')
-        }
-        assert.equal(await page.evaluate(() => window.recordedText), p.request['turn/start'].input[0].text)
-        assert.deepEqual(
-          await page.locator('.render-line p').allTextContents(),
-          p.sections.map((r) => r.text),
-        )
-        assert.equal(await page.locator('.packet-content .ref-file').count(), p.images.length)
-        for (const [i, image] of p.images.entries()) {
-          const url = await page.locator('.packet-content .ref-file').nth(i).getAttribute('href')
-          const photo = await fetch(host + url)
-          assert.equal(hash(Buffer.from(await photo.arrayBuffer())), image.sha256)
-        }
-        await click('.packet-content .expander summary')
-        await fit('生图输入 ' + key)
-        const [request] = await raw('.packet-content')
-        assert.deepEqual(request.request, p.request)
-        assert.deepEqual(request.policy, p.policy)
-        assert.deepEqual(request.images, p.images)
-        assert.equal(request.digest, p.digest)
-        const file = await save(() => click('[data-send=download]'))
-        const source = Buffer.from(await (await fetch(host + '/api/example/' + p.archive)).arrayBuffer())
-        assert.equal(hash(file), hash(source))
-        assert(file.includes(Buffer.from('prompt.txt')) && file.includes(Buffer.from('request.json')))
-        assert(file.includes(Buffer.from(p.request['turn/start'].input[0].text)))
-        if (key === 'revision') {
-          const goBack = '.packet-links ' + button('journey-input', original)
-          await click(goBack)
-          await wait('.packet-links [data-art=' + original + ']')
-          assert.deepEqual((await raw('.packet-content'))[0].request, first.request)
-          await page.getByRole('button', { name: '回到当前版' }).click()
-          await wait('.packet-links [data-art=' + edited + ']')
-          assert.deepEqual((await raw('.packet-content'))[0].request, p.request)
-          await click(goBack)
-          await click('.packet-links [data-art=' + original + ']')
-          await wait('.sent-text')
-          assert.equal(await page.textContent('.sent-text'), first.request['turn/start'].input[0].text)
-          await dismiss()
-          await click('.input-summary .read-prompt')
-        }
-        const prepared = key === '1'
-        await click('.packet-links ' + button('journey-log', prepared ? 'compose' : 'paint'))
-        await wait('.sent-text')
-        const sent = await page.textContent('.sent-text')
-        if (prepared) {
-          const compose = receipts.calls.findLast((c) => c.role === 'compose' && c.path === 1)
-          assert.equal(sent, compose.request['turn/start'].input[0].text)
-        } else assert.equal(sent, p.request['turn/start'].input[0].text)
-        await dismiss()
+      const key = '1'
+      assert.deepEqual(Object.keys(inputs), ['1'])
+      const p = inputs[key]
+      assert.equal(p.images.length, prefix === 'book' ? 0 : 1)
+      assert(p.images.every((i) => i.kind === 'product'))
+      const example = await read('example/' + prefix + '.json')
+      assert.equal(example.record.art.length, 0)
+      const story = example.job.network.story
+      assert.deepEqual(
+        receipts.calls.map((c) => c.role),
+        story.steps.filter((s) => s.status === 'done').map((s) => s.role),
+      )
+      assert.equal(receipts.calls.filter((c) => c.role === 'compose').length, 1)
+      await act('journey-copy')
+      await act('journey-input')
+      await wait('.packet-content')
+      assert.equal(await page.evaluate(() => window.recordedText), p.request['turn/start'].input[0].text)
+      assert.deepEqual(
+        await page.locator('.render-line p').allTextContents(),
+        p.sections.map((r) => r.text),
+      )
+      assert.equal(await page.locator('.packet-content .ref-file').count(), p.images.length)
+      for (const [i, image] of p.images.entries()) {
+        const url = await page.locator('.packet-content .ref-file').nth(i).getAttribute('href')
+        const photo = await fetch(host + url)
+        assert.equal(hash(Buffer.from(await photo.arrayBuffer())), image.sha256)
       }
+      await click('.packet-content .expander summary')
+      await fit('生图输入 ' + key)
+      const [request] = await raw('.packet-content')
+      assert.deepEqual(request.request, p.request)
+      assert.deepEqual(request.policy, p.policy)
+      assert.deepEqual(request.images, p.images)
+      assert.equal(request.digest, p.digest)
+      const file = await save(() => click('[data-send=download]'))
+      const source = Buffer.from(await (await fetch(host + '/api/example/' + p.archive)).arrayBuffer())
+      assert.equal(hash(file), hash(source))
+      assert(file.includes(Buffer.from('prompt.txt')) && file.includes(Buffer.from('request.json')))
+      assert(file.includes(Buffer.from(p.request['turn/start'].input[0].text)))
+      await click('.packet-links ' + button('journey-log', 'compose'))
+      await page.locator('.sent-text').waitFor({ state: 'attached' })
+      const sent = await page.textContent('.sent-text')
+      const compose = receipts.calls.find((c) => c.role === 'compose')
+      assert.equal(sent, compose.request['turn/start'].input[0].text)
+      await dismiss()
       await act('journey-team')
       await wait('.team-overview .role-cell')
       await fit('本次参与情况')
@@ -240,9 +215,19 @@ module.exports = async function records(browser, host) {
       for (const [i, c] of receipts.calls.entries()) {
         await act('role-log', i)
         await wait('.run-inside')
-        assert.equal(await page.textContent('#panel-name'), c.title)
+        assert.equal(await page.textContent('#panel-name'), list.find((r) => r.id === c.role).name)
         if (c.kind === 'codex') {
-          assert.equal(await page.textContent('.sent-text'), c.request['turn/start'].input[0].text)
+          const text = c.request['turn/start'].input[0].text
+          assert.equal(await page.textContent('.sent-text'), text)
+          if (c.role !== 'intake') {
+            const incoming = JSON.parse(text.split('\n')[0])['画面稿']
+            assert.deepEqual(
+              await page.locator('.received-fields .read-fields dd').allTextContents(),
+              Object.values(incoming),
+            )
+            await click('.received-request>summary')
+            await wait('.sent-text')
+          }
           assert.equal(await page.locator('.run-inside .ref-file').count(), c.images.length)
           for (const [pos, img] of c.images.entries()) {
             const link = await page.locator('.run-inside .ref-file').nth(pos).getAttribute('href')
@@ -251,14 +236,8 @@ module.exports = async function records(browser, host) {
           }
           if (c.adjusted) assert((await page.textContent('.run-inside')).includes('程序整理后'))
         }
-        const values = await page.locator('.run-inside .read-fields dd').allTextContents()
-        for (const row of c.response?.fit || c.response?.slots || c.response?.ideas || []) {
-          const roleName = list.find((role) => role.id === row.post)?.name
-          const method = c.methods.find((m) => m.id === row.item)
-          if (roleName) assert(values.includes(roleName + ' ' + row.post))
-          if (method) assert(values.includes(method.name + ' ' + row.item))
-        }
-        if (['paint', 'gate', 'read', 'D4', 'E1'].includes(c.role)) await fit(c.role, [320, 390, 950])
+        if (['elements', 'expression', 'read', 'concept', 'E1'].includes(c.role))
+          await fit(c.role, [320, 390, 950])
         if (['compose', 'read', 'sources'].includes(c.role)) {
           await act('role-jump', 'output')
           await page.waitForFunction(() => document.activeElement.id === 'run-output')
@@ -276,29 +255,20 @@ module.exports = async function records(browser, host) {
         }
         await act('role-tab', 'design')
         await wait('.role-design')
+        const sel = story.steps.find((t) => t.role === c.role).selection.agent
+        assert(
+          (await page.textContent('.agent-method b')).includes(sel.name),
+          c.role + ' 应展示本次选用的 Agent',
+        )
         await click('.back-team')
       }
       await dismiss()
-      await click('[data-node=compose]')
+      await page.setViewportSize({ width: 390, height: 800 })
+      await page.selectOption('#story-picker', 'compose')
       await act('journey-log', 'compose')
-      if (price) {
-        await wait('.sent-text')
-        assert.equal(await page.locator('#run-picker').count(), 0)
-        assert.equal(
-          await page.textContent('.sent-text'),
-          receipts.calls.find((c) => c.role === 'compose').request['turn/start'].input[0].text,
-        )
-      } else {
-        await wait('#run-picker')
-        const value = await page.inputValue('#run-picker')
-        assert.equal(receipts.calls[Number(value)].path, 1)
-        const next = receipts.calls.findIndex((c) => c.role === 'compose' && c.path === 2)
-        await page.selectOption('#run-picker', String(next))
-        assert.equal(
-          await page.textContent('.sent-text'),
-          receipts.calls[next].request['turn/start'].input[0].text,
-        )
-      }
+      await page.locator('.sent-text').waitFor({ state: 'attached' })
+      assert.equal(await page.locator('#run-picker').count(), 0)
+      assert.equal(await page.textContent('.sent-text'), compose.request['turn/start'].input[0].text)
       await dismiss()
       console.log(prefix, receipts.calls.length, '条岗位记录、版本图序、复制内容和输入包一致')
     }

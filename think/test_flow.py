@@ -1,331 +1,342 @@
-"""创作仅以手写协议样本测试，不会向服务提交题目或模拟用户投票。"""
+"""一份画面稿从资料到交付。手写交付只用于隔离测试，不调用任何模型。"""
 
 import json
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
-from flow import Flow, complete
-from net import Net, family, preference
-from runtime import provide
+import finishing
+from flow import Flow, complete, validate
+from net import Net
+from positions import ELEMENTS, EXPRESSION, NAMES, ORDER, SKIP
+from protocol import copy_requirement
 from storage import pack
 
-
-def fake(fit, plain=False, bad=(), needs=()):
-    """假执行方：审题按给定的对口分；创意里 bad 岗位说立不住；其余照格式填。"""
-
-    def do(tasks):
-        out = {}
-        for t in tasks:
-            if t["id"] == "read":
-                out["read"] = dict(
-                    subject="东西",
-                    kind="电商商品图",
-                    use="主图",
-                    audience="人",
-                    message="它很静",
-                    facts=["静"],
-                    hard="图不出声",
-                    plain=plain,
-                    fit=[
-                        dict(post=p, score=fit.get(p, 0), why="理由")
-                        for p in t["schema"]["properties"]["fit"]["items"]["properties"]["post"]["enum"]
-                    ],
-                )
-            elif t["id"] == "idea":
-                blocks = t["input"].split("===== 路径 ")[1:]
-                ideas = []
-                for b in blocks:
-                    no = int(b.split(" ")[0])
-                    post = b.split("【岗位 ")[1].split(" ")[0]
-                    item = b.split("〔")[1].split("〕")[0] if "〔" in b else ""
-                    ideas.append(
-                        dict(
-                            path=no,
-                            ok=post not in bad,
-                            item=item,
-                            basis="适用",
-                            confirm="",
-                            truth="真相",
-                            picture=f"{post} 的画面 {item or no}",
-                            line="一句字",
-                            needs=[dict(post=n, why="要紧") for n in needs],
-                            reason="立不住" if post in bad else "",
-                        )
-                    )
-                out["idea"] = dict(ideas=ideas)
-            else:
-                posts = t["schema"]["properties"]["slots"]["items"]["properties"]["post"]["enum"]
-                out[t["id"]] = dict(
-                    slots=[
-                        dict(post=p, item=f"{p}-1", basis="适用", design=f"{p} 的决定", why="因为")
-                        for p in posts
-                    ]
-                )
-        return out
-
-    return do
-
-
-PIC = (
-    "帆布袋的提手还挂在门上，一串钥匙正要离开桌角。",
-    "钥匙齿组成一排街边店铺，门口留出空位。",
-    "工匠在修补裂开的钥匙圈，猫用爪子按住滚开的珠子。",
-)
-UPDATE = (
-    "一封信从蓝色邮筒缝里探出来。",
-    "橱窗里所有锁孔都向同一处亮起。",
-    "小艇载着一把铜钥匙穿过桥洞。",
-)
 TOPIC = "未公开的内部委托，做一张找钥匙的海报。"
+PIC = "帆布袋的提手还挂在门上，一串钥匙正要离开桌角。"
+UPDATE = "一封信从蓝色邮筒缝里探出来。"
+PHOTO = "绝不能当作公共图库图片"
 
 
-def fixture(tasks, *, plain=False, needs=(), scores=None, fail=(), unclear=(), bad=()):
-    stage = tasks[0]["stage"]
-    if stage == "审题":
-        return fake(
-            scores if scores is not None else dict.fromkeys(("D1", "D2", "D3", "D4", "D5"), 1), plain
-        )(tasks)
-    if any(t["id"] == "product" for t in tasks):
-        return {t["id"]: fixture([{**t, "id": "idea"}], needs=needs, bad=bad)["idea"] for t in tasks}
-    if tasks[0]["id"] == "idea":
-        out = fake({}, needs=needs)(tasks)
-        for r in out["idea"]["ideas"]:
-            r["picture"] = (UPDATE if stage == "修改" else PIC)[r["path"] - 1]
-            if r["path"] in bad:
-                r.update(ok=False, reason="没有合用的依据")
-        return out
-    if stage == "修改" and not plain:
-        return {
-            t["id"]: {
-                "ok": True,
-                "picture": UPDATE[int(t["id"][-1]) - 1],
-                "line": "认领",
-                "note": "补充轮廓",
-            }
-            for t in tasks
-        }
-    if stage == "盲读":
-        return {
-            t["id"]: {
-                "message": "读者看到钥匙",
-                "evidence": "轮廓",
-                "clear": int(t["id"][-1]) not in unclear,
-            }
-            for t in tasks
-        }
-    if stage == "核对":
-        ids = [r["no"] for r in json.loads(tasks[0]["input"].split("待核对　")[-1])]
-        extra = (
-            {
-                "core": "钥匙",
-                "same_core": True,
-                "self_contained": True,
-                "principle_ok": True,
-                "principle_why": "可以说明这个动作",
-            }
-            if "core" in tasks[0]["schema"]["properties"]["rows"]["items"]["properties"]
-            else {}
+def example(
+    task,
+    *,
+    plain=False,
+    needs=("E1", "E3", "P1", "P2", "P3"),
+    agent="D2",
+    choices=None,
+    picture=PIC,
+    line="认领",
+    copy="write",
+    use_method=True,
+):
+    role = task["id"]
+    props = task["schema"]["properties"]
+    if role == "intake":
+        return dict(
+            subject="钥匙",
+            facts=["失物招领"],
+            direction="把钥匙作为识别标记",
+            visible=[] if "附图数量　0" in task["input"] else [PHOTO],
+            unknown=["领取时间"],
+            search=["钥匙", "认领"],
         )
-        return {
-            "gate": {
-                "rows": [
-                    {
-                        **extra,
-                        "no": no,
-                        "on_topic": no not in fail,
-                        "factual": True,
-                        "readable": True,
-                        "why": "核对结果",
-                    }
-                    for no in ids
-                ]
-            }
-        }
-    if stage == "优选":
-        letters = tasks[0]["schema"]["properties"]["order"]["items"]["properties"]["letter"]["enum"]
-        return {
-            "rank": {
-                "order": [
-                    {"letter": k, "craft": "可执行", "interest": "有记忆点", "difference": "可辨"}
-                    for k in reversed(letters)
-                ]
-            }
-        }
-    out = {}
-    for t in tasks:
-        posts = t["schema"]["properties"]["slots"]["items"]["properties"]["post"]["enum"]
-        out[t["id"]] = {
-            "slots": [
-                {
-                    "post": p,
-                    "item": "",
-                    "basis": "按题的要求",
-                    "design": "保留钥匙的真实轮廓",
-                    "why": "便于指认",
-                }
-                for p in posts
-            ]
-        }
-        if t["id"].startswith("I"):
-            out[t["id"]].update(
-                picture=(UPDATE if stage == "修改" else PIC)[int(t["id"][-1]) - 1],
-                line="请认领",
-                confirm="",
+    if role == "read":
+        return dict(
+            kind="通知说明" if plain else "其他",
+            use="海报",
+            audience="失主",
+            message="认领钥匙",
+            hard=["以钥匙为主角"],
+            copy=copy,
+            agent="X" if plain else agent,
+            why="失物特征需要清晰呈现。",
+        )
+    if role == "concept":
+        ids = props["item"]["enum"]
+        return dict(
+            truth="钥匙可以根据轮廓辨认。",
+            picture=picture,
+            people="E2" in needs,
+            setting="E3" in needs,
+            graphic="E5" in needs,
+            item=ids[-1 if len(ids) == 1 else 1] if use_method else "",
+            basis="通过齿口的不同辨认。",
+        )
+    if role in ("elements", "expression"):
+        rows = {}
+        for key, value in props.items():
+            ids = value["properties"]["agent"]["enum"]
+            best = (
+                SKIP
+                if SKIP in ids and key not in needs
+                else key + "-base"
+                if key + "-base" in ids
+                else ids[0]
             )
-    return out
+            picked = (choices or {}).get(key, best)
+            rows[key] = {
+                "agent": picked,
+                "why": NAMES[key] + ("没有可处理对象" if picked == SKIP else "保持辨识度"),
+            }
+        return rows
+    if role == "compose":
+        return dict(
+            picture=picture,
+            ratio=props["ratio"]["enum"][0],
+            avoid="不要多画一把钥匙。",
+            references=["按图还原轮廓。"] * props["references"]["maxItems"],
+            why="按原要求保留主体。",
+        )
+    if role == "E4":
+        return dict(line=line, picture=picture + "标题已确定。", why="受众能立即知道要做什么。")
+    if role in (*ELEMENTS, *EXPRESSION):
+        return dict(
+            design=NAMES[role] + "的具体决定。",
+            picture=picture + NAMES[role] + "已确定。",
+            why="以钥匙为主。",
+        )
+    raise AssertionError(role)
+
+
+def fixture(tasks, **kw):
+    (task,) = tasks
+    return {task["id"]: example(task, **kw)}
 
 
 class FlowTest(unittest.TestCase):
     def setUp(self):
-        self.flow = Flow(Net.isolated(), keep=False)
+        self.flow = Flow(Net.isolated())
         self.addCleanup(self.flow.store.close)
+        self.calls = []
 
-    def play(self, n=3, profile=None, **options):
-        self.stages = []
-
+    def walk(self, *, topic=TOPIC, options=None, **kw):
         def do(tasks):
-            self.stages.append(tasks[0]["stage"])
-            return fixture(tasks, **options)
+            self.assertEqual(len(tasks), 1)
+            self.calls.extend(tasks)
+            return fixture(tasks, **kw)
 
-        return complete(self.flow, self.flow.open(TOPIC, n, profile=profile), do)
+        return complete(self.flow, self.flow.open(topic, **(options or {})), do)
 
-    def test_free_and_different(self):
-        x = self.play()
-        self.assertEqual(self.stages, ["审题", "创意", "盲读", "核对", "优选"])
-        self.assertEqual([family(t["post"]) for t in x["trail"]], ["稳", "奇", "奇"])
-        self.assertTrue(all(not r["元素"] and not r["表现"] for r in x["ideas"]))
-        self.assertEqual(len(x["review"]["order"]), 3)
-        self.assertEqual(len(x["review"]["readings"]), 3)
-        self.assertEqual(len(self.flow.net.items), 96)
-        self.assertEqual(len(self.flow.net.of("E5")), 4)
-        self.assertEqual(len(self.flow.net.of("P1")), 4)
-
-    def test_roles_can_work_without_attributing_inactive_methods(self):
-        net = self.flow.net
-        for key in list(net.items):
-            if net.items[key]["post"] in ("D2", "E3", "P1", "E5"):
-                net.override(key, "停用·人工", "测试岗位不依赖候选方法")
-        self.assertFalse(net.of("E3"))
-        self.assertIn("E3", {p["id"] for p in net.on("元素")})
-        result = self.play(n=1, needs=["E3", "P1"], scores={"D2": 2})
-        self.assertEqual(len(result["ideas"]), 1)
-        route = result["trail"][0]
-        self.assertEqual((route["post"], route["元素"], route["表现"]), ("D2", ["E3"], ["P1"]))
-        self.assertEqual(route["used_items"], [])
-        self.assertEqual(route["checked"], [])
-        self.assertEqual(self.play(n=1, needs=["E3", "P1"], scores={"D2": 2})["ideas"], [])
-        direct = complete(
-            self.flow, self.flow.open("钥匙保管提示牌", 1), lambda tasks: fixture(tasks, plain=True)
-        )
-        self.assertEqual(direct["trail"][0]["元素"], ["E5"])
-        self.assertFalse(direct["trail"][0]["used_items"])
-
-    def test_requested_only(self):
-        for need in [["P1"], ["E5"], ["E1", "P4"], ["E1", "P3", "E4"]]:
-            self.flow = Flow(Net.isolated(), keep=False)
-            self.addCleanup(self.flow.store.close)
-            result = self.play(n=1, needs=need)
-            slots = result["ideas"][0]
-            self.assertEqual(set(slots["元素"]) | set(slots["表现"]), set(need))
-            self.assertEqual("表现" in self.stages, any(k.startswith("P") for k in need))
-            self.assertEqual("元素" in self.stages, any(k.startswith("E") for k in need))
-
-    def test_declines(self):
-        x = self.play(bad=[1, 2, 3])
-        self.assertEqual(x["ideas"], [])
-        self.assertEqual(len(x["dropped"]), 3)
-        self.assertNotIn("盲读", self.stages)
-        self.assertEqual(self.flow.store.history_size(), 0)
-
-    def test_only_revise_failed_and_drop_again(self):
-        x = self.play(fail=[2], unclear=[3])
-        self.assertEqual(self.stages, ["审题", "创意", "盲读", "核对", "修改", "盲读", "核对", "优选"])
-        self.assertEqual([t["no"] for t in x["trail"]], [1])
-        self.assertEqual([t["no"] for t in x["review"]["readings"]], [1, 2, 3, 2, 3])
-        self.assertEqual([v["no"] for v in x["review"]["order"]], [1])
-        self.assertEqual(len(x["dropped"]), 2)
-        self.assertTrue(
-            all(p["no"] == 1 for p in self.flow.net.past(self.flow._get(x["session"])["key"]))
-        )
-
-    def test_repaired_once(self):
-        counter = []
-
-        def writer(tasks):
-            if tasks[0]["stage"] == "核对":
-                counter.append(1)
-            return fixture(tasks, fail=[2] if len(counter) == 1 else [])
-
-        x = complete(self.flow, self.flow.open(TOPIC), writer)
-        self.assertEqual([v["创意"]["画面"] for v in x["ideas"]], [PIC[0], UPDATE[1], PIC[2]])
-        self.assertEqual(len(x["review"]["readings"]), 4)
-        self.assertEqual(len(x["trail"]), 3)
-
-    def test_plain(self):
-        x = self.play(plain=True, fail=[1])
+    def test_all_positions_considered_only_one_agent_per_necessary_step(self):
+        r = self.walk()
+        s = r["story"]
+        self.assertEqual(len(r["ideas"]), 1)
+        self.assertEqual([v["role"] for v in s["steps"]], list(ORDER))
         self.assertEqual(
-            self.stages, ["审题", "信息", "盲读", "核对", "修改", "盲读", "核对", "表现", "优选"]
+            [v["role"] for v in s["steps"] if v["status"] == "done"], [v["id"] for v in self.calls]
         )
-        self.assertEqual(len(x["ideas"]), 2)
-        self.assertTrue(all(list(v["元素"]) == ["E5"] and list(v["表现"]) == ["P1"] for v in x["ideas"]))
-        self.assertTrue(all(t["post"] == "X" for t in x["trail"]))
+        self.assertEqual(len({v["id"] for v in self.calls}), len(self.calls))
+        self.assertFalse({"paint", "rank", "gate", "blind", "proof", "fix"} & set(ORDER))
+        self.assertNotIn("review", r)
+        for step in s["steps"]:
+            self.assertTrue(step["selection"]["why"])
+            if step["status"] == "skip":
+                self.assertTrue(step["why"])
+                self.assertEqual(step["changes"], [])
+            else:
+                self.assertIn(step["selection"]["agent"], step["selection"]["options"])
 
-    def test_blind_boundary(self):
-        step = self.flow.open(TOPIC)
-        for stage in ["审题", "创意"]:
-            self.assertEqual(step["stage"], stage)
-            step = self.flow.submit(step["session"], fixture(step["tasks"]))
-        self.assertNotIn("topic", step)
-        self.assertNotIn("内部委托", pack(step))
-        self.assertNotIn("岗位", pack(step["tasks"]))
-        with patch("codex_client.ask", return_value={}) as ask:
-            provide(step["tasks"])
-            self.assertEqual(ask.call_count, 3)
-            for i, call in enumerate(ask.call_args_list):
-                self.assertEqual(json.loads(call.args[2]), {"画面": PIC[i], "图上文字": "一句字"})
-        step = self.flow.submit(step["session"], fixture(step["tasks"]))
-        answers = fixture(step["tasks"])
-        answers["gate"]["rows"][1]["no"] = 3
-        wrong = self.flow.submit(step["session"], answers)
-        self.assertIn("errors", wrong)
-        self.assertEqual(self.flow.resume(step["session"]), step)
-        step = self.flow.submit(step["session"], fixture(step["tasks"]))
-        self.assertEqual(step["stage"], "优选")
-        self.assertNotIn("岗位", pack(step["tasks"]))
-        answers = fixture(step["tasks"])
-        answers["rank"]["order"].pop()
-        self.assertIn("errors", self.flow.submit(step["session"], answers))
+    def test_steps_replay_and_every_agent_receives_preceding_decisions(self):
+        result = self.walk(needs=[*ELEMENTS, *EXPRESSION])
+        story = result["story"]
+        frame = story["initial"].copy()
+        calls = {c["id"]: c for c in self.calls}
+        for step in story["steps"]:
+            key = step["role"]
+            if key not in ("intake", "sources"):
+                fields = json.loads(calls[key]["input"].splitlines()[0])["画面稿"]
+                self.assertEqual(fields, {story["fields"][k]: v for k, v in frame.items()})
+            for delta in step["changes"]:
+                field = delta["field"]
+                self.assertEqual(frame.get(field, ""), delta["before"])
+                self.assertTrue(field == "picture" or field not in frame)
+                frame[field] = delta["after"]
+        self.assertEqual(frame, story["frame"])
+        self.assertEqual(self.flow.resume(result["session"]), result)
+        self.assertIsNone(story["current"])
 
-    def test_zero_filter_and_fallback(self):
-        x = self.play(scores={"D1": 1, "D2": 2, "D4": 1})
-        self.assertEqual([family(t["post"]) for t in x["trail"]], ["稳", "奇", "稳"])
-        self.assertEqual({v["post"] for v in x["review"]["assignment"]}, {"D1", "D2", "D4"})
+    def test_same_topic_can_reuse_suitable_choices_without_rejection(self):
+        one = self.walk()
+        self.calls.clear()
+        two = self.walk()
+        self.assertEqual(one["ideas"][0]["创意"], two["ideas"][0]["创意"])
+        self.assertEqual(len(two["ideas"]), 1)
+        self.assertIn('"同题上次采用":{"concept":"D2"}', self.calls[1]["input"])
 
-    def test_preference_limits(self):
-        for bad in [
-            True,
-            [],
-            1,
-            {"steady": True, "fresh": 5},
-            {"steady": 4},
-            {"steady": 1, "fresh": -1},
-        ]:
+    def test_alternate_agents_different_prompts_one_image(self):
+        self.walk(agent="D4", choices={"P1": "P1-read"})
+        first = {t["id"]: t for t in self.calls}
+        self.calls.clear()
+        second = self.walk()
+        other = {t["id"]: t for t in self.calls}
+        self.assertNotEqual(first["concept"]["rules"], other["concept"]["rules"])
+        self.assertNotEqual(first["P1"]["rules"], other["P1"]["rules"])
+        self.assertIn("P1-read", first["P1"]["input"])
+        self.assertNotIn("P1-read", second["trail"][0]["used_items"])
+        self.assertEqual(first["P1"]["choice"]["by"], "expression")
+
+    def test_plain_task_uses_direct_agent_but_same_structure(self):
+        text = "咖啡 12 元\n热茶 9 元"
+        result = self.walk(
+            plain=True,
+            copy="literal",
+            line=text,
+            options={"materials": {"intro": text, "images": [], "products": []}},
+        )
+        self.assertEqual(result["trail"][0]["post"], "X")
+        self.assertEqual(result["story"]["frame"]["E4"], text)
+        self.assertEqual(result["story"]["assigned"]["E4"]["agent"]["id"], "E4-original")
+        self.assertTrue(result["read"]["plain"])
+        self.assertIn("P5", result["trail"][0]["表现"])
+
+    def test_without_copy_does_not_activate_copy_or_font(self):
+        result = self.walk(copy="none", needs=[])
+        for key in ("E2", "E3", "E5", "E4", "P5", "P2", "P3"):
+            self.assertNotIn(key, result["story"]["frame"])
+            self.assertIsNone(result["story"]["assigned"][key]["agent"])
+        self.assertIn("不另加标题", result["ideas"][0]["制作说明"])
+        self.assertEqual(result["ideas"][0]["创意"]["主要的一句字"], "")
+
+    def test_explicit_copy_requirement_shapes_prior_choices(self):
+        r = self.flow.open("做一张产品主图，不要添加任何文字。")
+        pending = self.flow.submit(r["session"], fixture(r["tasks"]))
+        read = pending["tasks"][0]
+        fields = read["schema"]["properties"]
+        self.assertEqual(fields["copy"]["enum"], ["none"])
+        self.assertNotIn("D3", fields["agent"]["enum"])
+        rejected = self.flow.submit(r["session"], fixture(pending["tasks"], copy="write"))
+        self.assertTrue(rejected["errors"])
+        self.assertEqual(rejected["story"], pending["story"])
+        done = complete(self.flow, pending, lambda tasks: fixture(tasks, copy="none"))
+        for field in ("E4", "P5"):
+            self.assertIsNone(done["story"]["assigned"][field]["agent"])
+        title = "给这款咖啡做一张店内价签海报，逐行保留原文，不加其他文案"
+        original = "NIVO 冷萃咖啡\n单瓶 18 元"
+        first = self.flow.open(title, materials={"intro": original, "products": [], "images": []})
+        task = self.flow.submit(first["session"], fixture(first["tasks"]))["tasks"][0]
+        self.assertEqual(task["schema"]["properties"]["copy"]["enum"], ["literal"])
+        for topic in ("不要文字遮挡商品", "不要文案太多", "不用逐字保留", "不要文字，但要保留现有字样"):
+            self.assertEqual(copy_requirement({"topic": topic, "materials": {}}), "", topic)
+
+    def test_only_supplied_images_can_be_referenced_before_delivery(self):
+        r = self.flow.open(
+            "给产品做一张海报",
+            materials={"intro": "", "images": ["search-example"], "products": ["one"]},
+        )
+        for role in ("intake", "read", "concept", "elements", "E1"):
+            self.assertEqual(r["tasks"][0]["id"], role)
+            if role in ("concept", "E1"):
+                for line in (
+                    "图 2 的配色",
+                    "按参考图二排字",
+                    "按第２张照片配色",
+                    "参考附件3。",
+                    "图2：配色",
+                    "Image #2 for layout",
+                ):
+                    rejected = self.flow.submit(r["session"], fixture(r["tasks"], picture=line))
+                    self.assertIn("实际附图为 1 张", rejected["errors"][0])
+                    self.assertEqual(rejected["story"], r["story"])
+            r = self.flow.submit(r["session"], fixture(r["tasks"]))
+        done = complete(self.flow, r, fixture)
+        self.assertEqual(len(done["ideas"][0]["制图"]["references"]), 1)
+        self.assertIsNone(
+            finishing.check_references({"materials": {"products": []}}, "构图三分法，图片3:4")
+        )
+        self.assertIsNone(
+            finishing.check_references({"materials": {"products": ["a"]}}, "图1中的商品。")
+        )
+        self.assertTrue(finishing.check_references({"materials": {"products": []}}, "按参考图布置主体"))
+        for phrase in (
+            "参考图形的轮廓",
+            "图片 3:4，构图三分法",
+            "填满全图三分之二",
+            "占全图1/3",
+            "底图一角",
+            "效果图一张",
+        ):
+            self.assertIsNone(
+                finishing.check_references({"materials": {"products": []}}, phrase), phrase
+            )
+
+    def test_copy_line_breaks_are_only_fixed_for_literal_or_multiline(self):
+        for text, mode, expected in (
+            ("短句介绍", "write", "按版式分行"),
+            ("短句介绍", "literal", "逐字逐行保留"),
+            ("品名\n价格", "write", "逐字逐行保留"),
+        ):
+            sheet = finishing.finish(
+                {
+                    "frame": {"ratio": "3:4", "E4": text},
+                    "read": {"copy": mode},
+                    "final": {"references": []},
+                }
+            )
+            copy = next(section for section in sheet["sections"] if section["key"] == "copy")
+            self.assertIn(expected, copy["title"])
+            self.assertEqual(copy["text"], text)
+
+    def test_suitable_method_sorting_and_only_used_count(self):
+        r = self.walk(agent="D4", options={"focus": ["C02"]}, choices={"P4": "P4-only"})
+        self.assertEqual(set(r["trail"][0]["used_items"]), {"C02", "P4-only"})
+        self.assertEqual(r["trail"][0]["checked"], r["trail"][0]["used_items"])
+        self.assertNotIn("E2", r["trail"][0]["元素"])
+        self.assertTrue(self.flow.feedback(r["ideas"][0]["编号"], True)["changed"])
+        self.assertFalse(self.flow.feedback(r["ideas"][0]["编号"], True)["changed"])
+
+    def test_inactive_method_not_eligible_no_forced_attribution(self):
+        net = self.flow.net
+        for item in [*net.of("P1"), *net.of("D2")]:
+            net.override(item["id"], "停用·人工", "仅测试")
+        r = self.walk()
+        self.assertEqual(r["trail"][0]["used_items"], [])
+        self.assertEqual(r["story"]["assigned"]["P1"]["agent"]["id"], "P1-base")
+        self.assertEqual(r["story"]["assigned"]["concept"]["agent"]["id"], "D2")
+
+    def test_full_packet_matches_frame_and_cannot_leak_reasons(self):
+        r = self.walk(options={"ratio": "4:5"})
+        idea = r["ideas"][0]
+        self.assertEqual(idea["制图"]["ratio"], "4:5")
+        self.assertEqual(idea["制图"]["references"], [])
+        sections = idea["制图"]["sections"]
+        self.assertEqual(sections[0]["origin"]["kind"], "brief")
+        for item in sections[1:]:
+            if item["key"] == "limits":
+                self.assertNotIn("origin", item)
+                continue
+            ref = item["origin"]
+            step = r["story"]["steps"][ref["step"] - 1]
+            self.assertEqual(step["role"], ref["role"])
+            change = next(c for c in step["changes"] if c["field"] == ref["field"])
+            self.assertEqual(item["text"], change["after"])
+        for key in ["picture", *ELEMENTS, *EXPRESSION]:
+            if key in r["story"]["frame"]:
+                self.assertIn(r["story"]["frame"][key], idea["制作说明"])
+        for term in ("领取时间", "内部委托", "检索", "岗位", "Agent", "P1-base", "保持辨识度", "失主"):
+            self.assertNotIn(term, idea["制作说明"])
+
+    def test_invalid_topic_or_more_than_one(self):
+        for value in (None, 1, True, "", " ", "\x00", "\ude00", "一" * 801):
             with self.assertRaises(ValueError):
-                preference(bad)
-        x = self.play(profile={"steady": 4, "fresh": 1})
-        self.assertEqual([family(t["post"]) for t in x["trail"]], ["稳", "奇", "稳"])
+                validate(value)
+        for n in (None, 2, True, 3, "1"):
+            with self.assertRaises(ValueError):
+                self.flow.open(TOPIC, n)
 
-    def test_qr_requires_supplied_art(self):
-        def writer(tasks):
-            rows = fixture(tasks, needs=["E4"])
-            if tasks[0]["stage"] == "元素":
-                rows["E-1"]["slots"][0]["design"] = "海报右下角摆放店方二维码。"
-            return rows
+    def test_previous_user_data_does_not_cross_topics(self):
+        first = self.walk()
+        self.calls.clear()
+        other = self.walk(topic="另一份私有文案")
+        self.assertNotIn(TOPIC, pack(other))
+        self.assertNotIn(first["session"], pack(self.calls))
+        self.assertNotIn('"concept":"D2"', self.calls[1]["input"])
 
-        result = complete(self.flow, self.flow.open(TOPIC, 1), writer)["ideas"][0]
-        self.assertIn("实际试扫", result["发布前核对"])
-        self.assertIn("只保留位置", result["制作说明"])
-        self.assertNotIn("实际试扫", result["创意"]["主要的一句字"])
+    def test_attachments_sent_only_to_needed_steps(self):
+        r = self.walk(options={"materials": {"intro": "", "images": [], "products": ["one", "two"]}})
+        self.assertEqual(
+            [t["id"] for t in self.calls if t["photos"]], ["intake", "concept", "E1", "compose"]
+        )
+        self.assertEqual(len(r["ideas"][0]["制图"]["references"]), 2)
+        self.assertIn(PHOTO, r["story"]["frame"]["visible"])

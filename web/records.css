@@ -1463,3 +1463,173 @@ dialog.paint-window {
 .packet-links button {
   min-height: 34px;
 }
+
+.concept-options {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-top: 5px;
+}
+.concept-options em {
+  color: #394fab;
+  font-style: normal;
+  padding: 3px 9px;
+  border: 1px solid #d7dff8;
+  border-radius: 7px;
+  font-size: 13px;
+  background: #fff;
+}
+.agent-method {
+  font-size: 14px;
+  padding: 15px 17px;
+  border-radius: 12px;
+  background: var(--wash, #f5f7fa);
+}
+.agent-method > b {
+  color: var(--tone, var(--accent-ink));
+}
+.agent-method .role-attribute {
+  margin: 8px 0 0;
+}
+.role-design h3 small {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.input-peek > div > b {
+  font-weight: 550;
+  font-size: 14px;
+}
+.journey-panel .input-links .btn.read-prompt {
+  font-size: 14px;
+  color: white;
+  min-height: 39px;
+  padding: 7px 14px;
+  gap: 6px;
+}
+.journey-panel .input-links .btn.read-prompt:hover {
+  text-decoration: none;
+}
+.input-summary .input-links {
+  margin-top: 12px;
+}
+.input-summary .input-links .subtle,
+.input-summary .input-links .text-link {
+  font-size: 14px;
+  min-height: 38px;
+  padding-inline: 0;
+}
+#input-form .dialog-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+}
+@media (min-width: 1081px) {
+  .result-sheet:not(.illustrated) .proposal {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 34px;
+    align-items: center;
+  }
+  .result-sheet:not(.illustrated) .proposal-body {
+    grid-area: 1 / 1;
+  }
+  .result-sheet:not(.illustrated) .input-summary {
+    grid-area: 1 / 2;
+    margin: 0;
+    min-height: 174px;
+  }
+  .result-sheet:not(.illustrated) .proposal > .make-actions,
+  .result-sheet:not(.illustrated) .make-steps {
+    grid-column: 1/-1;
+  }
+  .result-sheet:not(.illustrated) .main-idea {
+    margin-bottom: 0;
+  }
+  .result-sheet:not(.illustrated) .make-actions {
+    border-top: 1px solid var(--line);
+    padding-top: 11px;
+  }
+  .result-sheet:not(.illustrated) .make-steps {
+    margin-top: 12px;
+  }
+}
+@media (max-width: 700px) {
+  .journey-panel .input-links .btn.read-prompt {
+    font-size: 13px;
+    padding-inline: 10px;
+  }
+  .input-summary .input-links {
+    gap: 4px 14px;
+  }
+  .input-summary .input-links .subtle,
+  .input-summary .input-links .text-link {
+    font-size: 13px;
+  }
+  .input-summary .input-peek p,
+  .input-summary .input-peek > div > b {
+    font-size: 13px;
+  }
+}
+.line-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 12px;
+}
+.line-title .source-step,
+.line-title .given-input {
+  font-size: 12px;
+  line-height: 1.55;
+}
+.line-title .given-input {
+  color: var(--muted);
+}
+.line-title .source-step {
+  padding: 5px 0;
+  text-align: left;
+}
+.line-title .source-step:hover {
+  text-decoration: underline;
+}
+.render-line.traced {
+  border-radius: 8px;
+  box-shadow: 0 0 0 8px #eff2ff;
+  background: #eff2ff;
+  outline: none;
+  border-color: transparent;
+}
+.render-line.traced:focus-visible {
+  outline: 2px solid #6272ed;
+  outline-offset: 5px;
+}
+@media (max-width: 700px) {
+  .line-title .source-step,
+  .line-title .given-input {
+    font-size: 13px;
+  }
+  .line-title {
+    justify-content: space-between;
+  }
+}
+
+.received-scene {
+  border-left: 3px solid var(--accent);
+  background: #f4f6ff;
+  border-radius: 0 12px 12px 0;
+  padding: 14px 17px;
+  margin: 8px 0 15px;
+}
+.received-scene h4 {
+  font-size: 14px;
+  color: var(--accent-ink);
+  margin-bottom: 5px;
+}
+.received-scene p,
+.received-fields dd {
+  white-space: pre-wrap;
+  line-height: 1.8;
+}
+.run-inside .expander + .expander {
+  margin-top: 6px;
+}

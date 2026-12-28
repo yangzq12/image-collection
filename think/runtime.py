@@ -11,13 +11,13 @@ from pathlib import Path
 
 import codex_client
 import lookup_rank
-from flow import STAGES, Rejected, complete, form_templates, validate
+from flow import Flow, Rejected, complete, form_templates, validate
 from illustrations import Illustrations
-from net import Net, family, preference, topic_key
+from net import Net, topic_key
+from positions import STAGES
 from preflight import with_checks
 from storage import Busy, Store, pack
-from team import TeamFlow
-from worklog import Assignments, perform
+from worklog import Assignments
 
 LOG = logging.getLogger("image-collection")
 TABLE = """
@@ -53,24 +53,17 @@ def process(pid):
             return ""
 
 
-def provide(tasks, check=lambda: None):
-    """给已经保存的旧会话保留分步执行入口。每份盲读只提供一张稿。"""
-    return {t["id"]: perform(t, t["stage"], check) for t in tasks}
-
-
 class Runtime:
     stages = STAGES
     runner = staticmethod(complete)
 
     def __init__(self, file=None, writer=None):
-        self.flow = TeamFlow(Net(store=Store(file)))
+        self.flow = Flow(Net(store=Store(file)))
         self.store = self.flow.store
         self.writer = writer
-        self.on_done = None
         self.workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="think")
         self.owner = process(os.getpid())
-        self.roles = ThreadPoolExecutor(max_workers=3, thread_name_prefix="codex-role")
-        self.assignments = Assignments(self.flow, self.roles)
+        self.assignments = Assignments(self.flow)
         with self.store.mutex:
             self.store.conn.executescript(TABLE)
         self.illustrations = Illustrations(self.store, self.owner, process)
@@ -78,7 +71,6 @@ class Runtime:
 
     def close(self):
         self.workers.shutdown(wait=True)
-        self.roles.shutdown(wait=True)
         self.illustrations.close()
         self.store.close()
 
@@ -122,29 +114,28 @@ class Runtime:
             raise Busy("写作任务较多，请稍后再试")
 
     @staticmethod
-    def options(profile, focus, ratio):
+    def options(focus, ratio):
         if (
             not isinstance(focus, (tuple, list))
             or not all(isinstance(v, str) for v in focus)
             or len(focus) > 3
         ):
             raise ValueError("请选择至多三种方法")
-        return {"profile": preference(profile), "focus": list(dict.fromkeys(focus)), "ratio": ratio}
+        return {"focus": list(dict.fromkeys(focus)), "ratio": ratio}
 
     def start(
         self,
         topic,
-        n=3,
+        n=1,
         token=None,
         *,
         wait=False,
-        profile=None,
         focus=(),
         ratio="",
         materials=None,
         space="local",
     ):
-        options = self.options(profile, focus, ratio)
+        options = self.options(focus, ratio)
         topic = validate(topic, n)
         token = secrets.token_hex(16) if token is None else token
         inputs = materials or {"intro": "", "products": [], "images": []}
@@ -153,8 +144,7 @@ class Runtime:
         identity = {k: v for k, v in inputs.items() if k != "iteration"}
         if space != "local" or any(identity.values()):
             key = hashlib.sha256(pack([space, key, identity]).encode()).hexdigest()[:32]
-        if self.writer is None:
-            options["materials"] = inputs
+        options["materials"] = inputs
         with self.store.transaction():
             existing = self._check(token)
             if existing:
@@ -212,11 +202,11 @@ class Runtime:
             return result
 
     def finished(self, s, result):
-        return with_checks(result, s.get("previous", ()), intro=s.get("materials", {}).get("intro", ""))
+        return with_checks(result, intro=s.get("materials", {}).get("intro", ""))
 
-    def guide(self, topic, n, token, *, profile=None, focus=(), ratio=""):
+    def guide(self, topic, n, token, *, focus=(), ratio=""):
         """同一次点击或断线重发始终对应同一份分步稿，不启动自动写手。"""
-        options = self.options(profile, focus, ratio)
+        options = self.options(focus, ratio)
         topic = validate(topic, n)
         if not isinstance(token, str) or not re.fullmatch("[a-f0-9]{32}", token):
             raise ValueError("请提供有效的分步写作标识")
@@ -239,7 +229,7 @@ class Runtime:
 
     @staticmethod
     def revision(s):
-        return s["stage"] + ("-2" if s.get("revised") else "-1")
+        return s["stage"] + "-" + str(len(s.get("story", {}).get("steps", [])))
 
     def sheet(self, sid, *, revision=None, answers=None):
         if not isinstance(sid, str) or not re.fullmatch("[0-9a-f]{32}", sid):
@@ -278,12 +268,10 @@ class Runtime:
             for n in paths:
                 result = self.flow.feedback(f"{sid}-{n}", True if n == number else None)
                 changed = changed or result["changed"]
-            both = {family(v["post"]) for v in paths.values()} == {"稳", "奇"}
             return {
                 "ok": True,
                 "changed": changed,
                 "ratings": self.store.ratings(sid),
-                "preference": family(paths[number]["post"]) if number and both else "",
             }
 
     def dispatch(self, token, wait):
@@ -314,16 +302,7 @@ class Runtime:
 
             self.runner(self.flow, r, lambda tasks: self.auto_answer(job["sid"], tasks, check))
             with self.store.transaction():
-                stopped = self._job(token)["state"] == "stopping"
                 self._set(token, "done")
-                if self.on_done and not stopped:
-                    try:
-                        self.on_done(token)
-                    except Exception as exc:
-                        LOG.warning("推荐稿未自动出图 %s", type(exc).__name__)
-                        self._set(
-                            token, "done", "方案已完成。未能自动生图，请确认当前方案后选择一稿生图。"
-                        )
         except Cancelled:
             self._set(token, "stopped")
         except codex_client.ProviderError as exc:
@@ -352,9 +331,8 @@ class Runtime:
                 "created": job["created"],
                 "updated": job["updated"],
                 "error": job["error"],
-                "completed": self.stages.index(s["stage"]),
+                "completed": len(s["story"]["steps"]) if "story" in s else 0,
                 "read": s.get("read"),
-                "posts": [p["post"] for p in s["paths"]],
                 "network": self.assignments.trace(s, job["state"]),
                 "materials": s.get("materials", {}),
             }
@@ -380,7 +358,7 @@ class Runtime:
             "ready": ready,
             "active": len(self.active()) + self.illustrations.recover(),
             "guided": True,
-            "posts": len(n.posts),
+            "posts": len(STAGES) - 1,
             "items": len(n.items),
             "links": len(n.links),
         }

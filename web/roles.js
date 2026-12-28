@@ -15,18 +15,6 @@ import { renamePage } from './navigation.js'
 import { examplesFor } from './examples.js'
 
 const icons = ['search', 'spark', 'check', 'columns', 'grid', 'photo']
-const describe = {
-  intake: '提取已知事实和待确认事项',
-  sources: '查找案例与可借鉴的方法',
-  read: '识别需求，决定怎样分工',
-  blind: '只读画面，复述看懂的意思',
-  gate: '核验需求、事实与读者理解',
-  fix: '修正误读，尽量保留原意',
-  rank: '隐去作者，比较各稿的长处',
-  compose: '写成提示词，标明参考图用途',
-  paint: '按提示词和参考图出图',
-  proof: '对照成图，检查外观与文字',
-}
 const status = {
   running: '执行中',
   done: '已完成',
@@ -47,57 +35,33 @@ const names = {
   use: '用途',
   audience: '受众',
   message: '传达的信息',
-  hard: '设计难点',
-  plain: '直接说明',
-  fit: '岗位匹配',
-  post: '岗位',
-  score: '匹配分',
+  hard: '必须遵守',
+  agent: '所选 Agent',
   why: '依据',
-  ideas: '创意稿',
-  path: '方向',
-  ok: '成立',
-  item: '采用方法',
-  basis: '判断依据',
-  confirm: '发布前核对',
-  truth: '切入点',
-  picture: '画面',
-  line: '画面文案',
-  needs: '点名的岗位',
-  reason: '未采用原因',
-  evidence: '可见依据',
-  clear: '表达清晰',
-  rows: '逐稿核对',
-  no: '方向',
-  on_topic: '切题',
-  factual: '事实有据',
-  readable: '能读懂',
-  core: '原创意核心',
-  self_contained: '画面独立成立',
-  same_core: '核心保留',
-  principle_ok: '方法适用',
-  principle_why: '方法依据',
-  note: '修改说明',
-  slots: '制作决定',
-  design: '具体做法',
-  order: '优选顺序',
-  letter: '匿名稿号',
-  craft: '专业处理',
-  interest: '吸引力',
-  difference: '区别',
+  item: '采用的方法',
+  basis: '构思与本题的联系',
+  truth: '构思依据',
+  picture: '整体画面',
+  line: '上图文字',
+  design: '本步决定',
+  people: '需要人物动作',
+  setting: '需要场景道具',
+  graphic: '需要图形标注',
+  E1: '主体',
+  E2: '人物动作',
+  E3: '场景道具',
+  E4: '画面文案',
+  E5: '图形标注',
+  P1: '构图版式',
+  P2: '视角焦点',
+  P3: '光影',
+  P4: '色彩',
+  P5: '字体',
+  P6: '媒介质感',
   ratio: '画幅',
-  medium: '媒介',
-  layout: '构图与空间',
-  view: '视角与焦点',
-  setting: '场景与细节',
-  light: '光线、色彩与材质',
-  typography: '文字版式',
   avoid: '特别避免',
   references: '逐图用途',
-  additional: '附加文字',
-  kept: '保留的特点',
-  concerns: '值得复查',
-  copy: '图上文字',
-  next: '下一步建议',
+  copy: '用字要求',
   intake: '资料整理',
   images: '所选案例',
   sources: '案例',
@@ -114,7 +78,7 @@ function indexRoles(data) {
   return new Map(data.groups.flatMap((g, i) => g.roles.map((r) => [r.id, { ...r, group: g.name, section: i }])))
 }
 function stats(data) {
-  return `<div class="roster-stats"><span>${data.agents} 个智能体岗位</span><span>${data.programs} 个检索程序</span><span>${data.methods} 条在用方法</span></div>`
+  return `<div class="roster-stats"><span>${data.positions - data.programs} 个创作岗位</span><span>${data.agents} 个可选 Agent</span><span>${data.programs} 个检索程序</span><span>${data.methods} 条在用方法</span></div>`
 }
 function board(data, calls, small = false) {
   return `<div class="role-board ${small ? 'role-board-small' : ''}">${data.groups
@@ -126,9 +90,11 @@ function board(data, calls, small = false) {
         .map((r) => {
           const count = calls?.filter((c) => c.role === r.id).length
           return `<button class="role-cell" type="button" data-act="role-design" data-key="${r.id}">
-          <span><b>${e(r.name)}</b>${r.layer ? `<small>${r.id}</small>` : ''}${icon('right', 14)}</span>
-          <span>${e(describe[r.id] || r.job)}</span>
-          ${calls ? `<span class="role-count${count ? ' called' : ''}">${count ? '本次 ' + count + ' 条记录' : '本次未记录'}</span>` : r.count ? `<small>${r.count} 条方法</small>` : ''}
+          <span><b>${e(r.name)}</b>${/^[EP]\d$/.test(r.id) ? `<small>${e(r.id)}</small>` : ''}${icon('right', 14)}</span>
+          <span>${e(r.owns)}</span>
+          <small>${r.kind === 'program' ? '站内检索程序' : r.agents.length + ' 个 Agent'}${r.count ? ' · ' + r.count + ' 种方法' : ''}</small>
+          ${r.id === 'concept' ? `<span class="concept-options">${r.agents.map((a) => `<em>${e(a.name)}</em>`).join('')}</span>` : ''}
+          ${calls ? `<span class="role-count${count ? ' called' : ''}">${count ? '本次 ' + count + ' 条记录' : '本次未执行'}</span>` : ''}
         </button>`
         })
         .join('')}</div>
@@ -147,11 +113,11 @@ export async function rosterPage() {
     const sample = examplesFor(state.info)[0]
     main.innerHTML = `<div class="roster-page">
       <div class="roster-top">
-        <div><h1>岗位总览</h1><p>从接收资料到成图校对，按题目分工。点开岗位查看提示词、工具和设计方法。</p>${stats(data)}</div>
+        <div><h1>岗位总览</h1><p>每个岗位解决一个问题。点开岗位，查看不同 Agent 的做法、提示词和工具。</p>${stats(data)}</div>
         <div class="roster-jump">${sample ? `<a class="btn plain" href="${sample.hash}">看一次实际分工</a>` : ''}
           <a class="btn accent" href="#create">开始创作 ${icon('next', 16)}</a></div>
       </div>${board(data)}
-      <p class="roster-note">创意、元素和表现三层共有 16 个专业岗位。只需查阅或操作的题目可直接走图形标注和构图版式，省去创意发散。</p>
+      <p class="roster-note">第一阶段依次判断每个岗位，每个需要参与的岗位只派一名 Agent。交付提示词和素材后停止，第二阶段按需生图。</p>
     </div>`
   } catch (err) {
     if (page === id && state.view === 'roles')
@@ -210,11 +176,9 @@ function version(s, call) {
   return list.length > 1 && i >= 0 ? '第 ' + (i + 1) + ' 版' : ''
 }
 function tag(s, call) {
-  const path = call.path
-    ? '方向 ' + call.path
-    : call.mapping?.directions?.length
-      ? '方向 ' + call.mapping.directions.join('、')
-      : ''
+  const path = call.mapping?.step
+    ? '第 ' + call.mapping.step + ' 步'
+    : call.mapping?.selection?.agent?.name || ''
   return [
     path,
     version(s, call),
@@ -235,7 +199,7 @@ function badge(c) {
 function ledger(s) {
   if (!s.calls.length) return `<p class="team-note">还没有可查看的执行记录。旧版方案仅保留当时归档的资料。</p>`
   const participants = new Set(s.calls.filter((c) => c.role !== 'sources').map((c) => c.role))
-  return `<p class="team-note">本次涉及 ${participants.size} 个智能体岗位。并行交付、修正和校对分别列出。完整记录含原文与收发的图片，解压后打开 index.html 查看。</p>
+  return `<p class="team-note">本次涉及 ${participants.size} 个智能体岗位，按实际调用顺序列出。完整记录含原文与收发的图片，解压后打开 index.html 查看。</p>
     <div class="run-list">${s.calls
       .map(
         (c, i) => `<button type="button" data-act="role-log" data-key="${i}">
@@ -257,7 +221,13 @@ export async function openTeam(m, view = 'all', key = '', path = m.selected, art
         : api('traces', { id: m.record.id, source: m.job?.token || '' }),
     ])
     if (!live(s, node)) return
-    Object.assign(s, { data, roles: indexRoles(data), calls: records.calls, images: records.images })
+    Object.assign(s, {
+      data,
+      roles: indexRoles(data),
+      calls: records.calls,
+      images: records.images,
+      story: records.story,
+    })
     if (!key) return overview(s, view === 'logs')
     return select(s, key, view)
   } catch (err) {
@@ -276,7 +246,16 @@ function preferred(s, key) {
 }
 
 async function select(s, key, tab = 'design', call = preferred(s, key)) {
-  if (!s.roles.has(key)) return toast('岗位尚未登记')
+  if (!s.roles.has(key)) {
+    if (!call) return toast('岗位尚未登记')
+    s.roles.set(key, {
+      id: key,
+      name: call.title,
+      group: '历史记录',
+      section: 0,
+      owns: '这里保留当时的完整记录。',
+    })
+  }
   const node = waiting(s, s.roles.get(key).name)
   s.key = key
   s.call = call
@@ -300,16 +279,16 @@ function attribute(name, value) {
 }
 
 function roleName(s, id) {
-  return id === 'X' ? '直接说明' : s.roles.get(id)?.name
+  return s.roles.get(id)?.name
 }
 function skills(design) {
   if (!design.cards.length) return ''
   const usage =
-    design.role.layer === '创意' && design.role.id !== 'D2'
-      ? '创意提案时只提供候选方法的原理和提问。'
-      : '派工时提供候选方法的原理、提问、做法、适用条件和最多两个例子。'
+    design.role.id === 'concept'
+      ? '选择构思 Agent 后，从相应类别提供至多四张方法卡。'
+      : '专项 Agent 只使用自己的方法卡，通用做法直接依据原始要求。'
   return `<h3>岗位方法 <small>${design.cards.length} 条</small></h3>
-    <p class="team-note">${usage}实际传入哪些方法见本次输入，最终取舍见输出的「采用方法」字段。</p>
+    <p class="team-note">${usage}实际用到的方法可在执行记录中核对。</p>
     <div class="role-cards">${design.cards
       .map(
         (
@@ -328,7 +307,11 @@ function taskTemplate(design, i) {
   const fields = schema ? Object.keys(schema.properties) : []
   const policy = sample.policy
   const tools = policy.tools.join('、') || '无'
-  return `<h3>工具与技能</h3>
+  return `<h3>${role.kind === 'program' ? '检索方式' : '本岗 Agent'} <small>${design.variants.length}</small></h3>
+    ${design.variants.length > 1 ? `<div class="role-modes">${design.variants.map((v, n) => pill(v.label, 'mode', n === i, n)).join('')}</div>` : ''}
+    <div class="agent-method"><b>${e(sample.label)} · ${e(sample.id)}</b>
+    ${attribute('适用情形', sample.when)}${attribute('执行方法', sample.how)}</div>
+    <h3>工具与技能</h3>
     ${attribute('可用工具', role.kind === 'program' ? '站内案例检索与方法匹配 · ' + tools : tools)}
     ${attribute('外部 Skills', policy.skills.join('、') || '未挂载')}
     ${role.kind === 'program' ? '' : attribute('运行方式', '独立临时会话，使用已登录的 Codex 客户端。关闭命令执行、联网搜索、MCP 与插件。') + requestSummary(policy, state.info.model)}
@@ -337,8 +320,7 @@ function taskTemplate(design, i) {
         ? nativeBlock({ input: sample.request, output: sample.output }, '程序输入与输出')
         : `
     <h3>提示词与交付格式</h3>
-    <p class="team-note">由当前派工代码生成。〈 〉里的内容、示例画幅和候选方法会按任务替换。${role.id === 'proof' ? '最后一张附件为待核对的成图。' : ''}</p>
-    ${design.variants.length > 1 ? `<div class="role-modes">${design.variants.map((v, n) => pill(v.label, 'mode', n === i, n)).join('')}</div>` : ''}
+    <p class="team-note">由当前派工代码生成。〈 〉里的内容、示例画幅和候选方法会按任务替换。</p>
     ${requestText(native)}
     ${sample.repair ? `<div class="request-words"><h4>重交时追加</h4><p>${e(sample.repair.trim())}</p></div>` : ''}
     ${fields.length ? `<div class="contract-fields">${fields.map((k) => `<span>${e(names[k] || k)} <code>${e(k)}</code></span>`).join('')}</div>` : ''}
@@ -350,6 +332,11 @@ function taskTemplate(design, i) {
 function blueprint(s) {
   const design = s.design,
     r = design.role
+  const picked = s.call?.mapping?.selection?.agent?.id || s.m?.job?.network.story?.assigned?.[r.id]?.agent?.id
+  const mode = Math.max(
+    0,
+    design.variants.findIndex((v) => v.id === picked),
+  )
   return `<div class="role-design"><div class="role-flow">
       <div><b>接收</b><p>${e(r.input)}</p></div>${icon('next', 18)}
       <div><b>交付</b><p>${e(r.output)}</p></div>
@@ -357,29 +344,28 @@ function blueprint(s) {
       ${attribute('何时参与', r.route)}${attribute('如何判断', r.how)}${attribute('切入方式', r.seat)}
       <div class="design-actions"><button type="button" class="text-link" data-act="copy-link" data-key="roles/${r.id}">${icon('link', 15)}复制岗位链接</button>
         <button type="button" class="subtle" data-act="role-download">${icon('download', 15)}下载岗位设计</button></div>
-      <div id="role-template">${taskTemplate(design, 0)}</div>
+      <div id="role-template">${taskTemplate(design, mode)}</div>
       ${skills(design)}
-      ${
-        design.links.length
-          ? `<details class="expander"><summary>关联的专业岗位 · ${design.links.length} ${icon('down', 15)}</summary>
-        <p class="team-note">连线只提供历史配合信息。没有被点名的岗位不会因此自动参加。</p>
-        <ul class="role-links">${design.links.map((pair) => `<li>${e(roleName(s, pair.from) || pair.from)} → ${e(roleName(s, pair.to) || pair.to)} <small>样本 ${pair.prior}</small></li>`).join('')}</ul></details>`
-          : ''
-      }
     </div>`
 }
 
-function readable(s, data, field = '') {
+function outputName(s, key, id, container) {
+  if (key === 'post') return roleName(s, id)
+  if (key === 'item') return s.call.methods.find((m) => m.id === id)?.name
+  if (key === 'copy') return { none: '不另加文字', literal: '逐字保留指定原文', write: '可以拟写文案' }[id]
+  if (key === 'agent') {
+    if (id === 'skip') return '不启用'
+    const position = s.call.role === 'read' ? 'concept' : container
+    const assigned = s.story?.assigned?.[position]
+    if (assigned?.by === s.call.role) return assigned.options?.find((a) => a.id === id)?.name
+  }
+}
+function readable(s, data, field = '', container = '') {
   if (data == null || data === '') return '<span class="unfilled">空</span>'
   if (typeof data === 'boolean') return data ? '是' : '否'
   if (typeof data !== 'object') {
     // 方法名来自该次执行快照，避免用新版方法替换旧记录。
-    const label =
-      field === 'post'
-        ? roleName(s, data)
-        : field === 'item'
-          ? s.call.methods.find((m) => m.id === data)?.name
-          : ''
+    const label = outputName(s, field, data, container)
     return label ? `${e(label)} <small>${e(data)}</small>` : e(data)
   }
   if (!Object.keys(data).length) return '<span class="unfilled">无</span>'
@@ -389,21 +375,17 @@ function readable(s, data, field = '') {
   return `<dl class="read-fields${field ? ' sub' : ''}">${Object.entries(data)
     .map(
       ([k, v]) =>
-        `<div><dt>${e(names[k] || k)}${names[k] ? `<small>${e(k)}</small>` : ''}</dt><dd>${readable(s, v, k)}</dd></div>`,
+        `<div><dt>${e(names[k] || k)}${names[k] ? `<small>${e(k)}</small>` : ''}</dt><dd>${readable(s, v, k, field)}</dd></div>`,
     )
     .join('')}</dl>`
 }
 function binding(call) {
-  const { letters, directions } = call.mapping || {}
-  if (letters)
-    return attribute(
-      '匿名稿对应',
-      Object.entries(letters)
-        .map(([key, no]) => key + ' → 方向 ' + no)
-        .join('　'),
-    )
-  if (directions?.length) return attribute('核对方向', directions.join('、'))
-  return ''
+  const selection = call.mapping?.selection
+  if (!selection) return ''
+  return (
+    attribute(call.kind === 'program' ? '检索方式' : '执行 Agent', selection.agent?.name) +
+    attribute('选择依据', selection.why)
+  )
 }
 function result(s) {
   const { call } = s
@@ -425,6 +407,31 @@ function result(s) {
   return readable(s, call.response)
 }
 
+// 从本次真实请求中提取画面稿。历史记录和其他输入继续原样可读。
+function inputText(s) {
+  const call = s.call
+  const text = call.request['turn/start'].input[0].text
+  const raw = `<div class="sent-text">${e(text)}</div>`
+  if (!call.mapping?.step || call.role === 'intake') return raw
+  let input
+  try {
+    input = JSON.parse(text.split('\n', 1)[0])
+  } catch {
+    return raw
+  }
+  const frame = input?.['画面稿']
+  if (!frame || typeof frame !== 'object' || Array.isArray(frame)) return raw
+  const current = frame['整体画面'] || frame['核心信息'] || frame['要表现的对象'] || frame['原始需求']
+  const next = Object.keys(frame).length
+  const extra = Object.fromEntries(
+    Object.entries(input).filter(([name, val]) => name !== '画面稿' && val !== '' && val !== 0),
+  )
+  return `<div class="received-scene"><h4>上一步交来的画面稿</h4><p>${e(current)}</p></div>
+    <details class="expander received-fields"><summary>当时的画面结构 · ${next} 项 ${icon('down', 15)}</summary>${readable(s, frame)}</details>
+    ${Object.keys(extra).length ? `<details class="expander"><summary>原始资料与要求 ${icon('down', 15)}</summary>${readable(s, extra)}</details>` : ''}
+    <details class="expander received-request"><summary>完整输入原文 ${icon('down', 15)}</summary>${raw}</details>`
+}
+
 function runContent(s) {
   const c = s.call
   const methodNames = c.methods.map((k) => k.id + ' ' + k.name).join('、')
@@ -444,7 +451,7 @@ function runContent(s) {
       c.kind === 'legacy'
         ? '<p class="team-note">这次执行早于完整归档功能，无法还原当时的全部请求。保留的交付如下。</p>'
         : client
-          ? `<div class="sent-text">${e(c.request['turn/start'].input[0].text)}</div>
+          ? `${inputText(s)}
         <details class="expander"><summary>本次岗位指令与输出格式 ${icon('down', 15)}</summary>
           <div class="request-words"><h4>通用指令</h4><p>${e(c.request['thread/start'].baseInstructions)}</p>
            <h4>岗位提示词</h4><p>${e(c.request['thread/start'].developerInstructions)}</p></div>
@@ -507,7 +514,7 @@ function display(s) {
     `${titleBar(role.name, s.m ? s.origin : '')}
     <div class="team-contents layer-${role.section}">
       <div class="team-head"><div class="role-symbol">${icon(icons[role.section], 25)}</div>
-        <div><span>${e(role.group)} / ${e(role.job)}${role.layer ? '　·　' + role.id : ''}</span><p>${e(role.owns)}</p></div>
+        <div><span>${e(role.group)} / ${e(role.name)}</span><p>${e(role.owns)}</p></div>
       </div>
       ${tabs}
       ${!s.call && s.m ? '<p class="team-note">本次没有该岗位的执行记录。以下为当前岗位设计。</p>' : ''}
@@ -594,7 +601,7 @@ export function roleAction(btn) {
   }
   if (act === 'role-export') {
     const one = key === 'one'
-    const data = one ? s.call : { version: 1, calls: s.calls, images: s.images }
+    const data = one ? s.call : { version: 1, calls: s.calls, images: s.images, story: s.story }
     asFile(
       new Blob([pretty(data)], { type: 'application/json;charset=utf-8' }),
       one ? 'role-' + s.key + '.json' : 'project-records.json',

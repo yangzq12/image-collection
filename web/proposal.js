@@ -21,14 +21,14 @@ export function productionSlots(idea) {
 const paragraph = (title, value) =>
   value?.trim() ? `<section><h3>${e(title)}</h3><p>${e(value)}</p></section>` : ''
 
-function proposal({ art, record, job, selected }, idea) {
+function proposal({ art, record, job }, idea) {
   const hand = art?.manual || record
   const creative = idea?.['创意']
   const subject = job?.network.intake?.subject || ''
   const title = creative ? creative['主要的一句字'] : hand.line
   const caption = title || subject || (job ? '画面构想' : '手稿提案')
-  const direction = job ? '方向 ' + selected : '手稿'
-  const dimensions = art?.ready ? art.width + ' × ' + art.height : job?.ratio || hand.ratio
+  const direction = job ? '画面方案' : '手稿'
+  const dimensions = art?.ready ? art.width + ' × ' + art.height : idea?.制图?.ratio || job?.ratio || hand.ratio
   const notes = idea ? idea['发布前核对'] : hand.confirm
   const method = creative?.['知识编号'] && creative['用的知识']
   const details = idea
@@ -37,7 +37,6 @@ function proposal({ art, record, job, selected }, idea) {
         .map((item) => paragraph(item['岗位'], item['决定']))
         .join('')
     : paragraph('构图与表现', hand.design)
-  const pick = job?.network.order.find((entry) => entry.no === selected)
   const image = art?.ready ? `<figure><img alt="${e(art.parent ? '修改后的设计图' : '设计图')}"></figure>` : ''
   return `<article class="proposal-paper">
     <header><b>图片提案</b><span>${e(direction)}${art?.parent ? ' · 修改稿' : ''}${dimensions ? '　/　' + e(dimensions) : ''}</span></header>
@@ -48,7 +47,6 @@ function proposal({ art, record, job, selected }, idea) {
         <h2>${typesetCopy(caption)}</h2>
         ${paragraph('创意切入点', creative?.['靠的真相'])}
         ${paragraph('画面构想', creative ? creative['画面'] : hand.picture)}
-        ${paragraph('画面看点', pick?.interest)}
       </div>
     </div>
     ${details ? `<div class="paper-notes"><h2>制作要点</h2>${details}</div>` : ''}
@@ -104,7 +102,7 @@ export async function previewProposal(model, idea) {
   const token = model.art?.ready && model.art.token
   show(
     `<div class="dialog-bar"><h2 id="panel-name">提案预览</h2>${panelClose}</div>
-    <div class="proposal-notice">仅导出下方内容，不附素材照、原始介绍和其他方向。请先核对图中文字与产品细节。</div>
+    <div class="proposal-notice">提案只包含下方内容。需要提示词和附件时，请回到方案页下载输入包。</div>
     ${proposal(model, idea)}
     <div class="proposal-tools">
       <span role="status">${token ? '正在载入成图…' : ''}</span>
