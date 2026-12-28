@@ -1,5 +1,6 @@
 """把一次自动委托分给独立的岗位。分步手填仍沿用同一套选岗和验收规则。"""
 
+import finishing
 from flow import Flow, L, S, T, brief, evidence, task
 from quality import added_claims, compact
 from reference_search import references
@@ -42,6 +43,7 @@ TITLES = {
     "核对": "事实与表达核对",
     "修改": "画面编辑",
     "优选": "方案评选",
+    "统稿": "制图统稿",
     "信息": "图形标注",
 }
 
@@ -118,6 +120,8 @@ class TeamFlow(Flow):
         stage = s["stage"]
         if stage == "资料":
             return [intake(s)]
+        if stage == "统稿":
+            return [finishing.assign(s, p, self.net.posts) for p in s["paths"]]
         if stage == "创意":
             tasks = []
             for path in s["paths"]:
@@ -179,6 +183,18 @@ class TeamFlow(Flow):
                 return errors
             s.update(intake=separate_facts(data, data["unknown"]), stage="审题")
             return []
+        if stage == "统稿":
+            errors = []
+            for p in s["paths"]:
+                key = f"compose-{p['no']}"
+                reply = answers[key]
+                if error := finishing.validate(s, p, reply):
+                    errors.append(key + " " + error)
+                else:
+                    p["composition"] = reply
+            if not errors:
+                s["stage"] = "完成"
+            return errors
         # 各岗独立交付，由程序按原先派工的编号归并。岗位无权更改分工。
         if stage == "审题":
             answers = {**answers, "read": separate_facts(answers["read"], s["intake"]["unknown"])}
@@ -196,6 +212,17 @@ class TeamFlow(Flow):
                 result.setdefault(key.rsplit("-", 1)[0], {"slots": []})["slots"].extend(value["slots"])
             answers = result
         errors = super()._apply(s, answers)
+        if not errors and stage == "优选" and s["paths"]:
+            s["stage"] = "统稿"
         if not errors and stage == "审题":
             s["assigned"] = [{k: p[k] for k in ("no", "post", "why", "items")} for p in s["paths"]]
         return errors
+
+    def result(self, s):
+        ideas = super().result(s)
+        for path, idea in zip(s["paths"], ideas, strict=True):
+            if reply := path.get("composition"):
+                sheet = finishing.finish(s, idea, reply)
+                idea["制图"] = sheet
+                idea["制作说明"] = finishing.render(sheet)
+        return ideas

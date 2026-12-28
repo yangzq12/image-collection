@@ -6,12 +6,15 @@ import secrets
 import time
 from copy import copy
 
+import handoff
 import materials
+import recording
 from catalog import clean, integer, strings
 from quality import production_slots
 from revision import RATIOS, proof
 from runtime import ACTIVE, Busy
 from storage import pack
+from worklog import writing_records
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects(
@@ -665,49 +668,127 @@ class Studio:
                 }
             )
 
+    def _draft(self, body, *, paint):
+        """先核验所属项目和方向，历史稿按当时的素材准备；真正生图还要核对当前版本。"""
+        source = identifier(body["source"]) if body.get("source") else ""
+        number = integer(body.get("number", 0), 0, 3)
+        if bool(number) != bool(source):
+            raise ValueError("请从已交付的方向中选择一稿，或用当前手稿生图")
+        current = (
+            self._check(body, allow_archive=not paint)
+            if paint or not source
+            else self._get(body.get("id"))
+        )
+        if source:
+            run = self._run(current["id"], source)
+            if run["state"] != "done":
+                raise Busy("请等待方案交付后再生图")
+            if paint:
+                self._check_brief(current, run)
+            record = json.loads(run["original"])
+            result = self.rt.step(run["sid"])
+            idea = next((i for i in result["ideas"] if i["编号"] == f"{run['sid']}-{number}"), None)
+            if not idea:
+                raise ValueError("请选择一个已交付的方向")
+            sheet = idea.get("制图")
+            spec = {
+                "instructions": idea["制作说明"],
+                "sheet": sheet,
+                "ratio": sheet["ratio"] if sheet else record["ratio"],
+            }
+            cases = self.db.session(run["sid"]).get("sources", [])
+        else:
+            record = current
+            if not record["picture"]:
+                raise ValueError("请先写下主画面，或从创作结果选择一稿")
+            text = proof(
+                record["topic"], as_idea(record), record["ratio"], record["line"], intro=record["intro"]
+            )["prompt"]
+            spec = {
+                "instructions": text,
+                "ratio": record["ratio"],
+                "manual": {k: record[k] for k in ("topic", "picture", "line", "design", "confirm")},
+            }
+            cases = []
+        spec["products"] = record.get("products", [])
+        spec["note"] = clean(body.get("note", ""), 600)
+        options = list(dict.fromkeys([*record["images"], *(i["id"] for i in cases)]))
+        return current, source, number, spec, options
+
+    def _prepare(self, body, *, paint=False):
+        art = self.rt.illustrations
+        parent = identifier(body["parent"]) if body.get("parent") else ""
+        record, source, number, spec, keys = self._draft(body, paint=paint)
+        self.library.refresh()
+        options = [
+            {"id": key, "title": self.library.rows[key]["title"]}
+            for key in keys
+            if key in self.library.rows
+        ]
+        guides, extras = handoff.selected(self.library, body.get("guides", []), options)
+        spec["guides"] = guides
+        uses = (spec.get("sheet") or {}).get("references", [])
+        refs = [*recording.products(spec["products"], uses), *guides]
+        files = [materials.image(self.db, self.space, k) for k in spec["products"]] + extras
+        if parent:
+            art.require_parent(parent, self.space, record["id"], source, number, spec)
+            refs.append(recording.artwork(parent))
+            files.append(art.view(parent, self.space))
+        spec["prepared"] = handoff.compose(spec, refs, files)
+        handoff.ensure(spec["prepared"], files, body.get("digest"))
+        return record, source, number, spec, options, files, extras, parent
+
+    def _art_input(self, body):
+        token = identifier(body["art"])
+        art = self.rt.illustrations
+        row = art._find(token, self.space, "a.project,a.spec,a.parent")
+        if row["project"] != identifier(body.get("id")):
+            raise KeyError("这张图不属于本方案")
+        spec = json.loads(row["spec"])
+        if not spec.get("prepared"):
+            raise KeyError("此历史成图未归档完整的生图请求，仍可查看原始制图说明。")
+        files = art.inputs(token, self.space, spec, row["parent"])
+        packet = spec["prepared"]
+        handoff.ensure(packet, files, body.get("digest"))
+        return packet, [], files
+
+    def render_input(self, body, *, download=False):
+        if body.get("art"):
+            packet, options, files = self._art_input(body)
+        else:
+            _, _, _, spec, options, files, _, _ = self._prepare(body)
+            packet = spec["prepared"]
+        if download:
+            return handoff.archive(packet, files)
+        return {**packet, "available": options, "uses": {k: v[0] for k, v in handoff.USES.items()}}
+
+    def render_files(self, body):
+        return self.render_input(body, download=True)
+
+    def traces(self, body):
+        project = self._get(body.get("id"))
+        source = identifier(body["source"]) if body.get("source") else ""
+        calls = []
+        if source:
+            run = self._run(project["id"], source)
+            calls = writing_records(self.db, run["sid"], active=run["state"] in ACTIVE)
+        images = self.db.rows(
+            "SELECT token,state,number FROM illustrations WHERE project=? AND source=? ORDER BY rowid",
+            (project["id"], source),
+        )
+        for row in images:
+            entries = recording.records(self.db, "art", row["token"], active=row["state"] in ACTIVE)
+            for entry in entries:
+                calls.append({**entry, "art": row["token"]})
+        return {"version": recording.APP_VERSION, "calls": calls, "images": [dict(r) for r in images]}
+
     def paint(self, body):
-        """生图输入只能来自当前版本的手稿或同方案已交付的一条路线。"""
         if body.get("confirmed") is not True:
             raise ValueError("请确认使用 Codex 生成图片")
         token = identifier(body.get("token"))
-        source = identifier(body["source"]) if body.get("source") else ""
-        parent = identifier(body["parent"]) if body.get("parent") else ""
-        number = integer(body.get("number", 0), 0, 3)
-        note = clean(body.get("note", ""), 600)
-        if bool(number) != bool(source):
-            raise ValueError("请从已交付的方向中选择一稿，或用当前手稿生图")
+        record, source, number, spec, _, _, extras, parent = self._prepare(body, paint=True)
         with self.db.transaction():
-            record = self._check(body)
-            if source:
-                run = self._run(record["id"], source)
-                if run["state"] != "done":
-                    raise Busy("请等待方案交付后再生图")
-                self._check_brief(record, run)
-                result = self.rt.step(run["sid"])
-                idea = next((i for i in result["ideas"] if i["编号"] == f"{run['sid']}-{number}"), None)
-                if not idea:
-                    raise ValueError("请选择一个已交付的方向")
-                instructions = idea["制作说明"]
-            else:
-                if not record["picture"]:
-                    raise ValueError("请先写下主画面，或从创作结果选择一稿")
-                instructions = proof(
-                    record["topic"],
-                    as_idea(record),
-                    record["ratio"],
-                    record["line"],
-                    intro=record["intro"],
-                )["prompt"]
-            spec = {
-                "instructions": instructions,
-                "ratio": record["ratio"],
-                "products": record["products"],
-                "note": note,
-            }
-            if not source:
-                spec["manual"] = {
-                    k: record[k] for k in ("topic", "picture", "line", "design", "confirm")
-                }
+            self._check(body)
             return self.rt.illustrations.start(
                 record,
                 self.space,
@@ -717,6 +798,7 @@ class Studio:
                 spec,
                 parent=parent,
                 previous=body.get("previous"),
+                guides=extras,
             )
 
     def painting(self, body):

@@ -1,5 +1,6 @@
 """真实分工、校验和事务，Codex 只用手写交付样本替代。"""
 
+import hashlib
 import json
 import logging
 import os
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+import zipfile
 from collections import Counter
 from io import BytesIO
 from pathlib import Path
@@ -20,6 +22,9 @@ from starlette.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 sys.path.insert(0, str(Path(__file__).parent))
 import codex_client
+import handoff
+import jsonschema
+import recording
 from catalog import Catalog
 from platform_server import create_app
 from runtime import ACTIVE, Runtime
@@ -44,6 +49,21 @@ def example(task, *, needs=("E1", "E3", "P1"), plain=False):
             "unknown": ["领取时间"],
             "search": ["钥匙", "认领"],
         }
+    if task["stage"] == "统稿":
+        n = int(task["input"].split("本稿原始附件数量　")[1].splitlines()[0])
+        return dict(
+            ratio=task["schema"]["properties"]["ratio"]["enum"][0],
+            **({"additional": []} if "additional" in task["schema"]["properties"] else {}),
+            medium="静物摄影海报。",
+            subject="一把铜色钥匙，表面能见到磨损的痕迹。",
+            layout="钥匙偏右，左侧留出文字区。",
+            view="从桌面上方俯拍，焦点落在齿口。",
+            setting="浅色桌面，背景干净。",
+            light="左侧柔光，金属边缘明亮。",
+            typography="文案左对齐，用深色粗体字。",
+            avoid="不要画多余的钥匙。",
+            references=["根据图中可见外观还原轮廓。"] * n,
+        )
     if task["stage"] == "创意":
         return fixture([{**task, "id": "idea"}], needs=needs)["idea"]
     return fixture([task], plain=plain)[key]
@@ -277,12 +297,22 @@ class CreativeSpace(unittest.TestCase):
         self.assertEqual(
             Counter(t["stage"] for t, _, _ in self.calls),
             Counter(
-                {"资料": 1, "审题": 1, "创意": 2, "盲读": 2, "核对": 1, "元素": 4, "表现": 2, "优选": 1}
+                {
+                    "资料": 1,
+                    "审题": 1,
+                    "创意": 2,
+                    "盲读": 2,
+                    "核对": 1,
+                    "元素": 4,
+                    "表现": 2,
+                    "优选": 1,
+                    "统稿": 2,
+                }
             ),
         )
         for t, role, photos in self.calls:
             self.assertTrue(role)
-            self.assertEqual(len(photos), int(t["stage"] == "资料"))
+            self.assertEqual(len(photos), int(t["stage"] in ("资料", "统稿")))
             if t["stage"] == "盲读":
                 self.assertEqual(set(json.loads(t["input"])), {"画面", "图上文字"})
                 for private in (PHOTO, TOPIC, p["intro"], "3:4", pic):
@@ -813,7 +843,286 @@ class CreativeSpace(unittest.TestCase):
         self.assertTrue(job["read"]["plain"])
         self.assertEqual(
             [t["stage"] for t, _, _ in self.calls],
-            ["资料", "审题", "信息", "盲读", "核对", "表现", "优选"],
+            ["资料", "审题", "信息", "盲读", "核对", "表现", "优选", "统稿"],
         )
         self.assertEqual([t["post"] for t, _, _ in self.calls if "post" in t], ["E5", "P1"])
         self.draw.assert_not_called()
+
+    def test_complete_roster_matches_task_generator(self):
+        info = self.a.get("/api/roles").json()
+        self.assertEqual((info["agents"], info["programs"], info["links"]), (25, 1, 81))
+        roles = {r["id"]: r for group in info["groups"] for r in group["roles"]}
+        self.assertEqual(len(roles), 26)
+        for key, role in roles.items():
+            with self.subTest(role=key):
+                design = self.a.get("/api/role/" + key).json()
+                self.assertEqual(design["role"], role)
+                self.assertEqual(
+                    len([c for c in design["cards"] if c["status"] == "在用"]), role["count"]
+                )
+                self.assertNotIn(PHOTO, pack(design))
+                self.assertTrue(design["variants"])
+                for example in design["variants"]:
+                    if key == "sources":
+                        self.assertIn("references", example["policy"]["tools"])
+                        continue
+                    self.assertEqual(example["policy"]["skills"], [])
+                    req = example["request"]
+                    session = req["thread/start"]
+                    self.assertEqual(session["modelProvider"], "openai")
+                    self.assertTrue(session["ephemeral"])
+                    self.assertNotIn("cwd", session)
+                    if key == "paint":
+                        self.assertEqual(example["policy"]["tools"], ["image_generation"])
+                        self.assertNotIn("outputSchema", req["turn/start"])
+                    else:
+                        self.assertTrue(
+                            session["developerInstructions"].startswith("本次岗位　" + role["name"])
+                        )
+                        self.assertEqual(example["policy"]["tools"], [])
+                        jsonschema.Draft202012Validator.check_schema(req["turn/start"]["outputSchema"])
+        self.assertEqual(self.a.get("/api/role/unknown").status_code, 404)
+        self.assertEqual(self.calls, [])
+        self.draw.assert_not_called()
+
+    def test_dispatches_match_each_actual_role_and_its_original_inputs(self):
+        plan = self.plan()
+        req = self.request(plan)
+        self.post("generate", req)
+        job = self.wait(req)
+        self.assertEqual(job["state"], "done")
+        query = {"id": plan["id"], "source": req["token"]}
+        self.post("traces", query, 404, self.b)
+        self.post("traces", {**query, "id": self.plan()["id"]}, 404)
+        receipt = self.post("traces", query)
+        calls = receipt["calls"]
+        self.assertEqual(len(calls), len(self.calls) + 1)
+        self.assertEqual(calls[1]["role"], "sources")
+        self.assertEqual(calls[1]["response"]["sources"], job["network"]["sources"])
+        for task, title, photos in self.calls:
+            call = next(r for r in calls if r["task"] == task["id"])
+            self.assertEqual(call["title"], title)
+            self.assertEqual(
+                call["request"],
+                codex_client.request_fields(
+                    title, task["rules"], task["input"], task["schema"], len(photos)
+                ),
+            )
+            self.assertEqual(call["response"], example(task))
+            self.assertEqual(
+                [f["sha256"] for f in call["images"]], [recording.digest(p) for p in photos]
+            )
+            self.assertEqual(call["state"], "done")
+            self.assertNotIn("threadId", pack(call))
+            self.assertNotIn("/home/", pack(call))
+            self.assertEqual(call["digest"], recording.fingerprint(call["request"], call["images"]))
+        rank = next(c for c in calls if c["role"] == "rank")
+        self.assertEqual(set(rank["mapping"]["letters"].values()), {1, 2})
+        self.assertEqual(
+            [rank["mapping"]["letters"][r["letter"]] for r in rank["response"]["order"]],
+            [r["no"] for r in job["network"]["order"]],
+        )
+        # 老任务没有覆盖率的数据，不可用现在的模板推算。
+        self.rt.store.rows("DELETE FROM dispatches WHERE owner=? AND task='intake'", (job["session"],))
+        legacy = self.post("traces", query)["calls"][0]
+        self.assertEqual(legacy["kind"], "legacy")
+        self.assertIsNone(legacy["request"])
+        self.assertEqual(legacy["response"], calls[0]["response"])
+
+    def check_file_pack(self, body, packet):
+        response = self.a.post(
+            "/api/render-files", headers=API_HEADERS, json={**body, "digest": packet["digest"]}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response.headers["cache-control"])
+        self.assertIn("application/zip", response.headers["content-type"])
+        with zipfile.ZipFile(BytesIO(response.content)) as z:
+            self.assertIsNone(z.testzip())
+            manifest = json.loads(z.read("request.json"))
+            self.assertEqual(z.read("prompt.txt").decode(), handoff.prompt(packet))
+            self.assertEqual(manifest["request"], packet["request"])
+            self.assertEqual(len(z.namelist()), len(packet["images"]) + 2)
+            self.assertNotIn(body["id"], pack(manifest))
+            result = []
+            for item in manifest["images"]:
+                self.assertNotIn("key", item)
+                path = item["file"]
+                self.assertEqual(manifest["request"]["turn/start"]["input"][item["index"]]["path"], path)
+                result.append(z.read(path))
+                self.assertEqual(hashlib.sha256(result[-1]).hexdigest(), item["sha256"])
+            return result
+
+    def test_same_multimodal_input_for_preview_file_client_and_revisions(self):
+        keys = [self.upload(raw=sample(num)) for num in (33, 66, 99)]
+        plan = self.plan(products=keys)
+        req = self.request(plan, n=1)
+        self.post("generate", req)
+        result = self.wait(req)
+        self.assertEqual(result["state"], "done")
+        body = self.request(plan, source=req["token"], number=1, note="瓶盖保留橘色")
+        p = self.post("render-input", body)
+        self.draw.assert_not_called()
+        idea = result["result"]["ideas"][0]
+        self.assertEqual([x["key"] for x in p["images"]], keys)
+        self.assertEqual(p["ratio"], plan["ratio"])
+        self.assertIn(idea["制作说明"], handoff.prompt(p))
+        self.assertIn(body["note"], handoff.prompt(p))
+        self.assertEqual(
+            handoff.prompt(p), "\n\n".join("【" + r["title"] + "】\n" + r["text"] for r in p["sections"])
+        )
+        photos = self.check_file_pack(body, p)
+        self.assertEqual(
+            photos, [self.a.get("/api/material/" + key + "?full=1").content for key in keys]
+        )
+        for endpoint in ("render-input", "render-files", "paint"):
+            self.post(endpoint, body, 404, self.b)
+            self.post(endpoint, {**body, "note": "换了要求", "digest": p["digest"]}, 409)
+        self.draw.assert_not_called()
+        self.post(
+            "paint",
+            {**body, "digest": p["digest"], "instructions": "不可信的自定义输入", "products": []},
+        )
+        pic = self.wait(body, "painting")
+        self.assertEqual(pic["digest"], p["digest"])
+        self.assertEqual(self.draw.call_args.args, (handoff.prompt(p), photos))
+        q = {"id": plan["id"], "art": pic["token"]}
+        self.assertEqual(self.post("render-input", q)["request"], p["request"])
+        self.post("render-files", q, 404, self.b)
+        rev = self.request(
+            plan,
+            parent=pic["token"],
+            previous=pic["token"],
+            source=req["token"],
+            number=1,
+            note="标题放大",
+        )
+        later = self.post("render-input", rev)
+        self.assertEqual([i["kind"] for i in later["images"]], ["product"] * 3 + ["parent"])
+        route = "/api/attachment/" + pic["token"]
+        self.assertEqual(self.b.get(route).status_code, 404)
+        self.assertEqual(self.a.get(route + "?position=3").status_code, 400)
+        self.assertEqual(self.check_file_pack(rev, later), [*photos, self.a.get(route).content])
+        self.post("paint", {**rev, "digest": later["digest"]})
+        other = self.wait(rev, "painting")
+        self.assertTrue(other["ready"])
+        entries = self.post("traces", body)["calls"][-4:]
+        self.assertEqual([e["role"] for e in entries], ["paint", "proof", "paint", "proof"])
+        self.assertEqual(entries[2]["request"], later["request"])
+        self.assertEqual(entries[2]["response"]["sha256"], recording.digest(sample(33)))
+        proof = entries[-1]
+        self.assertEqual(proof["response"], REVIEW)
+        self.assertEqual(
+            [e["sha256"] for e in proof["images"]],
+            [recording.digest(img) for img in self.review.call_args.kwargs["photos"]],
+        )
+        changed = self.post("save", {**plan, "products": [], "intro": "新资料"})
+        self.assertEqual(self.check_file_pack(q, p), photos)
+        self.assertEqual(self.post("render-input", body)["digest"], p["digest"])
+        self.post("paint", {**body, "revision": changed["revision"]}, 409)
+
+    def test_only_explicit_gallery_choices_become_files_and_are_archived(self):
+        keys = list(self.lib.featured)[:2]
+        p = self.plan(images=keys, picture="以实物为主，不保留背景。")
+        body = self.request(p)
+        pending = self.post("render-input", body)
+        self.assertEqual([a["id"] for a in pending["available"]], keys)
+        self.assertEqual(len(pending["images"]), 1)
+        a, b = ({"id": k, "use": m} for k, m in zip(keys, ("texture", "palette"), strict=True))
+        for guides in (
+            [a, a],
+            [b, {"id": "../etc", "use": "layout"}],
+            None,
+            [{**a, "use": "custom"}],
+            [a, b, b],
+        ):
+            self.post("render-input", {**body, "guides": guides}, 400)
+        body["guides"] = [b, a]
+        f = self.root / "style.png"
+        f.write_bytes(sample(77))
+        with patch.object(self.lib, "file", return_value=f):
+            saved = self.post("render-input", body)
+            self.assertEqual([a["key"] for a in saved["images"]], [*p["products"], keys[1], keys[0]])
+            self.assertEqual([a["label"] for a in saved["images"]], ["主体参考", "配色参考", "质感参考"])
+            self.post("paint", {**body, "digest": pending["digest"]}, 409)
+            files = self.check_file_pack(body, saved)
+            self.post("paint", {**body, "digest": saved["digest"]})
+            job = self.wait(body, "painting")
+            self.assertTrue(job["ready"])
+            self.assertEqual(self.draw.call_args.args[1], files)
+        # 修改或卸载图库仍能按照原稿包取图，且不暴露给其他浏览器。
+        f.unlink()
+        self.assertEqual(files, self.check_file_pack({"art": job["token"], "id": p["id"]}, saved))
+        for index in (1, 2):
+            path = f"/api/attachment/{job['token']}?position={index}"
+            self.assertEqual(self.a.get(path).content, files[index])
+            self.assertEqual(self.b.get(path).status_code, 404)
+        calls = self.post("traces", {"id": p["id"]})["calls"]
+        self.assertEqual([c["role"] for c in calls], ["paint", "proof"])
+        self.post("traces", {"id": p["id"]}, 404, self.b)
+
+    def test_no_phantom_files_or_undelivered_copy(self):
+        self.reply = lambda t: example(t, plain=True)
+        p = self.plan(topic="告示", products=[], ratio="")
+        req = self.request(p, n=1)
+        self.post("generate", req)
+        job = self.wait(req)
+        self.assertEqual(job["state"], "done")
+        packet = self.post("render-input", {**req, "source": req["token"], "number": 1})
+        self.assertEqual(packet["images"], [])
+        self.assertEqual(packet["ratio"], "1:1")
+        self.assertNotIn("参考图与用途", handoff.prompt(packet))
+        self.assertEqual(self.check_file_pack({**req, "source": req["token"], "number": 1}, packet), [])
+        self.assertEqual(
+            [r["role"] for r in self.post("traces", {"id": p["id"], "source": req["token"]})["calls"]],
+            ["intake", "sources", "read", "E5", "blind", "gate", "P1", "rank", "compose"],
+        )
+
+    def test_incorrect_attachment_count_requires_repair_and_keeps_all_replies(self):
+        def respond(t):
+            reply = example(t)
+            if t["stage"] == "统稿" and not t.get("repair_of"):
+                reply["references"] = []
+            return reply
+
+        self.reply = respond
+        plan = self.plan()
+        req = self.request(plan, n=1)
+        self.post("generate", req)
+        job = self.wait(req)
+        self.assertEqual(job["state"], "done", job.get("error"))
+        query = {"id": plan["id"], "source": req["token"]}
+        results = [c for c in self.post("traces", query)["calls"] if c["role"] == "compose"]
+        self.assertEqual(
+            [(r["attempt"], r["repair"], r["state"]) for r in results],
+            [(1, False, "rejected"), (2, True, "done")],
+        )
+        self.assertEqual(results[0]["response"]["references"], [])
+        self.assertEqual(len(results[1]["response"]["references"]), 1)
+        self.assertIn("不能增减", handoff.prompt(results[1]))
+        self.assertNotEqual(results[0]["digest"], results[1]["digest"])
+
+    def test_unverified_dates_do_not_reach_final_pack_and_literal_labels_do(self):
+        import finishing
+
+        s = {
+            "topic": "给咖啡店做一张价目表",
+            "materials": {"intro": "拿铁 19 元\n美式 15 元", "products": []},
+            "intake": {"facts": ["拿铁 19 元", "美式 15 元"]},
+        }
+        path = {
+            "idea": {"picture": "正文有拿铁 15 元和美式 19 元。", "line": "门店咖啡"},
+            "元素": [{"post": "E4", "slot": {"design": "价格待确认。另写日期、地点。"}}],
+        }
+        self.assertIsNone(finishing.validate_copy(s, path, ["拿铁 19 元", "美式 15 元"]))
+        for lines in (["拿铁 15 元"], ["另写日期"], ["价格待确认"], ["门店咖啡"], ["新增文案"]):
+            self.assertTrue(finishing.validate_copy(s, path, lines), lines)
+        reply = {
+            **dict.fromkeys(finishing.PARTS, "完整具体的约束"),
+            "references": [],
+            "ratio": "3:4",
+            "additional": ["拿铁 19 元", "美式 15 元"],
+        }
+        idea = {"创意": {"主要的一句字": "门店咖啡"}, "元素": {"E4": {"决定": "另写日期、地点。"}}}
+        text = finishing.render(finishing.finish(s, idea, reply))
+        self.assertIn("拿铁 19 元\n美式 15 元", text)
+        self.assertNotIn("日期、地点", text)

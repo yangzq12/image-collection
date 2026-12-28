@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "think"))
 
 import codex_client
 import materials
+import roster
 import uvicorn
 from agent import ERRORS, MAX_BODY, agent, current_studio, database, describe
 from catalog import MAX_FILE
@@ -191,6 +192,15 @@ def create_app(studio):
         if path.startswith("/media/"):
             file = library.file(request.path_params["key"], request.query_params.get("full") != "1")
             return FileResponse(file, headers={"Cache-Control": "private, max-age=86400"})
+        if path == "/api/roles" or path.startswith("/api/role/"):
+            library.refresh()
+            with rt.store.mutex:
+                data = (
+                    roster.overview(rt.flow)
+                    if path == "/api/roles"
+                    else roster.detail(rt.flow, request.path_params["key"])
+                )
+            return JSONResponse(data)
         if path == "/api/info":
             data = info(workspace(request))
             if request.query_params.get("start") == "1":
@@ -204,6 +214,14 @@ def create_app(studio):
             return FileResponse(sample / name, headers={"Cache-Control": "no-cache"})
         if path.startswith("/api/share/"):
             return JSONResponse(studio.shared(request.path_params["key"]))
+        if path.startswith("/api/attachment/"):
+            item = request.query_params.get("position", "0")
+            if item not in ("0", "1", "2"):
+                raise ValueError("无效的附件位置")
+            data = rt.illustrations.view(request.path_params["key"], workspace(request), int(item))
+            return Response(
+                data, media_type="image/webp", headers={"Cache-Control": "private, no-store"}
+            )
         if path.startswith("/api/art/"):
             key = request.path_params["key"]
             download = request.query_params.get("download") == "1"
@@ -297,6 +315,9 @@ def create_app(studio):
         "progress": "progress",
         "archive": "archive",
         "generate": "generate",
+        "render-input": "render_input",
+        "render-files": "render_files",
+        "traces": "traces",
         "paint": "paint",
         "painting": "painting",
         "job": "control",
@@ -354,6 +375,18 @@ def create_app(studio):
         if not isinstance(body, dict):
             raise ValueError("请提交有效的对象")
         result = await asyncio.to_thread(handler, body)
+        if action == "render-files":
+            return remember(
+                request,
+                Response(
+                    result,
+                    media_type="application/zip",
+                    headers={
+                        "Cache-Control": "private, no-store",
+                        "Content-Disposition": 'attachment; filename="image-input.zip"',
+                    },
+                ),
+            )
         return remember(request, JSONResponse(result))
 
     async def failure(request, exc):
@@ -384,11 +417,14 @@ def create_app(studio):
             "/media/{key:path}",
             "/api/prompt/{key:path}",
             "/api/info",
+            "/api/roles",
+            "/api/role/{key}",
             "/api/photo/{key:path}",
             "/api/method/{key}",
             "/api/plan/{key}",
             "/api/material/{key}",
             "/api/art/{key}",
+            "/api/attachment/{key}",
             "/api/example/{asset}",
             "/api/share/{key}",
         )

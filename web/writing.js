@@ -25,6 +25,7 @@ const taskLabels = {
   元素: '设计元素',
   表现: '设计版式',
   优选: '比较方案',
+  统稿: '编写生图提示词',
 }
 export function projectFacts(p) {
   const count = (key) => (Array.isArray(p[key]) ? p[key].length : p[key])

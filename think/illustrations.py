@@ -7,8 +7,10 @@ from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 
 import codex_client
+import handoff
 import jsonschema
 import materials
+import recording
 from catalog import image_files
 from flow import L, S, T
 from PIL import Image
@@ -31,7 +33,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS painting ON illustrations(project)
     WHERE state IN ('queued','running','stopping');
 """
 META = """a.token,a.project,a.revision,a.source,a.number,a.parent,a.state,a.phase,a.error,a.created,
-          a.updated,a.width,a.height,a.review,json_extract(a.spec,'$.note') AS note,
+          a.updated,a.width,a.height,a.review,json_extract(a.spec,'$.prepared.digest') AS digest,json_extract(a.spec,'$.note') AS note,
           json_extract(a.spec,'$.ratio') AS ratio, a.content IS NOT NULL AS ready,
           CASE WHEN a.source='' THEN a.spec END AS manuscript"""
 RUNNING = "state IN ('queued','running','stopping')"
@@ -62,36 +64,20 @@ def public(row):
     return data
 
 
-def paint_prompt(spec, revision=False):
-    photos = len(spec["products"])
-    lines = ["请用内置生图工具制作一张完成的设计图。只交付这一张图片，不生成拼贴提案或带界面的预览。"]
-    if photos:
-        lines.append(
-            f"前 {photos} 张为用户提供的实物或素材照，第一张为主。仔细按提供的照片还原主体。"
-            "保留轮廓、比例、材质、可见的品牌字样与图案位置。不能把不清楚的细字改成虚构的宣传语。"
-            "只借用指定主体，不强行沿用原片背景、光线和拍摄角度。"
-        )
-    if revision:
-        lines.append(
-            "最后一张是本方案前一版成图，按本次反馈局部调整。未要求修改的构图、主体和文字都尽量保留。"
-        )
-    lines.extend(["制图说明", spec["instructions"]])
-    if spec["note"]:
-        lines.extend(["用户本次画面调整（不印到画面上）", spec["note"]])
-    if spec["ratio"]:
-        lines.append(f"输出画布宽比高为 {spec['ratio']}，画面延伸至边缘，不加相框或比例文字。")
-    lines.append(
-        "忠实排印指定文案，标点和汉字准确，保留安全边距。未核实资料及核对提示不得上图。不要生成二维码。"
-    )
-    return "\n".join(lines)
-
-
 def review_prompt(spec):
-    n = len(spec["products"])
-    text = "最后一张是待核对成图。" if n else "只核对这一张成图。"
-    if n:
-        text += f"前 {n} 张为产品或素材照。"
-    return text + "\n设计要求\n" + spec["instructions"] + "\n本次调整\n" + spec["note"]
+    if "prepared" in spec:
+        return (
+            "最后一张是待核对成图。前面的附件按原顺序排列，各自用途见要求。"
+            "比较每一个指定角色，不能把风格参考中的内容当成商品事实。\n原始制图要求\n"
+            + handoff.prompt(spec["prepared"])
+        )
+    # 旧稿只有原始说明和产品图，补做校对时不追补推断出的生图参数。
+    return (
+        f"最后一张是成图，前 {len(spec['products'])} 张为素材照。\n设计要求\n"
+        + spec["instructions"]
+        + "\n本次调整\n"
+        + spec["note"]
+    )
 
 
 class Illustrations:
@@ -181,7 +167,21 @@ class Illustrations:
         self.pool.submit(self._execute, token, space, review_only=True)
         return self.status(token, space)
 
-    def start(self, record, space, token, source, number, spec, *, parent="", previous=None):
+    def require_parent(self, parent, space, key, source, number, spec):
+        original = self.status(parent, space)
+        if (
+            not original["ready"]
+            or original["project"] != key
+            or original["source"] != source
+            or original["number"] != number
+        ):
+            raise ValueError("请选择同一方向的一张成图继续修改")
+        prior = json.loads(self._find(parent, space, "a.spec")[0])
+        # 选图和编辑可能在不同窗口同时发生，不能将新产品套到旧手稿上。
+        if any(prior[k] != spec[k] for k in ("products", "ratio", "instructions")):
+            raise Busy("素材或制图说明已经变化，请先按当前方案重新生图")
+
+    def start(self, record, space, token, source, number, spec, *, parent="", previous=None, guides=()):
         key = record["id"]
         with self.db.transaction():
             old = self.db.first(
@@ -203,18 +203,7 @@ class Illustrations:
             if (last[0] if last else None) != previous:
                 raise Busy("方案已经有新的图片记录，请先刷新查看")
             if parent:
-                original = self.status(parent, space)
-                if (
-                    not original["ready"]
-                    or original["project"] != key
-                    or original["source"] != source
-                    or original["number"] != number
-                ):
-                    raise ValueError("请选择同一方向的一张成图继续修改")
-                prior = json.loads(self._find(parent, space, "a.spec")[0])
-                # 选图和编辑可能在不同窗口同时发生，不能将新产品套到旧手稿上。
-                if any(prior[k] != spec[k] for k in ("products", "ratio", "instructions")):
-                    raise Busy("素材或制图说明已经变化，请先按当前方案重新生图")
+                self.require_parent(parent, space, key, source, number, spec)
             self._capacity(space)
             now = int(time.time())
             self.db.rows(
@@ -234,6 +223,8 @@ class Illustrations:
                     now,
                 ),
             )
+            for position, data in enumerate(guides, 1):
+                self.db.rows("INSERT INTO art_guides VALUES(?,?,?)", (token, position, data))
             self.db.mark_task(key, token, painting=True)
         self.pool.submit(self._execute, token, space)
         return self.status(token, space)
@@ -259,23 +250,49 @@ class Illustrations:
         else:
             self._set(token, state, message)
 
-    def _render(self, token, space, spec, parent, photos, check, event):
-        inputs = list(photos)
-        if parent:
-            prior = self.file(parent, space, False)
-            inputs.append(image_files(prior)[0])
-        png = codex_client.draw(paint_prompt(spec, bool(parent)), inputs, check=check, event=event)
-        with Image.open(BytesIO(png), formats=["PNG"]) as im:
-            width, height = im.size
-            im.verify()
-        view, thumb = image_files(png)
-        with self.db.transaction():
-            check()
-            self.db.rows(
-                "UPDATE illustrations SET content=?,thumb=?,width=?,height=? WHERE token=?",
-                (png, thumb, width, height, token),
+    def view(self, token, space, position=0):
+        """原样取回送到岗位的 WebP。0 为该版成图，1、2 为两张可选的图库参考。"""
+        if position:
+            self._find(token, space, "a.project")
+            row = self.db.first(
+                "SELECT content FROM art_guides WHERE token=? AND position=?", (token, position)
             )
-            event("reviewing")
+            if not row:
+                raise KeyError("本次没有这张图库参考")
+            return row[0]
+        saved = self._find(token, space, "(SELECT content FROM rendered_views WHERE token=a.token)")[0]
+        if saved:
+            return saved
+        return image_files(self.file(token, space, False))[0]
+
+    def inputs(self, token, space, spec, parent):
+        photos = [materials.image(self.db, space, k) for k in spec["products"]]
+        packet = spec.get("prepared")
+        if packet:
+            photos.extend(self.view(token, space, i + 1) for i in range(len(spec.get("guides", []))))
+            if parent:
+                photos.append(self.view(parent, space))
+            handoff.ensure(packet, photos)
+        return photos
+
+    def _render(self, token, space, spec, number, photos, check, event):
+        task = {"id": "paint", "stage": "生图", "path": number}
+        packet = spec["prepared"]
+        with recording.Dispatch(self.db, "art", token, task, "paint", "生成图片", packet) as dispatch:
+            png = codex_client.draw(handoff.prompt(packet), photos, check=check, event=event)
+            with Image.open(BytesIO(png), formats=["PNG"]) as im:
+                width, height = im.size
+                im.verify()
+            view, thumb = image_files(png)
+            with self.db.transaction():
+                check()
+                self.db.rows(
+                    "UPDATE illustrations SET content=?,thumb=?,width=?,height=? WHERE token=?",
+                    (png, thumb, width, height, token),
+                )
+                self.db.rows("INSERT INTO rendered_views VALUES(?,?)", (token, view))
+                dispatch.finish({"kind": "image", "key": token, **recording.describe(png)})
+                event("reviewing")
         return view
 
     def _execute(self, token, space, *, review_only=False):
@@ -290,31 +307,48 @@ class Illustrations:
 
         try:
             with self.db.transaction():
-                row = self._find(token, space, "a.state,a.spec,a.parent")
+                row = self._find(token, space, "a.state,a.spec,a.parent,a.number")
                 if row["state"] != "queued":
                     return
                 self._set(token, "running", phase="reviewing" if review_only else "preparing")
             spec = json.loads(row["spec"])
-            photos = [materials.image(self.db, space, k) for k in spec["products"]]
+            photos = self.inputs(token, space, spec, row["parent"])
             check()
             if review_only:
-                view = image_files(self.file(token, space, False))[0]
+                view = self.view(token, space)
             else:
-                view = self._render(token, space, spec, row["parent"], photos, check, event)
+                view = self._render(token, space, spec, row["number"], photos, check, event)
             check()
-            review = codex_client.ask(
-                "成图校对",
-                REVIEW,
-                review_prompt(spec),
-                CHECK_SCHEMA,
-                photos=[*photos, view],
-                check=check,
+            title = "成图校对"
+            task = {"id": "proof", "stage": "校对", "path": row["number"]}
+            source = review_prompt(spec)
+            refs = (
+                spec["prepared"]["images"]
+                if "prepared" in spec
+                else recording.products(spec["products"])
             )
-            jsonschema.Draft202012Validator(CHECK_SCHEMA).validate(review)
-            with self.db.transaction():
-                check()
-                self.db.rows("UPDATE illustrations SET review=? WHERE token=?", (pack(review), token))
-                self._set(token, "done")
+            req = recording.packet(
+                title,
+                REVIEW,
+                source,
+                CHECK_SCHEMA,
+                [*refs, recording.artwork(token, review=True)],
+                [*photos, view],
+            )
+            with recording.Dispatch(self.db, "art", token, task, "proof", title, req) as dispatch:
+                review = codex_client.ask(
+                    title, REVIEW, source, CHECK_SCHEMA, photos=[*photos, view], check=check
+                )
+                if not jsonschema.Draft202012Validator(CHECK_SCHEMA).is_valid(review):
+                    dispatch.finish(review, "invalid")
+                    raise ValueError("校对输出格式不正确")
+                with self.db.transaction():
+                    check()
+                    self.db.rows(
+                        "UPDATE illustrations SET review=? WHERE token=?", (pack(review), token)
+                    )
+                    dispatch.finish(review)
+                    self._set(token, "done")
         except Stopped:
             self._failed(token, "", "stopped")
         except codex_client.ProviderError as exc:

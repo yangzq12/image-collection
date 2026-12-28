@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -79,6 +80,69 @@ BOUNDARY = (
 DESIGN = "只能使用内置 image_generation 生成一张图。如果提供了产品照片，在该工具中使用这些照片作为外观参照。完成后立即结束。"
 TEXT = "不用工具。用简练易读的简体中文回答，原有品牌与指定文案按原文保留。只输出符合约定结构的 JSON。"
 READ_ONLY = {"type": "readOnly", "networkAccess": False}
+
+
+PAINTER = "只制作一张可直接预览的成稿，禁止运行脚本或使用其他工具。"
+# 一次调用只观察应用交给客户端的字段与客户端确认的模型名。绝不保存握手包、线程号、路径或中间事件。
+_observer = ContextVar("codex_observer", default=None)
+
+
+@contextmanager
+def observe(callback):
+    token = _observer.set(callback)
+    try:
+        yield
+    finally:
+        _observer.reset(token)
+
+
+def role_instructions(name, rules):
+    return f"本次岗位　{name}\n{rules}"
+
+
+def thread_options(rules, image):
+    return {
+        "ephemeral": True,
+        "approvalPolicy": "never",
+        "sandbox": "read-only",
+        "modelProvider": "openai",
+        "serviceTier": None,
+        "baseInstructions": BOUNDARY + (DESIGN if image else TEXT),
+        "developerInstructions": rules,
+    }
+
+
+def turn_options(source, schema, count):
+    # 交付文件用与实际请求相同的文件名。绝对目录和 threadId 仅在执行端补入。
+    media = [{"type": "text", "text": source}]
+    media.extend({"type": "localImage", "path": f"product-{i + 1}.webp"} for i in range(count))
+    params = {"input": media, "effort": "low", "approvalPolicy": "never", "sandboxPolicy": READ_ONLY}
+    if schema:
+        params["outputSchema"] = schema
+    return params
+
+
+def policy(image):
+    return {
+        "client": "Codex App Server",
+        "login": "ChatGPT",
+        "tools": ["image_generation"] if image else [],
+        "skills": [],
+        "timeoutSeconds": IMAGE_TIMEOUT if image else TEXT_TIMEOUT,
+        "webSearch": False,
+        "mcpServers": [],
+        "shell": False,
+        "plugins": False,
+    }
+
+
+def request_fields(name, rules, source, schema, count):
+    """与 thread/start 和 turn/start 同源。图片一律用相对文件名表达。"""
+    image = schema is None
+    return {
+        "thread/start": thread_options(PAINTER if image else role_instructions(name, rules), image),
+        "turn/start": turn_options(source, schema, count),
+    }
 
 
 class ProviderError(RuntimeError):
@@ -228,22 +292,13 @@ class Connection:
         ):
             raise ProviderError(CONFINED)
         self.home = Path(info["codexHome"]).resolve()
-        return cfg.get("model") or "Codex"
+        self.model = cfg.get("model") or "Codex"
+        return self.model
 
     def start(self, rules, image):
-        response = self.send(
-            "thread/start",
-            {
-                "ephemeral": True,
-                "cwd": self.cwd,
-                "approvalPolicy": "never",
-                "sandbox": "read-only",
-                "modelProvider": "openai",
-                "serviceTier": None,
-                "baseInstructions": BOUNDARY + (DESIGN if image else TEXT),
-                "developerInstructions": rules,
-            },
-        )
+        self.thread_config = thread_options(rules, image)
+        response = self.send("thread/start", {**self.thread_config, "cwd": self.cwd})
+        self.model = response.get("model") or getattr(self, "model", "Codex")
         if (
             response["modelProvider"] != "openai"
             or response["sandbox"] != READ_ONLY
@@ -254,21 +309,20 @@ class Connection:
         return response["thread"]["id"]
 
     def run(self, tid, source, schema, photos, event):
-        media = [{"type": "text", "text": source}]
-        for n, content in enumerate(photos):
-            file = Path(self.cwd) / f"product-{n + 1}.webp"
+        turn_config = turn_options(source, schema, len(photos))
+        media = [turn_config["input"][0]]
+        for item, content in zip(turn_config["input"][1:], photos, strict=True):
+            file = Path(self.cwd) / item["path"]
             file.write_bytes(content)
-            media.append({"type": "localImage", "path": str(file)})
-        params = {
-            "threadId": tid,
-            "input": media,
-            "effort": "low",
-            "approvalPolicy": "never",
-            "sandboxPolicy": READ_ONLY,
-        }
-        if schema:
-            params["outputSchema"] = schema
+            media.append({**item, "path": str(file)})
+        params = {**turn_config, "threadId": tid, "input": media}
+        observer = _observer.get()
+        if observer:
+            # 实际提交前核对归档的请求是此次请求，包含图片顺序和字节。
+            observer("prepared", (self.thread_config, turn_config, photos))
         turn = self.send("turn/start", params)["turn"]["id"]
+        if observer:
+            observer("started", self.model)
         result = None
         while True:
             obj = self.receive()
@@ -290,6 +344,8 @@ class Connection:
                 if schema and method == "item/completed" and kind == "agentMessage":
                     result = item.get("text")
             elif kind == "imageGeneration" and not schema:
+                if observer:
+                    observer("tool", "image_generation")
                 if method == "item/started":
                     event("drawing")
                 else:
@@ -410,12 +466,12 @@ def ask(role, rules, source, schema, *, photos=(), check=noop):
         raise ProviderError(NOT_JSON)
     with connect(check=check) as conn:
         conn.handshake(False)
-        tid = conn.start(f"本次岗位　{role}\n{rules}", False)
+        tid = conn.start(role_instructions(role, rules), False)
         return conn.run(tid, source, schema, photos, noop)
 
 
 def draw(source, photos=(), *, check=noop, event=noop):
     with connect(image=True, timeout=IMAGE_TIMEOUT, check=check) as conn:
         conn.handshake(True)
-        tid = conn.start("只制作一张可直接预览的成稿，禁止运行脚本或使用其他工具。", True)
+        tid = conn.start(PAINTER, True)
         return conn.run(tid, source, None, photos, event)

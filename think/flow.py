@@ -14,7 +14,7 @@ from revision import RATIOS
 from storage import pack
 
 RULES = Path(__file__).parent / "rules"
-STAGES = ("资料", "审题", "创意", "信息", "盲读", "核对", "修改", "元素", "表现", "优选", "完成")
+STAGES = ("资料", "审题", "创意", "信息", "盲读", "核对", "修改", "元素", "表现", "优选", "统稿", "完成")
 NUM = {"type": "integer", "enum": [1, 2, 3]}
 BLIND = (
     "你是第一次见到这张图的普通读者。只按给出的画面和图上文字回答。"
