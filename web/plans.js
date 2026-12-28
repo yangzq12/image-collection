@@ -14,7 +14,7 @@ import {
   close,
   panelClose,
 } from './ui.js'
-import { projectStatus, followProgress } from './writing.js'
+import { projectStatus, projectFacts, followProgress } from './writing.js'
 import { here, remember } from './navigation.js'
 import { nameOf, readDraft, localDrafts, forgetDraft, entry } from './drafts.js'
 
@@ -72,9 +72,8 @@ export function choosePlan(data, drafts) {
   const choice = (item) => {
     const p = item.key ? item : readDraft(item.id) || item
     const label = nameOf(p)
-    const count = (key) => (Array.isArray(p[key]) ? p[key].length : p[key])
     return `<button type="button" class="choose-item" data-act="attach-to" title="${e(label)}" data-key="${item.key || item.id}">${icon(item.key ? 'edit' : 'plan')}
-       <span><b>${e(label)}</b><small>${count('images')} 张参考 · ${count('methods')} 种方法${p !== item ? ' · 有本机修改' : ''}</small></span>${icon('right', 16)}</button>`
+       <span><b>${e(label)}</b><small>${e(projectFacts(p))}${p !== item ? ' · 有本机修改' : ''}</small></span>${icon('right', 16)}</button>`
   }
   const group = (name, items) =>
     items.length
@@ -164,7 +163,7 @@ function showDrafts(rows) {
       .map(
         (p) => `<article class="local-draft">
       <a href="#plan/${p.key}">${icon('edit', 18)}<span><b>${e(nameOf(p))}</b>
-      <small>${p.images.length} 张参考 · ${p.methods.length} 种方法${p.touched ? ' · ' + stamp(p.touched) : ''}</small></span></a>
+      <small>${e(projectFacts(p))}${p.touched ? ' · ' + stamp(p.touched) : ''}</small></span></a>
       <button class="subtle" data-act="remove-draft" data-key="${p.key}" data-edit="${e(p.edit)}" aria-label="清除草稿，${e(nameOf(p))}">清除</button>
     </article>`,
       )
@@ -179,13 +178,22 @@ function foundIdea(p) {
     <small>${e(hit.before)}<mark>${e(hit.term)}</mark>${e(hit.after)}</small>
   </a>`
 }
+function concept(quote) {
+  if (!quote?.text) return icon('plan', 32)
+  const source = quote.number ? '方向 ' + quote.number : '手稿'
+  return `<span class="concept"><small>${e(source)} · ${e(quote.field)}</small><b>${e(quote.text)}</b></span>`
+}
 function card(p) {
   const local = readDraft(p.id)
   const current = local && !p.archived && local.revision === p.revision ? local : null
   const cover = !current || current.images[0] === p.cover?.id ? p.cover : null
   const text = current || p
   const subject = nameOf(text)
-  const note = text.title ? text.picture || text.topic : text.picture && text.topic ? text.picture : ''
+  const quote = current
+    ? { text: current.line || current.picture, field: current.line ? '主文案' : '画面构想' }
+    : p.quote
+  const detail = text.picture && (!quote?.text || !text.picture.startsWith(quote.text)) ? text.picture : ''
+  const note = text.title ? detail || text.topic : detail && text.topic ? detail : ''
   const status = local ? '有本机修改' : projectStatus(p)
   const route = !p.archived && !current && (p.state || p.painting) ? 'journey' : 'plan'
   const product = current ? current.products?.[0] : p.product
@@ -195,11 +203,11 @@ function card(p) {
     : ''
   return `<article class="plan-card">
     <a href="#${route}/${p.id}">
-      <div class="plan-cover" ${current ? '' : `data-progress-cover="${p.id}"`}>${photo ? `<img loading="lazy" src="${e(photo)}" alt="">` : cover ? media(cover) : icon('plan', 32)}</div>
+      <div class="plan-cover" ${current ? '' : `data-progress-cover="${p.id}"`}>${photo ? `<img loading="lazy" src="${e(photo)}" alt="">` : cover ? media(cover) : concept(quote)}</div>
       <div class="plan-line"><span ${local ? '' : `data-progress="${p.id}"`}>${status}</span>${shared}<small>${stamp(current?.touched || p.updated)}</small></div>
       <h3>${e(subject)}</h3>${note ? `<p>${e(note)}</p>` : ''}</a>
     ${foundIdea(p)}
-    <footer><span>${current?.images.length ?? p.images} 张参考 · ${current?.methods.length ?? p.methods} 种方法</span>
+    <footer><span ${current ? '' : `data-project-facts="${p.id}"`}>${e(projectFacts(text))}</span>
       <button class="subtle" data-act="archive" data-key="${p.id}">${icon(archived ? 'back' : 'archive', 15)}${archived ? '恢复' : '归档'}</button></footer></article>`
 }
 function initialView() {

@@ -553,6 +553,32 @@ class CreativeSpace(unittest.TestCase):
         self.draw.assert_called_once()
         self.assertEqual(self.post("plans", {})["projects"][0]["art"], req["token"])
 
+    def test_card_carries_the_right_excerpt_only_without_a_cover(self):
+        plan = self.plan(products=[])
+        req = self.request(plan)
+        self.post("generate", req)
+        job = self.wait(req)
+
+        def card():
+            return self.post("plans", {})["projects"][0]
+
+        best = job["network"]["order"][0]["no"]
+        chosen = next(p for p in job["network"]["paths"] if p["no"] == best)["idea"]
+        summary = card()
+        self.assertEqual(summary["quote"]["number"], best)
+        self.assertEqual(summary["quote"]["text"], chosen["line"] or chosen["picture"])
+        self.assertEqual(summary["directions"], 2)
+        self.assertEqual(summary["finishedImages"], 0)
+        changed = self.post("save", {**plan, "topic": "改成一份全新的题目"})
+        self.assertIsNone(card()["quote"])
+        manual = self.post("save", {**changed, "line": "手稿上的字", "picture": "红色钥匙"})
+        self.assertEqual(card()["quote"]["text"], "手稿上的字")
+        drawing = self.request(manual)
+        self.post("paint", drawing)
+        self.assertTrue(self.wait(drawing, "painting")["ready"])
+        self.assertIsNone(card()["quote"])
+        self.assertEqual(card()["finishedImages"], 1)
+
     def test_search_returns_only_visible_matching_deliveries_in_this_space(self):
         plan = self.plan()
         req = self.request(plan)

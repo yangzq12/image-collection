@@ -244,6 +244,9 @@ class Studio:
         rows = self.db.rows(
             """SELECT p.id, p.revision, j.state, s.phase,
                       a.state AS painting, a.phase AS paintPhase,
+                      CASE WHEN j.state='done' THEN json_array_length(s.body,'$.paths') ELSE 0 END AS directions,
+                      (SELECT count(*) FROM illustrations img
+                         WHERE img.project=p.id AND img.content IS NOT NULL) AS finishedImages,
                       CASE WHEN h.project IS NOT NULL THEN h.painting
                            WHEN j.token IS NULL THEN a.token IS NOT NULL
                            WHEN a.token IS NULL THEN 0
@@ -306,6 +309,30 @@ class Studio:
                     break
         return matches
 
+    @staticmethod
+    def _quote(data, row, state):
+        """无图时才给封面带一句话。手稿优先，不把换题前的文字放到新题上。"""
+        if data["images"] or data.get("products") or state["art"]:
+            return None
+        line, scene = data["line"], data["picture"]
+        number = None
+        if not line and not scene and row["delivered"]:
+            paths, order = json.loads(row["delivered"])
+            by_number = {path["no"]: path["idea"] for path in paths or []}
+            if by_number:
+                number = next(
+                    (r["no"] for r in order or [] if r["no"] in by_number), next(iter(by_number))
+                )
+                idea = by_number[number]
+                line, scene = idea["line"], idea["picture"]
+        if not line and not scene:
+            return None
+        return {
+            "number": number,
+            "field": "主文案" if line else "画面构想",
+            "text": (line or scene)[:72],
+        }
+
     def recent(self, query="", archived=False, offset=0, *, include_ideas=False):
         query = clean(query, 200)
         if type(archived) is not bool:
@@ -325,7 +352,13 @@ class Studio:
         }
         rows = self.db.rows(
             """SELECT p.*, x.revision AS shared, json_extract(t.body,'$.intake.subject') AS subject,
-                       max(p.updated, coalesce(h.requested,0)) AS touched
+                       max(p.updated, coalesce(h.requested,0)) AS touched,
+                       CASE WHEN j.state='done' AND json_array_length(p.body,'$.images')=0
+                            AND coalesce(json_array_length(p.body,'$.products'),0)=0
+                            AND json_extract(latest.original,'$.ratio')=json_extract(p.body,'$.ratio')
+                            AND json_extract(latest.original,'$.images')=json_extract(p.body,'$.images')
+                            AND json_extract(latest.original,'$.methods')=json_extract(p.body,'$.methods')
+                         THEN json_extract(t.body,'$.paths','$.order') END AS delivered
                 FROM projects p JOIN project_spaces s USING(id)
                 LEFT JOIN shared_plans x ON x.project=p.id
                 LEFT JOIN project_activity h ON h.project=p.id
@@ -361,6 +394,8 @@ class Studio:
                     "archived": bool(row["archived"]),
                     "title": data["title"],
                     "subject": row["subject"] or "",
+                    "quote": self._quote(data, row, states[row["id"]]),
+                    "ratio": data["ratio"],
                     "topic": data["topic"],
                     "picture": data["picture"][:140],
                     "images": len(images),

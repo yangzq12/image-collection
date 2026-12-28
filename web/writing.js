@@ -26,6 +26,19 @@ const taskLabels = {
   表现: '设计版式',
   优选: '比较方案',
 }
+export function projectFacts(p) {
+  const count = (key) => (Array.isArray(p[key]) ? p[key].length : p[key])
+  const works = [p.directions && p.directions + ' 个方向', p.finishedImages && p.finishedImages + ' 张成图']
+  const inputs = [
+    count('images') && count('images') + ' 张参考',
+    count('methods') && count('methods') + ' 种方法',
+  ]
+  return (
+    works.filter(Boolean).join(' · ') ||
+    inputs.filter(Boolean).join(' · ') ||
+    (p.products?.length || p.product ? '已附照片' : p.ratio ? '画幅 ' + p.ratio : '文字方案')
+  )
+}
 export function projectStatus(p, home = false) {
   if (active(p)) {
     const phase = (p.state === 'running' && taskLabels[p.phase]) || labels[p.state]
@@ -81,6 +94,8 @@ export function followProgress(projects, region, home = false) {
           cover.replaceChildren(image)
         }
         Object.assign(p, row)
+        const facts = region.querySelector(`[data-project-facts="${id}"]`)
+        if (facts) facts.textContent = projectFacts(p)
         if (!working(row)) pending.delete(id)
       }
       schedule()
