@@ -24,6 +24,7 @@ from catalog import MAX_FILE, Catalog, image_files
 from platform_server import MAX_BODY, UPLOAD_LIMIT, create_app
 from review import report
 from runtime import Busy, Runtime
+from search_text import normalize
 from studio import Studio
 from test_flow import fixture
 
@@ -254,6 +255,31 @@ class Application(unittest.TestCase):
         self.assertEqual(self.post("methods", {"query": "P1-scan"})["methods"][0]["id"], "P1-scan")
         for row in self.post("search", {"source": "jd", "way": "展示"})["pictures"]:
             self.assertEqual((row["source"], row["way"]), ("jd", "展示"))
+
+    def test_natural_briefs_show_evidence(self):
+        for query, subject, signal in (
+            ("给年轻人做一张轻盈跑鞋海报", "跑鞋", "轻"),
+            ("做一张饮料海报，想突出冰凉感", "饮料", "冰"),
+            ("耳机通话清晰，受众是年轻人", "耳机", "通话"),
+            ("清洁牙渍的牙膏广告", "牙膏", "牙渍"),
+            ("冰箱自动除霜", "冰箱", "除霜"),
+            ("让骑行眼镜的视野更宽广", "眼镜", "视野"),
+            ("聚会喝啤酒", "啤酒", "聚会"),
+        ):
+            with self.subTest(query=query):
+                results = self.post("search", {"query": query})["pictures"]
+                self.assertTrue(results)
+                record = self.lib.docs[results[0]["id"]]
+                self.assertIn(subject, record)
+                self.assertIn(signal, record)
+                for picture in results:
+                    material = self.lib.docs[picture["id"]]
+                    self.assertTrue(all(t in material for t in picture["matched"]))
+                    if "excerpt" in picture:
+                        self.assertIn(normalize(picture["excerpt"].lstrip("…")), material)
+        self.assertTrue(self.lib.search(query="年轻人")["pictures"])
+        self.assertFalse(self.lib.search(query="做一张海报")["pictures"])
+        self.assertFalse(self.lib.search(query="zxyzqaql8734")["pictures"])
 
     def test_image_validation(self):
         for raw in (b"", b"invalid", b"<svg/>", b"x" * (MAX_FILE + 1)):

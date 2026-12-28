@@ -115,7 +115,15 @@ class Service:
             raise RuntimeError("平台尚未监听本站端口")
         if b"/assets/app.js" not in self.request("/"):
             raise RuntimeError("首页不完整")
-        for asset in ("app.css", "app.js", "studio.js", "ui.js", "picker.js", "delivery.js"):
+        for asset in (
+            "app.css",
+            "app.js",
+            "studio.js",
+            "ui.js",
+            "picker.js",
+            "delivery.js",
+            "navigation.js",
+        ):
             if not self.request("/assets/" + asset):
                 raise RuntimeError("页面资源不完整")
         info = json.loads(self.request("/api/info"))

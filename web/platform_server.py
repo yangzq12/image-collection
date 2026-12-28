@@ -27,7 +27,7 @@ from starlette.routing import Route
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
-ASSETS = {"app.css", "app.js", "studio.js", "ui.js", "picker.js", "delivery.js"}
+ASSETS = {"app.css", "app.js", "studio.js", "ui.js", "picker.js", "delivery.js", "navigation.js"}
 SPACE = re.compile("[a-f0-9]{64}")
 CSP = (
     "default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; "

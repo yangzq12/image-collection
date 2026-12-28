@@ -11,8 +11,8 @@ from collections import defaultdict
 from hashlib import sha256
 from io import BytesIO
 
-from lookup_rank import hits, tokens
 from net import DATA, ROOT
+from picture_search import rank
 from PIL import Image, ImageOps, UnidentifiedImageError
 from review import action
 from runtime import Busy
@@ -163,6 +163,7 @@ class Catalog:
         self.priority = {k: i for i, k in enumerate(self.feature_order)}
         self.docs = {k: normalize(self._text(k)) for k in self.base}
         self.index = TextIndex(self.docs)
+        self.primary = {key: self._primary(key) for key in self.base}
 
         self.generation = None
         self.refresh()
@@ -198,6 +199,17 @@ class Catalog:
             "methods": methods,
             "hasImage": bool(width and height),
         }
+
+    def _primary(self, key):
+        return normalize(
+            " ".join(
+                (
+                    self.rows[key]["title"],
+                    self.base.get(key, {}).get("core", ""),
+                    self.notes.get(key, {}).get("tags", ""),
+                )
+            )
+        )
 
     def _text(self, key):
         r = self.base.get(key, {})
@@ -280,6 +292,7 @@ class Catalog:
                     "title": note.get("title", original["title"]),
                     "methods": methods,
                 }
+            self.primary.update({key: self._primary(key) for key in changed})
             self.note_docs = {k: normalize(self._text(k)) for k in changed}
             self.note_index = TextIndex(self.note_docs)
             self.generation = stamp
@@ -590,6 +603,35 @@ class Catalog:
                 )
             return choices
 
+    def _excerpt(self, key, terms):
+        """只显示来自现有材料的原文。标题已经足够时不给卡片增加一行。"""
+        title = normalize(self.rows[key]["title"])
+        terms = [word for word in terms if len(word) <= 40 and word not in title]
+        if not terms:
+            return ""
+        row = self.base.get(key, {})
+        note = self.notes.get(key, {})
+        fields = [
+            row.get("core"),
+            note.get("tags"),
+            note.get("insight"),
+            row.get("idea"),
+            row.get("purpose"),
+            *row.get("also", []),
+            *row.get("tags", []),
+            *(v[f] for v in row.get("keys", []) for f in ("see", "why")),
+            *(self.names[k] for k in self.rows[key]["methods"]),
+        ]
+        text = max(
+            (v for v in fields if v), key=lambda v: sum(w in normalize(v) for w in terms), default=""
+        )
+        excerpt = normalize(text)
+        index = min((excerpt.index(w) for w in terms if w in excerpt), default=-1)
+        if index < 0:
+            return ""
+        start = max(0, index - 4)
+        return ("…" if start else "") + text[start : start + 64].strip()
+
     def search(
         self,
         query="",
@@ -655,56 +697,18 @@ class Catalog:
                 keys = [k for k in keys if k in related]
                 keys.sort(key=featured)
             elif query:
-                norm = normalize(query)
-                parts = tokens(query)
-                scores = self.index.scores(query)
-                for key in self.note_docs:
-                    scores.pop(key, None)
-                scores.update(self.note_index.scores(query))
-                matches = {
-                    word: {
-                        k
-                        for idx in (self.index, self.note_index)
-                        for k, _ in idx.table.get(word, ())
-                        if idx is self.note_index or k not in self.note_docs
-                    }
-                    for word in parts
-                }
-                ranked = []
-                for key in keys:
-                    if (
-                        key not in scores
-                        and len(norm) > 1
-                        and norm != key
-                        and norm not in (self.note_docs.get(key) or self.docs.get(key, ""))
-                    ):
-                        continue
-                    text = self.note_docs[key] if key in self.note_docs else self.docs[key]
-                    exact = norm in text or norm == key
-                    terms = (
-                        [query]
-                        if exact
-                        else hits(parts, {word for word in parts if key in matches[word]})
-                    )
-                    if not terms:
-                        continue
-                    excerpts[key] = terms[:3]
-                    ranked.append(
-                        (
-                            key,
-                            scores[key]
-                            + (1000 if exact else 0)
-                            + (35 if norm in normalize(self.rows[key]["title"]) else 0),
-                        )
-                    )
-                keys = [k for k, score in sorted(ranked, key=lambda p: (-p[1], featured(p[0])))]
+                keys, excerpts = rank(self, keys, query, featured)
             elif not method:
                 keys.sort(key=featured)
             if order == "newest":
                 keys.sort(key=lambda k: -self.notes.get(k, {}).get("updated", 0))
             elif order == "shuffle":
                 keys.sort(key=lambda k: sha256((str(seed) + k).encode()).digest())
-            page = [
-                {**self.rows[k], "matched": excerpts.get(k, [])} for k in keys[offset : offset + limit]
-            ]
+            page = []
+            for k in keys[offset : offset + limit]:
+                terms = excerpts.get(k, [])
+                item = {**self.rows[k], "matched": terms}
+                if terms and (line := self._excerpt(k, terms)):
+                    item["excerpt"] = line
+                page.append(item)
             return {"total": len(keys), "pictures": page, "more": offset + len(page) < len(keys)}

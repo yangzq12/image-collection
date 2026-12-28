@@ -36,18 +36,16 @@
           图片知识库
         </a>
         <nav class="nav" aria-label="主导航">
-          <a href="#home" data-tab="home">灵感图库</a>
-          <a href="#methods" data-tab="methods">设计方法</a>
-          <a href="#plans" data-tab="plans">创作空间</a>
+          <a href="#home" data-tab="home"><span data-icon="columns"></span>灵感图库</a>
+          <a href="#methods" data-tab="methods"><span data-icon="book"></span>设计方法</a>
+          <a href="#saved" data-tab="saved"><span data-icon="heart"></span>我的收藏</a>
+          <a href="#plans" data-tab="plans"><span data-icon="plan"></span>创作空间</a>
         </nav>
         <div class="bar-actions">
-          <a class="icon-text" aria-label="我的收藏" href="#saved" data-tab="saved"
-            ><span data-icon="heart"></span><span class="action-label">我的收藏</span></a
-          >
-          <span class="separator"></span>
-          <button class="icon-text" aria-label="上传图片" data-act="upload">
+          <button class="icon-text" aria-label="上传图片" title="上传图片" data-act="upload">
             <span data-icon="upload"></span><span class="action-label">上传图片</span>
           </button>
+          <button class="btn accent" id="pick-saved" data-act="pick-saved" hidden>选用收藏</button>
           <button class="btn accent create" data-act="new"><span data-icon="plus"></span>新建方案</button>
         </div>
       </div>

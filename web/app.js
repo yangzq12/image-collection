@@ -1,4 +1,5 @@
-import { pickImages } from './picker.js'
+import { here, goTo, remember, visit, leaveDetails } from './navigation.js'
+import { combine, pickImages } from './picker.js'
 import {
   $,
   $$,
@@ -43,6 +44,7 @@ let searchTimer,
   loading = false,
   layout = read('layout', 'natural'),
   editing = null
+let selection = null
 let photoList = [],
   photoPointer = -1
 const isMethods = () => state.view === 'methods' || (state.view === 'saved' && savedMethods)
@@ -65,7 +67,7 @@ const tabs = (names, selected, action) =>
   names
     .map(
       ([key, label]) =>
-        `<button data-act="${action}" data-key="${e(key)}" aria-pressed="${selected === key}" class="chip">${e(label)}</button>`,
+        `<button data-act="${action}" data-key="${e(key)}" aria-pressed="${selected === key}" class="chip" aria-label="${e(label)}">${action === 'way' && label.length > 2 ? `<span class="long-label">${e(label)}</span><span class="short-label">${e(key === '感染' ? '情绪' : key)}</span>` : e(label)}</button>`,
     )
     .join('')
 
@@ -75,7 +77,8 @@ function layoutControls() {
 function heading() {
   const savedTab = state.view === 'saved',
     methods = isMethods()
-  return `<section class="explore-head">
+  const placeholder = methods ? '搜索设计方法或描述需求' : '找图片，或描述设计需求'
+  return `<div class="browser-controls"><section class="explore-head ${savedTab ? 'personal-head' : 'browse-head'}">
     <div class="explore-title"><h1>${savedTab ? '我的收藏' : methods ? '设计方法' : '探索灵感'}</h1>
       <span class="total" id="count" aria-live="polite"></span></div>
     ${
@@ -94,7 +97,7 @@ function heading() {
       ${icon('search', 21)}
       <input id="query" maxlength="800" inputmode="search" type="text" enterkeyhint="search" autocomplete="off"
         aria-label="搜索${methods ? '方法' : '图片'}" value="${e(current.query)}"
-        placeholder="${methods ? '按需求、方法名称或关键词搜索' : '搜图片、关键词，或描述你的设计需求'}">
+        placeholder="${savedTab ? '搜索我的收藏' : placeholder}">
       <kbd ${current.query ? 'hidden' : ''}>/</kbd>
       <button class="icon" data-act="clear-query" aria-label="清除搜索" ${current.query ? '' : 'hidden'}>${icon('close', 16)}</button>
     </div>
@@ -121,16 +124,53 @@ function heading() {
         ? savedTab
           ? ''
           : `<button class="btn light learn-btn" data-act="learn">${icon('plus', 16)} 提炼方法</button>`
-        : `<div class="tools"><button class="subtle shuffle" data-act="shuffle" aria-label="换一批">${icon('shuffle', 17)}<span>换一批</span></button>
-      <button class="subtle" data-act="filter" aria-label="筛选图片">${icon('filter', 17)}<span>筛选</span><b id="filter-count" hidden></b></button>
+        : `<div class="tools"><button class="subtle shuffle" title="换一批" data-act="shuffle" aria-label="换一批">${icon('shuffle', 17)}<span>换一批</span></button>
+      <button class="subtle" data-act="filter" aria-label="筛选图片" title="筛选图片">${icon('filter', 17)}<span>筛选</span><b id="filter-count" hidden></b></button>
       ${layoutControls()}</div>`
     }
-  </div>
+  </div></div>
   ${!state.info.photos ? '<p class="no-media-alert">当前仅有文字资料。图片复制到本机后会显示在这里。</p>' : ''}
   <div id="summary"></div><div id="listing"><div class="loading">正在查找…</div></div>
-  <div class="page-end" id="page-end"></div>`
+  <div class="page-end" id="page-end"></div>
+  ${savedTab ? '<div id="selection" hidden></div>' : ''}`
 }
-function renderBrowser() {
+
+// 收藏直接在列表中选用，切换「图片 / 方法」时保留另一类的勾选。
+function syncSelection() {
+  const available = state.view === 'saved' && (saved('method').length || saved('image').length)
+  $('#pick-saved').hidden = !available || !!selection
+  $('.create').hidden = !!available
+  main.classList.toggle('selecting', !!selection)
+  const tray = $('#selection')
+  if (!tray) return
+  tray.hidden = !selection
+  const cards = $$('#listing .photo-open,#listing .method-card > button:first-child')
+  for (const btn of cards) {
+    if (!selection) {
+      btn.removeAttribute('aria-pressed')
+      delete btn.dataset.order
+      continue
+    }
+    const kind = btn.dataset.act === 'method' ? 'methods' : 'images'
+    const pos = selection[kind].indexOf(btn.dataset.key)
+    btn.setAttribute('aria-pressed', String(pos >= 0))
+    btn.dataset.order = pos < 0 ? '' : String(pos + 1)
+  }
+  if (!selection) return
+  const a = selection.images.length,
+    b = selection.methods.length
+  const summary = [a && `${a} 张图`, b && `${b} 种方法`].filter(Boolean).join(' · ')
+  tray.innerHTML = `<button class="subtle" data-act="pick-saved">取消</button>
+    <span role="status">${summary || '选择图片或方法'}</span>
+    ${a === 2 && !b ? '<button class="text-link" data-act="learn-saved">提炼方法</button>' : ''}
+    <button class="btn accent" data-act="batch" ${summary ? '' : 'disabled'}>加入方案</button>`
+}
+function toggleSelection(kind, key) {
+  if (selection[kind].includes(key)) selection[kind] = selection[kind].filter((item) => item !== key)
+  else selection = combine(selection, { [kind]: [key] })
+  syncSelection()
+}
+async function renderBrowser(restoreCount = 0) {
   main.innerHTML = heading()
   const input = $('#query')
   input.addEventListener('input', (evt) => {
@@ -151,7 +191,15 @@ function renderBrowser() {
       updateQuery('', 0)
     }
   })
-  loadPage()
+  await loadPage()
+  while (input.isConnected && !isMethods() && more && !loading && state.images.length < restoreCount) {
+    const size = state.images.length
+    await loadPage(true)
+    if (size >= state.images.length) break
+  }
+}
+function saveBrowse() {
+  remember({ current, layer, savedMethods, count: state.images.length })
 }
 function updateQuery(value, delay = 200) {
   clearTimeout(searchTimer)
@@ -165,7 +213,7 @@ function updateQuery(value, delay = 200) {
   }
   searchTimer = setTimeout(() => loadPage(), delay)
 }
-function summary(methods) {
+function summary(methods, total) {
   let filtersHtml = ''
   if (!isMethods()) {
     const count = visibleFilter()
@@ -183,7 +231,7 @@ function summary(methods) {
     }
   }
   let refs = ''
-  if (current.query && !isMethods() && state.view !== 'saved') {
+  if (current.query && (total || methods.length) && !isMethods() && state.view !== 'saved') {
     refs = `<div class="search-related">
       ${
         methods.length
@@ -199,20 +247,34 @@ function summary(methods) {
       <button class="text-link" data-act="brief">用这个需求创作 ${icon('next', 16)}</button>
      </div>`
   }
-  $('#summary').innerHTML = filtersHtml + refs
+  const searched = current.query || current.way || layer || visibleFilter()
+  const count =
+    searched && total > 0 && state.view !== 'saved'
+      ? `<span class="mobile-total">${e($('#count').textContent)}</span>`
+      : ''
+  $('#summary').innerHTML = count + filtersHtml + refs
+}
+function highlight(text, terms) {
+  const escaped = terms?.filter((t) => t.length <= 40).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  if (!escaped?.length) return e(text)
+  return text
+    .split(new RegExp('(' + escaped.join('|') + ')', 'giu'))
+    .map((part, i) => (i % 2 ? `<mark>${e(part)}</mark>` : e(part)))
+    .join('')
 }
 function imageCard(p, index) {
   const label = p.note?.tags || wayLabel[p.way] || p.way
   const ratio = p.width && p.height ? Math.min(1.65, Math.max(0.58, p.height / p.width)) : 1
-  return `<article class="photo-card" data-ratio="${ratio}">
-   <button class="photo-open" data-act="photo" data-key="${p.id}" aria-label="查看图片，${e(p.title)}">
-     <span class="frame" style="--ratio:${ratio}">${media(p, { eager: index < 10 })}
+  return `<article class="photo-card${p.excerpt ? ' with-evidence' : ''}" data-ratio="${ratio}">
+   <button class="photo-open" data-act="photo" data-key="${p.id}">
+     <span aria-hidden="true" class="frame" style="--ratio:${ratio}">${media(p, { eager: index < 10 })}
        <span class="image-label">${e(label)}</span>
      </span>
-     <span class="caption" title="${e(p.title)}">${e(p.title)}</span>
+     <span class="caption" title="${e(p.title)}">${highlight(p.title, p.matched)}</span>
+     ${p.excerpt ? `<span class="snippet" title="${e(p.excerpt)}">${highlight(p.excerpt, p.matched)}</span>` : ''}
    </button>
    ${heart(p.id)}
-   <button class="use-image" data-act="use-image" data-key="${p.id}" title="用作参考" aria-label="用作参考，${e(p.title)}">${icon('plus', 15)} 加入方案</button>
+   <button class="use-image" data-act="use-image" data-key="${p.id}" title="用作参考" aria-label="加入方案，${e(p.title)}">${icon('plus', 15)} 加入方案</button>
  </article>`
 }
 function methodCard(m) {
@@ -237,7 +299,8 @@ function arrange() {
   const footer = parseFloat(style.getPropertyValue('--card-rest'))
   for (const card of wall.children) {
     const r = layout === 'square' ? 1 : +card.dataset.ratio
-    card.style.gridRowEnd = 'span ' + Math.ceil((w * r + footer) / 4)
+    const extra = card.classList.contains('with-evidence') ? 22 : 0
+    card.style.gridRowEnd = 'span ' + Math.ceil((w * r + footer + extra) / 4)
   }
 }
 const resize = new ResizeObserver(() => arrange())
@@ -258,36 +321,46 @@ async function loadPage(append = false) {
   if (append) end.innerHTML = '<span>加载中…</span>'
   try {
     const offset = append ? state.images.length : 0
-    const [page, related] = await Promise.all([
-      methods
-        ? api(
-            'methods',
-            { query: current.query, layer, ...(bookmarks ? { favorite: saved('method') } : {}) },
-            signal,
-          )
-        : api(
-            'search',
-            { ...current, offset, limit: 36, ...(bookmarks ? { favorite: saved('image') } : {}) },
-            signal,
-          ),
+    const related =
       current.query && !methods && !bookmarks && !append
-        ? api('methods', { query: current.query }, signal)
-        : null,
-    ])
+        ? api('methods', { query: current.query }, signal).catch(() => null)
+        : null
+    const page = await (methods
+      ? api(
+          'methods',
+          { query: current.query, layer, ...(bookmarks ? { favorite: saved('method') } : {}) },
+          signal,
+        )
+      : api(
+          'search',
+          { ...current, offset, limit: 36, ...(bookmarks ? { favorite: saved('image') } : {}) },
+          signal,
+        ))
     if (signal.aborted) return
     more = !!page.more
-    let total = methods ? page.methods.length : page.total
+    const total = methods ? page.methods.length : page.total
     $('#count').textContent = number(total) + (methods ? ' 种方法' : ' 张图片')
-    if (!append) summary(related?.methods || [])
+    if (bookmarks) {
+      const size = saved(methods ? 'method' : 'image').length
+      const filtered = !!(current.query || current.way || layer || visibleFilter())
+      $('.explore-head .search-box').hidden = !filtered && size < 7
+      $('.toolbar').hidden = !filtered && size < 7
+    }
+    if (!append) {
+      summary([], total)
+      related?.then((data) => {
+        if (!signal.aborted && data?.methods?.length) summary(data.methods, total)
+      })
+    }
     if (!total) {
       state.images = []
       const none = bookmarks && !saved(methods ? 'method' : 'image').length
       listing.innerHTML = empty(
         none ? 'heart' : 'search',
         none ? '还没有收藏' + (methods ? '的方法' : '的图片') : '没有匹配的结果',
-        none ? '点击爱心，把喜欢的内容保存在当前浏览器。' : '试试更短的关键词，或清除筛选条件。',
+        none ? '点图片或方法上的爱心，收藏会留在这个浏览器里。' : '试试更短的关键词，或清除筛选条件。',
         none
-          ? `<a href="#${methods ? 'methods' : 'home'}" class="btn plain">去看看</a>`
+          ? `<a href="#${methods ? 'methods' : 'home'}" class="btn plain">${methods ? '去看设计方法' : '去找灵感'}</a>`
           : '<button class="btn plain" data-act="clear-all">清除条件</button>',
       )
     } else if (methods) {
@@ -301,6 +374,8 @@ async function loadPage(append = false) {
       $('#wall').insertAdjacentHTML('beforeend', page.pictures.map((p, i) => imageCard(p, offset + i)).join(''))
       arrange()
     }
+    if (bookmarks) syncSelection()
+    saveBrowse()
     end.innerHTML = more
       ? `<button class="btn plain" data-act="more">加载更多 ${icon('down', 16)}</button>`
       : total > 12
@@ -407,16 +482,14 @@ function photoDetail(p) {
     'photo-detail',
   )
 }
-function learnMethod() {
+function learnMethod(initial = []) {
   return pickImages({
     title: '选两张不同主体的图片',
+    initial,
     limit: 2,
-    onFinish: async (ids) => {
-      const picker = $('#picker')
-      const response = await api('search', { favorite: ids, limit: 2 })
-      if (!picker?.isConnected) return
-      const photos = ids.map((id) => response.pictures.find((p) => p.id === id))
-      if (photos.some((p) => !p)) throw new Error('图片不存在，请重新选择')
+    min: 2,
+    confirm: '下一步',
+    onFinish: async (photos) => {
       const example = (p, i) => `<div class="learning-example" data-pic="${e(p.id)}">
        <div class="learning-image">${media(p, { full: true, eager: true })}</div>
        <div>
@@ -515,11 +588,11 @@ function methodDetail(m) {
     'method-detail',
   )
 }
-async function openDetail(kind, key, replace = false) {
+async function openDetail(kind, key, replace = false, restored = null) {
   const seq = ++detailSerial
-  if (!panel.open) stack = []
-  if (replace) stack.pop()
-  stack.push({ kind, key })
+  const scroll = $('.detail-scroll, .method-body', panel)?.scrollTop || panel.scrollTop
+  const entry = restored || visit(kind, key, replace, scroll)
+  stack = entry.trail
   if (kind === 'photo') {
     photoList = state.images.map((p) => p.id)
     photoPointer = photoList.indexOf(key)
@@ -530,10 +603,13 @@ async function openDetail(kind, key, replace = false) {
     if (seq !== detailSerial || !panel.open) return
     if (kind === 'photo') photoDetail(data)
     else methodDetail(data)
+    const region = $('.detail-scroll, .method-body', panel)
+    if (region) region.scrollTop = stack.at(-1).top
+    if (panel.scrollHeight > panel.clientHeight) panel.scrollTop = stack.at(-1).top
+    document.title = (data.title || data.name) + ' · 图片知识库'
   } catch (err) {
     if (seq === detailSerial) {
-      stack.pop()
-      if (!stack.length) close()
+      history.back()
       toast(err.message)
     }
   }
@@ -650,6 +726,19 @@ async function runAction(btn) {
     return
   }
   if (act === 'copy-link') return copy(location.origin + location.pathname + '#' + key)
+  if (act === 'pick-saved') {
+    selection = selection ? null : { images: [], methods: [] }
+    return syncSelection()
+  }
+  if (act === 'batch') return attach(selection)
+  if (act === 'learn-saved') {
+    const ids = selection.images
+    const page = (await api('search', { favorite: ids, limit: 2 })).pictures
+    if (selection?.images === ids) return learnMethod(ids.map((id) => page.find((p) => p.id === id)))
+    return
+  }
+  if (selection && btn.closest('#listing') && (act === 'photo' || act === 'method'))
+    return toggleSelection(act === 'photo' ? 'images' : 'methods', key)
   if (act === 'new') return start()
   if (act === 'brief') return start({ topic: current.query })
   if (act === 'upload') return editNote()
@@ -685,11 +774,7 @@ async function runAction(btn) {
   }
   if (act === 'photo' || act === 'method') return openDetail(act, key)
   if (act === 'prev' || act === 'next') return stepPhoto(act === 'prev' ? -1 : 1)
-  if (act === 'detail-back') {
-    stack.pop()
-    const previous = stack.pop()
-    return previous ? openDetail(previous.kind, previous.key) : close()
-  }
+  if (act === 'detail-back') return history.back()
   if (act === 'expand') {
     show(
       `<div class="zoom-top"><span id="panel-name">${e(editing.title)}</span>${iconBtn('close', '返回详情', 'collapse')}</div>
@@ -700,21 +785,13 @@ async function runAction(btn) {
   }
   if (act === 'collapse') return photoDetail(editing)
   if (act === 'use-image' || act === 'use-method')
-    return attach(act === 'use-image' ? 'images' : 'methods', key)
+    return attach({ [act === 'use-image' ? 'images' : 'methods']: [key] }, isGallery() ? current.query : '')
   if (act === 'related') {
-    close()
-    resetQuery()
-    current.method = key
-    if (state.view !== 'home') {
-      keepQuery = true
-      location.hash = 'home'
-    } else {
-      renderBrowser()
-      window.scrollTo(0, 0)
-    }
-    return
+    goTo('home', { current: { ...filters, method: key } })
+    return route()
   }
   if (act === 'way' || act === 'layer') {
+    btn.scrollIntoView({ block: 'nearest', inline: 'center' })
     if (act === 'way') current.way = key
     else layer = key
     for (const b of $$('#categories .chip')) b.setAttribute('aria-pressed', String(b === btn))
@@ -751,6 +828,12 @@ function report(error) {
   if (error.name !== 'AbortError') toast(error.message || '操作未完成，请重试')
 }
 document.addEventListener('click', (ev) => {
+  if (ev.target.closest('.nav [aria-current]')?.dataset.tab === state.view) {
+    ev.preventDefault()
+    window.scrollTo({ top: 0, behavior: 'instant' })
+    main.focus({ preventScroll: true })
+    return
+  }
   const btn = ev.target.closest('[data-act]')
   if (!btn || btn.disabled || btn.dataset.busy) return
   if (!state.info && btn.dataset.act !== 'retry-page') {
@@ -810,12 +893,17 @@ panel.addEventListener('close', () => {
     detailSerial++
     stack = []
     clearUpload()
+    leaveDetails()
   }
 })
 document.addEventListener('keydown', (ev) => {
   if (ev.ctrlKey || ev.metaKey || ev.altKey || ['INPUT', 'TEXTAREA', 'SELECT'].includes(ev.target.tagName))
     return
-  if (ev.key === '/' && !panel.open && $('#query')) {
+  if (ev.key === 'Escape' && selection && !panel.open) {
+    selection = null
+    return syncSelection()
+  }
+  if (ev.key === '/' && !panel.open && $('#query') && !$('#query').closest('[hidden]')) {
     ev.preventDefault()
     $('#query').focus()
   } else if (
@@ -844,43 +932,53 @@ $('.skip').addEventListener('click', (e) => {
   e.preventDefault()
   main.focus()
 })
-let keepQuery = false
+let activePage,
+  routing = 0
+const titles = {
+  home: '灵感图库',
+  methods: '设计方法',
+  plans: '创作空间',
+  plan: '编辑方案',
+  share: '查看方案',
+  saved: '我的收藏',
+}
 async function route() {
-  clearTimeout(searchTimer)
-  controller?.abort()
-  if (panel.open) close()
-  const raw = location.hash.slice(1)
-  let [view, id] = raw.split('/')
-  const detail = /^(photo|method)\/([A-Za-z0-9-]+(?:\/[a-f0-9]{8,64})?)$/.exec(raw)
-  if (detail) {
-    view = detail[1] === 'photo' ? 'home' : 'methods'
-    history.replaceState(null, '', '#' + view)
+  const seq = ++routing
+  const entry = here()
+  const target = entry.trail.at(-1)
+  let [view, id] = entry.base.split('/')
+  if (!Object.hasOwn(titles, view)) view = 'home'
+  document.title = titles[view] + ' · 图片知识库'
+  // 从详情回到同一页不重建列表，也不打断正在编辑的表单。
+  if (activePage !== entry.page) {
+    activePage = entry.page
+    clearTimeout(searchTimer)
+    controller?.abort()
+    if (panel.open) close()
+    resetQuery()
+    leaveWorkspace()
+    state.view = view
+    state.images = []
+    selection = null
+    syncSelection()
+    document.body.dataset.view = view
+    $$('.bar [data-tab]').forEach((el) => {
+      if (el.dataset.tab === (['plan', 'share'].includes(view) ? 'plans' : view))
+        el.setAttribute('aria-current', 'page')
+      else el.removeAttribute('aria-current')
+    })
+    if (isGallery()) {
+      const saved = entry.browse
+      current = { ...filters, ...saved?.current }
+      layer = saved?.layer || ''
+      savedMethods = saved?.savedMethods || false
+      await renderBrowser(saved?.count)
+    } else await workspace(view, id)
+    if (seq !== routing) return
+    window.scrollTo({ top: entry.top, behavior: 'instant' })
   }
-  if (!['home', 'methods', 'saved', 'plans', 'plan', 'share'].includes(view)) view = 'home'
-  if (!keepQuery && state.view !== view) resetQuery()
-  keepQuery = false
-  leaveWorkspace()
-  state.view = view
-  state.images = []
-  $$('.bar [data-tab]').forEach((el) => {
-    if (el.dataset.tab === (['plan', 'share'].includes(view) ? 'plans' : view))
-      el.setAttribute('aria-current', 'page')
-    else el.removeAttribute('aria-current')
-  })
-  document.title =
-    {
-      home: '灵感图库',
-      methods: '设计方法',
-      plans: '创作空间',
-      plan: '编辑方案',
-      share: '查看方案',
-      saved: '我的收藏',
-    }[view] + ' · 图片知识库'
-  if (isGallery()) {
-    renderBrowser()
-    if (detail) await openDetail(detail[1], detail[2])
-  } else await workspace(view, id)
-  window.scrollTo({ top: 0, behavior: 'instant' })
+  if (target) return openDetail(target.kind, target.key, false, entry)
+  if (panel.open) close()
 }
 async function init() {
   try {

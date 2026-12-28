@@ -23,7 +23,8 @@ import {
   unique,
   cut,
 } from './ui.js'
-import { pickImages } from './picker.js'
+import { renamePage } from './navigation.js'
+import { pickImages, combine, limits } from './picker.js'
 import { delivery, shareOptions, sharedView } from './delivery.js'
 
 let record = null,
@@ -150,21 +151,20 @@ export function start(data = {}) {
   }
   return begin(data)
 }
-function changeAttachment(kind, key) {
-  const ids = draft[kind]
-  if (ids.includes(key)) {
+function changeAttachment(items) {
+  const merged = combine(draft, items)
+  if (merged.images.length === draft.images.length && merged.methods.length === draft.methods.length) {
     toast('已经在当前方案中')
     return false
   }
-  const limit = kind === 'images' ? 8 : 3
-  if (ids.length >= limit) throw new Error(kind === 'images' ? '最多选择八张参考图' : '最多选择三种方法')
-  ids.push(key)
+  Object.assign(draft, merged)
   markDirty()
   return true
 }
-export async function attach(kind, key) {
+export async function attach(items, topic = '') {
   if (state.view === 'plan' && draft) {
-    if (!changeAttachment(kind, key)) return
+    if (record?.archived) throw new Error('请先恢复这份方案')
+    if (!changeAttachment(items)) return
     close()
     await fillReferences()
     refreshSidebar()
@@ -172,13 +172,16 @@ export async function attach(kind, key) {
     toast('已加入当前方案')
     return
   }
+  const page = revision
   const projects = (await api('plans', {})).projects
+  if (page !== revision) return
   const tmp = tempData(read(tempKey(), null))
+  const next = { ...combine({}, items), topic }
   if (!tmp && !projects.length) {
     close()
-    return begin({ [kind]: [key] })
+    return begin(next)
   }
-  picked = { kind, key, projects }
+  picked = { items: next, projects }
   show(`<div class="dialog-bar"><h2 id="panel-name">加入方案</h2>${panelClose}</div>
   <div class="form-pad add-list">
     ${tmp ? `<button class="choose-item" data-act="attach-to" data-key="new">${icon('edit')}<span>本机草稿 · ${e(nameOf(tmp))}</span>${icon('right', 16)}</button>` : ''}
@@ -188,7 +191,7 @@ export async function attach(kind, key) {
   </div>`)
 }
 async function attachTo(id) {
-  const { kind, key } = picked
+  const { items } = picked
   let data = read(tempKey(id), null)
   if (id !== 'new') {
     const p = await api('plan/' + id)
@@ -196,10 +199,7 @@ async function attachTo(id) {
     data = data || p
   }
   if (!data) throw new Error('找不到这份方案')
-  if (!data[kind].includes(key)) {
-    if (data[kind].length >= (kind === 'images' ? 8 : 3)) throw new Error('参考已满，先移除一项再添加')
-    data[kind].push(key)
-  }
+  Object.assign(data, combine(data, items))
   persist(tempKey(id), tempData(data))
   close()
   location.hash = 'plan/' + id
@@ -463,7 +463,7 @@ async function saveDraft() {
       draft = { ...draft, ...entry(saved) }
       markDirty()
     }
-    history.replaceState(null, '', '#plan/' + record.id)
+    renamePage('plan/' + record.id)
     $('#save-state').textContent = changed ? '尚有新修改' : '已保存 ' + stampText(saved.updated)
     if (changed) throw new Error('上一次内容已保存，请再保存刚才的修改')
     return record
@@ -501,15 +501,18 @@ async function changeSharing(publish) {
 function selector() {
   const source = draft
   return pickImages({
-    title: '添加参考图',
-    limit: 8,
-    initial: draft.images,
-    onChange: async (ids) => {
+    title: '选择参考图',
+    limit: limits.images,
+    initial: source.images.map((id) => source.references.find((p) => p.id === id)).filter(Boolean),
+    query: source.topic,
+    onFinish: (items) => {
       if (source !== draft) return
-      draft.images = ids
+      close()
+      const keys = items.map((p) => p.id)
+      if (source.images.join(',') === keys.join(',')) return
+      draft.images = keys
+      draft.references = items
       markDirty()
-      await fillReferences()
-      if (source !== draft) return
       refreshSidebar()
       scheduleTips()
     },
@@ -710,7 +713,7 @@ export async function planAction(btn) {
       close()
       return begin(picked.replace)
     case 'attach-new': {
-      const data = { [picked.kind]: [picked.key] }
+      const data = picked.items
       close()
       return start(data)
     }
@@ -786,7 +789,7 @@ export async function planAction(btn) {
     case 'selector':
       return selector()
     case 'recommend':
-      changeAttachment('methods', key)
+      changeAttachment({ methods: [key] })
       refreshSidebar()
       break
     case 'generate':
