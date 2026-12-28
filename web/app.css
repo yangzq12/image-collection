@@ -2093,13 +2093,16 @@ body.first-plan .bar-actions {
   color: var(--accent-ink);
 }
 .local-draft b,
-.local-draft small {
+.local-draft small,
+.choose-item b,
+.choose-item small {
   display: block;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.local-draft small {
+.local-draft small,
+.choose-item small {
   font-size: 12px;
   margin-top: 5px;
   color: var(--muted);
@@ -2114,6 +2117,20 @@ body.first-plan .bar-actions {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.add-list .search-box {
+  width: 100%;
+}
+#destinations {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+.choose-item {
+  padding: 12px 15px;
+}
+.choose-item svg {
+  flex: none;
 }
 .choose-item svg:last-child {
   margin-left: auto;

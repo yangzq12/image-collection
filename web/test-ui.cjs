@@ -466,6 +466,7 @@ async function run() {
       await require('./test-knowledge.cjs')(browser, host, tag)
       await require('./test-drafts.cjs')(browser, host)
       await require('./test-creator.cjs')(browser, host)
+      await require('./test-returning.cjs')(browser, host)
     }
     assert.deepEqual(errors, [])
     assert.deepEqual(paid, [])

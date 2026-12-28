@@ -51,7 +51,7 @@ import {
   writeDraft,
   forgetDraft,
 } from './drafts.js'
-import { labels, stamp, plansView, leavePlans, listAction, archive } from './plans.js'
+import { labels, stamp, plansView, leavePlans, listAction, archive, choosePlan } from './plans.js'
 
 migrateDraft()
 let record = null,
@@ -143,31 +143,33 @@ export async function attach(items, topic = '') {
     toast('已加入当前方案')
     return
   }
-  const page = revision
-  const projects = (await api('plans', {})).projects
-  if (page !== revision) return
+  const page = revision,
+    previous = panel.firstElementChild,
+    showing = panel.open,
+    route = location.hash
+  const result = await api('plans', {})
+  if (
+    page !== revision ||
+    showing !== panel.open ||
+    previous !== panel.firstElementChild ||
+    route !== location.hash
+  )
+    return
   const drafts = localDrafts()
   const next = { ...combine({}, items), topic }
-  if (!drafts.length && !projects.length) {
+  if (!drafts.length && !result.projects.length) {
     close()
     return start(next)
   }
   picked = { items: next }
-  const choice = (p, isDraft) =>
-    `<button class="choose-item" data-act="attach-to" data-key="${isDraft ? p.key : p.id}">${icon(isDraft ? 'edit' : 'plan')}<span>${e(nameOf(p))}</span>${icon('right', 16)}</button>`
-  show(`<div class="dialog-bar"><h2 id="panel-name">加入方案</h2>${panelClose}</div>
-  <div class="form-pad add-list">
-    <button class="btn light" data-act="attach-new">${icon('plus')} 新建方案</button>
-    ${drafts.length ? `<span class="muted">本机草稿</span><div class="choices">${drafts.map((d) => choice(d, true)).join('')}</div>` : ''}
-    ${projects.length ? `<span class="muted">最近编辑</span><div class="choices">${projects.map((p) => choice(p, false)).join('')}</div>` : ''}
-  </div>`)
+  choosePlan(result, drafts)
 }
 async function attachTo(id) {
   const { items } = picked
   const page = revision
   const panelNode = $('.add-list')
   const saved = localId(id) ? null : await api('plan/' + id)
-  if (page !== revision || !panelNode?.isConnected) return
+  if (page !== revision || !panelNode?.isConnected || !panel.open) return
   const local = readDraft(id)
   if (saved?.archived) throw new Error('请先恢复这份方案')
   if (saved && local && saved.revision !== local.revision)

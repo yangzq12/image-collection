@@ -43,11 +43,95 @@ export function leavePlans() {
   clearTimeout(timer)
   document.body.classList.remove('first-plan')
 }
+
+function searchBox(id, value = '', hidden = false) {
+  return `<div class="search-box" ${hidden ? 'hidden' : ''}>${icon('search', 20)}
+    <input id="${id}" maxlength="200" type="search" placeholder="搜索方案和草稿" value="${e(value)}" aria-label="搜索方案和草稿"></div>`
+}
+
+function onSearch(field, change) {
+  field.oninput = (ev) => {
+    if (!ev.isComposing) change()
+  }
+  field.oncompositionend = change
+}
+
+export function choosePlan(data, drafts) {
+  const searchable = !!data.more || data.projects.length + drafts.length > 6
+  show(`<div class="dialog-bar"><h2 id="panel-name">加入方案</h2>${panelClose}</div>
+  <div class="form-pad add-list">
+    <button class="btn light" data-act="attach-new">${icon('plus')} 新建方案</button>
+    ${searchable ? searchBox('destination-query') : ''}
+    <div id="destinations"></div>
+    <button type="button" class="text-link" id="older-plans" hidden>加载更多</button>
+  </div>`)
+  const field = $('#destination-query'),
+    holder = $('#destinations'),
+    more = $('#older-plans')
+  let pending,
+    debounce,
+    offset = 0
+  const choice = (item) => {
+    const p = item.key ? item : readDraft(item.id) || item
+    const label = nameOf(p)
+    const count = (key) => (Array.isArray(p[key]) ? p[key].length : p[key])
+    return `<button type="button" class="choose-item" data-act="attach-to" title="${e(label)}" data-key="${item.key || item.id}">${icon(item.key ? 'edit' : 'plan')}
+       <span><b>${e(label)}</b><small>${count('images')} 张参考 · ${count('methods')} 种方法${p !== item ? ' · 有本机修改' : ''}</small></span>${icon('right', 16)}</button>`
+  }
+  const group = (name, items) =>
+    items.length
+      ? `<span class="muted">${name}</span><div class="choices">${items.map(choice).join('')}</div>`
+      : ''
+  function render(result, local, append = false) {
+    if (append) {
+      const list = $('.choices:last-child', holder)
+      list.insertAdjacentHTML('beforeend', result.projects.map(choice).join(''))
+      list.children[offset]?.focus()
+    } else {
+      holder.innerHTML =
+        group('本机草稿', local) + group('已保存', result.projects) ||
+        '<p role="status" class="muted">没有相关方案，试试其他关键词。</p>'
+    }
+    offset = (append ? offset : 0) + result.projects.length
+    more.hidden = !result.more
+    more.disabled = false
+  }
+  async function load(append = false) {
+    if (!holder.isConnected) return
+    pending?.abort()
+    pending = new AbortController()
+    const { signal } = pending
+    const q = field.value.trim()
+    more.disabled = true
+    try {
+      const result = await api('plans', { query: q, offset: append ? offset : 0 }, signal)
+      if (!signal.aborted && holder.isConnected) render(result, localDrafts(q), append)
+    } catch (err) {
+      if (signal.aborted || !holder.isConnected) return
+      more.disabled = false
+      if (!append)
+        holder.innerHTML =
+          '<p role="status" class="muted">暂时无法读取已保存的方案</p><button type="button" class="text-link">重试</button>'
+      if (!append) $('button', holder).onclick = () => load()
+      toast(err.message)
+    }
+  }
+  if (field)
+    onSearch(field, () => {
+      clearTimeout(debounce)
+      pending?.abort()
+      more.hidden = true
+      holder.innerHTML = '<span class="muted">正在查找…</span>'
+      debounce = setTimeout(() => load(), 180)
+    })
+  more.onclick = () => load(true)
+  render(data, drafts)
+}
+
 export function plansView() {
   main.innerHTML = `<section class="explore-head projects-head">
     <div class="explore-title"><h1>创作空间</h1></div>
-    <div class="search-box" hidden>${icon('search', 20)}
-      <input id="plans-query" maxlength="200" type="search" placeholder="搜索方案和草稿" value="${e(query)}" aria-label="搜索方案和草稿"></div>
+    ${searchBox('plans-query', query, true)}
   </section>
   <div class="toolbar project-switch" hidden>
     <div class="chips">
@@ -66,10 +150,7 @@ export function plansView() {
     seq++
     timer = setTimeout(() => fetchPlans().catch((err) => toast(err.message)), 180)
   }
-  field.oninput = (ev) => {
-    if (!ev.isComposing) input()
-  }
-  field.oncompositionend = input
+  onSearch(field, input)
   return fetchPlans()
 }
 function showDrafts(rows) {
