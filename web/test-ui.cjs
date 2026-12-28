@@ -9,17 +9,77 @@ const port = live ? 3395 : 13395
 const textOnly = process.argv.includes('--text')
 const full = !live && !textOnly
 const tag = '平台验收' + Date.now()
-const secret = fs.readFileSync(path.join(base, 'data/password.txt'), 'utf8').trim()
-const options = { httpCredentials: { username: 'gallery', password: secret } }
 const host = 'http://127.0.0.1:' + port
 const widths = [320, 360, 390, 480, 600, 704, 768, 820, 920, 1024, 1280, 1440, 1800]
 
+async function sharedPlan(browser) {
+  // 两个独立浏览器。作者可更新或撤销链接，接收者能保留单独的副本。
+  const owner = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
+  const reader = await browser.newPage({ viewport: { width: 320, height: 680 } })
+  const act = (page, name) =>
+    page
+      .locator('[data-act="' + name + '"]')
+      .first()
+      .click()
+  const open = (page, key) => page.locator(key).first().waitFor()
+  for (const page of [owner, reader]) page.setDefaultTimeout(6000)
+  try {
+    await owner.goto(host + '/#plan/new')
+    await owner.fill('#editor [name=topic]', tag)
+    await owner.fill('#editor [name=picture]', '水面有一团阳光')
+    await act(owner, 'export')
+    await act(owner, 'share-options')
+    await act(owner, 'publish')
+    await open(owner, '#sharing input')
+    const address = await owner.inputValue('#sharing input')
+    assert.match(address, /#share\/[a-f0-9]{32}$/)
+    await reader.goto(owner.url())
+    await open(reader, '.empty')
+    assert.ok(!(await reader.innerText('body')).includes(tag))
+    await reader.goto(host + '/#plans')
+    await open(reader, '#plan-list .empty')
+    await reader.goto(address)
+    await open(reader, '.read-plan')
+    assert.ok((await reader.innerText('.read-plan')).includes(tag))
+    assert.equal(await reader.locator('#editor').count(), 0)
+    await act(owner, 'close')
+    await owner.fill('#editor [name=topic]', tag + '已修改')
+    await act(owner, 'save')
+    await owner.waitForFunction(() => document.querySelector('#save-state')?.innerText.includes('已保存'))
+    await reader.reload()
+    await open(reader, '.read-plan')
+    assert.ok(!(await reader.innerText('.read-plan')).includes('已修改'))
+    await act(owner, 'export')
+    await act(owner, 'share-options')
+    await act(owner, 'publish')
+    await owner.waitForFunction(
+      () => document.querySelector('#sharing input') && !document.querySelector('[data-act=publish]'),
+    )
+    await reader.reload()
+    await open(reader, '.read-plan')
+    assert.ok((await reader.innerText('.read-plan')).includes('已修改'))
+    await act(reader, 'save-shared')
+    await open(reader, '#editor')
+    const copy = reader.url()
+    assert.notEqual(copy, owner.url())
+    await act(owner, 'revoke')
+    await owner.locator('#sharing[hidden]').waitFor({ state: 'attached' })
+    await reader.goto(address)
+    await open(reader, '.empty')
+    await reader.goto(copy)
+    await open(reader, '#editor')
+    assert.equal(await reader.inputValue('#editor [name=topic]'), tag + '已修改')
+    console.log('两个浏览器的方案隔离、分享、更新、另存与撤销通过')
+  } finally {
+    await owner.close()
+    await reader.close()
+  }
+}
 async function run() {
   const browser = await chromium.launch({ args: ['--no-sandbox'] })
   const errors = [],
     paid = []
   const page = await browser.newPage({
-    ...options,
     viewport: { width: 1440, height: 920 },
     acceptDownloads: true,
   })
@@ -73,7 +133,9 @@ async function run() {
     console.log('布局通过', what, widths.length)
   }
   try {
-    await page.goto(host + '/')
+    const response = await page.goto(host + '/')
+    assert.equal(response.status(), 200)
+    assert.ok(!response.headers()['www-authenticate'])
     await visible('#wall .photo-card')
     if (!live) {
       const facts = await page.evaluate(() => fetch('/api/info').then((r) => r.json()))
@@ -326,6 +388,7 @@ async function run() {
       await click('[data-tab=plans]')
       await visible('#plan-list')
       assert.equal(await find('.local-draft').count(), 0)
+      await sharedPlan(browser)
     }
     assert.deepEqual(errors, [])
     assert.deepEqual(paid, [])

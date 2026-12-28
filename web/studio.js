@@ -24,6 +24,7 @@ import {
   cut,
 } from './ui.js'
 import { pickImages } from './picker.js'
+import { delivery, shareOptions, sharedView } from './delivery.js'
 
 let record = null,
   draft = null,
@@ -210,7 +211,7 @@ function plansView() {
     <div class="toolbar">
       <div class="chips"><button class="chip" data-act="archive-tab" data-key="open" aria-pressed="${!archived}">全部方案</button>
         <button class="chip" data-act="archive-tab" data-key="archive" aria-pressed="${archived}">已归档</button></div>
-      <small>已保存的方案在站内共享</small></div>
+      <small>仅此浏览器可见</small></div>
     ${!archived && local ? `<a href="#plan/new" class="local-draft">${icon('edit')}<b>继续本机草稿</b><span>${e(nameOf(local))}</span>${icon('right', 17)}</a>` : ''}
     <div id="plan-list"><div class="loading">打开方案…</div></div><div id="list-end" class="page-end"></div>`
   $('#plans-query').oninput = (evt) => {
@@ -363,7 +364,7 @@ function editor() {
       </fieldset>
     </form>
     <footer class="editor-end">
-       <small>${locked ? '恢复后可以继续编辑。' : '浏览器自动暂存草稿。保存后，站内成员都能查看和修改。'}</small>
+       <small>${locked ? '恢复后可以继续编辑。' : '草稿自动暂存。请用同一浏览器打开已保存的方案。'}</small>
        ${locked ? '' : `<button class="subtle" data-act="discard">${record ? '放弃修改' : '清空草稿'}</button>`}
     </footer>
  </div>`
@@ -395,6 +396,12 @@ export async function workspace(view, id) {
   if (view === 'plans') return plansView()
   main.innerHTML = '<div class="loading">正在整理方案…</div>'
   try {
+    if (view === 'share') {
+      const data = await api('share/' + encodeURIComponent(id))
+      if (revision !== stamp) return
+      draft = data
+      return sharedView(data)
+    }
     const data = id && id !== 'new' ? await api('plan/' + encodeURIComponent(id)) : null
     if (revision !== stamp) return
     record = data
@@ -473,20 +480,23 @@ async function saveDraft() {
   }
 }
 const stampText = stamp
-async function exportDraft() {
+async function exportDraft(expand = false) {
   validateDraft()
+  const mark = revision
   const result = await api('preview', payload())
+  if (mark !== revision) return
   lastPrompt = result.prompt
-  show(
-    `<div class="dialog-bar"><h2 id="panel-name">${result.complete ? '制作说明' : '创作简报'}</h2>${panelClose}</div>
-  <div class="export-body">
-     ${!result.complete ? '<p class="muted">主画面尚未填写，当前可导出需求和参考清单。</p>' : ''}
-     ${result.notes.map((n) => `<div class="warning"><b>${e(n.title)}</b> · ${n.quotes.map((q) => e(q.text)).join('、')}<p>${e(n.advice)}</p></div>`).join('')}
-     <pre class="prose">${e(lastPrompt)}</pre>
-  </div>
-  <footer class="dialog-foot"><button class="btn plain" data-act="copy">${icon('copy', 16)} 复制</button><button class="btn accent" data-act="download">${icon('download', 16)} 下载文本</button></footer>`,
-    'method-detail',
-  )
+  delivery(result, record?.share, dirty || record?.share?.revision !== record?.revision)
+  if (expand) shareOptions()
+}
+async function changeSharing(publish) {
+  const mark = revision
+  if (publish && (!record || dirty) && !(await saveDraft())) return
+  const result = await api('share', { ...entry(record), publish })
+  if (revision !== mark) return
+  record.share = result.key ? result : null
+  await exportDraft(publish)
+  toast(publish ? '已更新只读链接' : '已取消分享，原链接失效')
 }
 function selector() {
   const source = draft
@@ -746,6 +756,23 @@ export async function planAction(btn) {
       break
     case 'export':
       return exportDraft()
+    case 'print':
+      return window.print()
+    case 'save-shared': {
+      const saved = await api('save', payload())
+      if (state.view === 'share') {
+        location.hash = 'plan/' + saved.id
+        toast('已保存副本，可以继续编辑')
+      }
+      break
+    }
+    case 'share-options':
+      return shareOptions()
+    case 'copy-share':
+      return copy($('#sharing input').value)
+    case 'publish':
+    case 'revoke':
+      return changeSharing(act === 'publish')
     case 'copy':
       return copy(lastPrompt)
     case 'download':

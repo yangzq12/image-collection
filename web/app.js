@@ -217,7 +217,7 @@ function imageCard(p, index) {
 }
 function methodCard(m) {
   return `<article class="method-card">
-   <button data-act="method" data-key="${m.id}" aria-label="查看方法，${e(m.name)}">
+   <button data-act="method" data-key="${m.id}">
       <span class="method-cover">${media(m.cover)}<span class="cover-count">${icon('photo', 15)} ${m.count} 张案例</span></span>
       <span class="method-description">
        <small>${e(m.layer)} · ${e(m.post)}${m.status === '在用' ? '' : ' · 暂停使用'}</small>
@@ -856,19 +856,26 @@ async function route() {
     view = detail[1] === 'photo' ? 'home' : 'methods'
     history.replaceState(null, '', '#' + view)
   }
-  if (!['home', 'methods', 'saved', 'plans', 'plan'].includes(view)) view = 'home'
+  if (!['home', 'methods', 'saved', 'plans', 'plan', 'share'].includes(view)) view = 'home'
   if (!keepQuery && state.view !== view) resetQuery()
   keepQuery = false
   leaveWorkspace()
   state.view = view
   state.images = []
   $$('.bar [data-tab]').forEach((el) => {
-    if (el.dataset.tab === (view === 'plan' ? 'plans' : view)) el.setAttribute('aria-current', 'page')
+    if (el.dataset.tab === (['plan', 'share'].includes(view) ? 'plans' : view))
+      el.setAttribute('aria-current', 'page')
     else el.removeAttribute('aria-current')
   })
   document.title =
-    { home: '灵感图库', methods: '设计方法', plans: '创作空间', plan: '编辑方案', saved: '我的收藏' }[view] +
-    ' · 图片知识库'
+    {
+      home: '灵感图库',
+      methods: '设计方法',
+      plans: '创作空间',
+      plan: '编辑方案',
+      share: '查看方案',
+      saved: '我的收藏',
+    }[view] + ' · 图片知识库'
   if (isGallery()) {
     renderBrowser()
     if (detail) await openDetail(detail[1], detail[2])

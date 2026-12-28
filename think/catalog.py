@@ -16,9 +16,8 @@ from net import DATA, ROOT
 from PIL import Image, ImageOps, UnidentifiedImageError
 from review import action
 from runtime import Busy
-from storage import pack
-
 from search_text import TextIndex, normalize
+from storage import pack
 
 WAYS = ("巧思", "讲解", "展示", "感染", "证明", "素材")
 SOURCES = {
@@ -374,7 +373,7 @@ class Catalog:
             }
 
     def prompt(self, key):
-        """只在网站登录后按需查看。本机资料不进入公开索引、模型上下文或 MCP。"""
+        """只在站内按需查看。本机资料不进入公开索引、模型上下文或 MCP。"""
         self._item(key)
         with self.lock:
             if self._prompts is None:

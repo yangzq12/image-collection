@@ -129,7 +129,7 @@ def agent(studio):
         methods: list[str] | None = None,
         ratio: str = "",
     ) -> str:
-        """把已经完成的方案保存到网站的方案库。仅在用户要求保存时调用，所有获授权的使用者可见。"""
+        """仅在用户要求保存时调用。返回只读链接，持有链接的访问者可以另存方案。"""
         try:
             plan = studio.save(
                 dict(
@@ -144,7 +144,8 @@ def agent(studio):
                     ratio=ratio,
                 )
             )
-            return pack({"id": plan["id"], "route": "/#plan/" + plan["id"]})
+            link = studio.share({**plan, "publish": True})
+            return pack({"id": plan["id"], "route": "/#share/" + link["key"]})
         except ERRORS as exc:
             return pack({"error": describe(exc)[0]})
 

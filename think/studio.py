@@ -4,6 +4,7 @@ import json
 import re
 import secrets
 import time
+from copy import copy
 
 from catalog import clean, integer, strings
 from revision import RATIOS, proof
@@ -21,6 +22,15 @@ CREATE TABLE IF NOT EXISTS project_runs(
  original TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS by_project ON project_runs(project);
+CREATE TABLE IF NOT EXISTS project_spaces(
+ id TEXT PRIMARY KEY REFERENCES projects(id), space TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS by_space ON project_spaces(space);
+INSERT OR IGNORE INTO project_spaces SELECT id,'local' FROM projects;
+CREATE TABLE IF NOT EXISTS shared_plans(
+ key TEXT PRIMARY KEY, project TEXT UNIQUE NOT NULL REFERENCES projects(id),
+ revision INTEGER NOT NULL, snapshot TEXT NOT NULL
+);
 """
 FIELDS = {
     "topic": 800,
@@ -64,11 +74,18 @@ def proposal(result, number):
 
 class Studio:
     def __init__(self, catalog):
+        self.space = "local"
         self.library = catalog
         self.rt = catalog.rt
         self.db = catalog.db
         with self.db.mutex:
             self.db.conn.executescript(SCHEMA)
+
+    def in_space(self, space):
+        """每个请求有自己的范围，不能把访问者写在共用的服务对象上。"""
+        personal = copy(self)
+        personal.space = space
+        return personal
 
     def _body(self, body):
         data = {k: clean(body.get(k, ""), n, required=k == "topic") for k, n in FIELDS.items()}
@@ -106,7 +123,10 @@ class Studio:
         return {"prompt": prompt, "notes": result["notes"], "complete": bool(data["picture"])}
 
     def _get(self, key):
-        row = self.db.first("SELECT * FROM projects WHERE id=?", (identifier(key),))
+        row = self.db.first(
+            "SELECT p.* FROM projects p JOIN project_spaces s USING(id) WHERE p.id=? AND s.space=?",
+            (identifier(key), self.space),
+        )
         if not row:
             raise KeyError("没有找到这个方案")
         return {
@@ -135,7 +155,42 @@ class Studio:
                           WHERE r.project=? ORDER BY j.created DESC,j.rowid DESC""",
                 (key,),
             )
-            return {**self._public(data), "runs": [dict(r) for r in runs]}
+            link = self.db.first("SELECT key,revision FROM shared_plans WHERE project=?", (key,))
+            return {
+                **self._public(data),
+                "runs": [dict(r) for r in runs],
+                "share": dict(link) if link else None,
+            }
+
+    def share(self, body):
+        """只分享明确选定的一个版本，后续编辑、偏好和写作记录均留在原方案。"""
+        with self.db.transaction():
+            record = self._check(body, True)
+            project = record["id"]
+            if body.get("publish") is False:
+                self.db.rows("DELETE FROM shared_plans WHERE project=?", (project,))
+                return {"key": None}
+            if body.get("publish") is not True or record["archived"]:
+                raise ValueError("请确认要分享的方案")
+            snapshot = {k: record[k] for k in (*FIELDS, "methods", "images")}
+            link = self.db.first("SELECT key FROM shared_plans WHERE project=?", (project,))
+            key = link["key"] if link else secrets.token_hex(16)
+            self.db.rows(
+                """INSERT INTO shared_plans VALUES(?,?,?,?) ON CONFLICT(project) DO UPDATE SET
+                revision=excluded.revision, snapshot=excluded.snapshot""",
+                (key, project, record["revision"], pack(snapshot)),
+            )
+            return {"key": key, "revision": record["revision"]}
+
+    def shared(self, key):
+        row = self.db.first("SELECT snapshot FROM shared_plans WHERE key=?", (identifier(key),))
+        if not row:
+            raise KeyError("分享已取消，或链接不完整")
+        self.library.refresh()
+        return self._public(json.loads(row["snapshot"]))
+
+    def list_plans(self, body):
+        return self.recent(body.get("query", ""), body.get("archived", False), body.get("offset", 0))
 
     def recent(self, query="", archived=False, offset=0):
         query = clean(query, 200)
@@ -147,10 +202,10 @@ class Studio:
             """SELECT p.*,
                   (SELECT j.state FROM jobs j JOIN project_runs r ON j.token=r.token WHERE r.project=p.id
                     ORDER BY j.created DESC,j.rowid DESC LIMIT 1) AS state
-                FROM projects p WHERE archived=? AND
+                FROM projects p JOIN project_spaces s USING(id) WHERE s.space=? AND archived=? AND
                 (instr(lower(json_extract(p.body,'$.title')),lower(?)) OR instr(lower(json_extract(p.body,'$.topic')),lower(?)))
                 ORDER BY updated DESC,p.rowid DESC LIMIT 25 OFFSET ?""",
-            (archived, query, query, offset),
+            (self.space, archived, query, query, offset),
         )
         results = []
         for row in rows[:24]:
@@ -205,6 +260,8 @@ class Studio:
             else:
                 record = {"id": secrets.token_hex(16), "archived": False, "revision": 0}
             self._write({**record, **data})
+            if "id" not in body:
+                self.db.rows("INSERT INTO project_spaces VALUES(?,?)", (record["id"], self.space))
         return self.get(record["id"])
 
     def archive(self, body):
@@ -214,6 +271,8 @@ class Studio:
                 raise ValueError("请选择归档或恢复")
             if body["archived"] and any(r["state"] in ACTIVE for r in self._runs(record["id"])):
                 raise Busy("请先结束正在进行的写作")
+            if body["archived"]:
+                self.db.rows("DELETE FROM shared_plans WHERE project=?", (record["id"],))
             self._write({**record, "archived": body["archived"]})
         return self.get(record["id"])
 
@@ -226,8 +285,9 @@ class Studio:
     def _run(self, key, token):
         row = self.db.first(
             """SELECT j.sid,j.state,r.original FROM project_runs r JOIN jobs j USING(token)
-                         WHERE r.project=? AND r.token=?""",
-            (identifier(key), identifier(token)),
+                         JOIN project_spaces s ON s.id=r.project
+                         WHERE r.project=? AND r.token=? AND s.space=?""",
+            (identifier(key), identifier(token), self.space),
         )
         if not row:
             raise KeyError("未找到本方案的任务")

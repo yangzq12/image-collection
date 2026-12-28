@@ -101,8 +101,8 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
                 images=[photo],
                 methods=["C02"],
             )
-            self.assertEqual(plan["route"], "/#plan/" + plan["id"])
-            return plan["id"]
+            self.assertRegex(plan["route"], r"^/#share/[0-9a-f]{32}$")
+            return plan["id"], plan["route"].split("/")[-1]
 
     def verify(self, env, pid):
         with closing(sqlite3.connect(env["THINK_DATABASE"])) as db:
@@ -119,7 +119,7 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
                 command=sys.executable, args=["-IB", str(HERE / "agent.py")], env=env
             )
             async with stdio_client(params, errlog=err) as streams:
-                pid = await self.exchange(streams)
+                pid, key = await self.exchange(streams)
             self.verify(env, pid)
 
     async def test_http(self):
@@ -146,7 +146,8 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
                                 self.fail(err.read()[:800])
                             await asyncio.sleep(0.08)
                             continue
-                        self.assertEqual(response.status_code, 401)
+                        self.assertEqual(response.status_code, 200)
+                        self.assertNotIn("www-authenticate", response.headers)
                         break
                     else:
                         self.fail("测试服务未就绪")
@@ -160,9 +161,10 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
                             (await client.post(url + "/mcp", headers=header)).status_code, 403
                         )
                     async with streamable_http_client(url + "/mcp", http_client=client) as streams:
-                        pid = await self.exchange(streams)
+                        pid, key = await self.exchange(streams)
                     self.verify(env, pid)
-                    response = await client.get(url + "/api/plan/" + pid, auth=("gallery", "testing"))
+                    self.assertEqual((await client.get(url + "/api/plan/" + pid)).status_code, 404)
+                    response = await client.get(url + "/api/share/" + key)
                     self.assertEqual(response.json()["title"], "智能体方案")
             finally:
                 child.terminate()
@@ -182,7 +184,7 @@ if __name__ == "__main__":
         from platform_server import create_app
 
         with closing(Runtime(database())) as runtime:
-            app = create_app(current_studio(runtime), "testing")
+            app = create_app(current_studio(runtime))
             uvicorn.run(app, host="127.0.0.1", port=int(sys.argv[-1]), proxy_headers=False)
     else:
         unittest.main()

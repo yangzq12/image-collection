@@ -1,11 +1,10 @@
-"""带认证的图片知识库。网页、业务接口和仅回环可用的 MCP 共享一套处理逻辑。"""
+"""可信内网的图片知识库。网页、业务接口和仅回环可用的 MCP 共享一套处理逻辑。"""
 
 import asyncio
-import base64
-import binascii
-import hmac
+import hashlib
 import json
 import os
+import re
 import secrets
 import sys
 from pathlib import Path
@@ -28,8 +27,8 @@ from starlette.routing import Route
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
-ASSETS = {"app.css", "app.js", "studio.js", "ui.js", "picker.js"}
-PASSWORD = ROOT / "data/password.txt"
+ASSETS = {"app.css", "app.js", "studio.js", "ui.js", "picker.js", "delivery.js"}
+SPACE = re.compile("[a-f0-9]{64}")
 CSP = (
     "default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; "
     "img-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'"
@@ -37,24 +36,27 @@ CSP = (
 UPLOAD_LIMIT = MAX_FILE + 48 * 1024
 
 
-def password():
-    PASSWORD.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if not PASSWORD.exists():
-        with os.fdopen(os.open(PASSWORD, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as out:
-            out.write(secrets.token_urlsafe(18))
-    value = PASSWORD.read_text().strip()
-    if not value:
-        raise RuntimeError("密码不能为空")
-    return value
+def workspace(request):
+    """让同一浏览器找回自己的方案。图库、方法和搜索均可直接访问。"""
+    token = request.cookies.get("ic_space", "")
+    if not SPACE.fullmatch(token):
+        token = secrets.token_hex(32)
+        request.state.new_space = token
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
-def authorized(headers, secret):
-    try:
-        scheme, encoded = headers.get("authorization", "").split(" ", 1)
-        given = base64.b64decode(encoded, validate=True)
-        return scheme.lower() == "basic" and hmac.compare_digest(given, secret)
-    except (ValueError, binascii.Error):
-        return False
+def remember(request, response):
+    if token := getattr(request.state, "new_space", None):
+        response.set_cookie(
+            "ic_space",
+            token,
+            max_age=365 * 86400,
+            httponly=True,
+            samesite="lax",
+            secure=request.url.scheme == "https",
+            path="/api",
+        )
+    return response
 
 
 def match_origin(headers):
@@ -79,10 +81,9 @@ def error(message, status):
 
 
 class Gateway:
-    def __init__(self, app, tools, secret):
+    def __init__(self, app, tools):
         self.app = app
         self.tools = tools
-        self.secret = ("gallery:" + secret).encode()
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
@@ -117,10 +118,6 @@ class Gateway:
                 h.setdefault("cache-control", "no-store")
             await send(event)
 
-        if not authorized(headers, self.secret):
-            response = error("需要账户和密码", 401)
-            response.headers["WWW-Authenticate"] = 'Basic realm="gallery", charset="UTF-8"'
-            return await response(scope, receive, secure)
         if scope["method"] == "POST":
             if not match_origin(headers) or headers.get("x-image-library") != "1":
                 return await error("请在本网站内操作", 403)(scope, receive, secure)
@@ -132,7 +129,7 @@ class Gateway:
         return await self.app(scope, receive, secure)
 
 
-def create_app(studio, secret):
+def create_app(studio):
     library = studio.library
     rt = studio.rt
     tools = agent(studio).streamable_http_app(
@@ -166,13 +163,15 @@ def create_app(studio, secret):
             return FileResponse(WEB / name, headers={"Cache-Control": "no-cache"})
         if path.startswith("/media/"):
             file = library.file(request.path_params["key"], request.query_params.get("full") != "1")
-            return FileResponse(
-                file, headers={"Cache-Control": "private, max-age=86400", "Vary": "Authorization"}
-            )
+            return FileResponse(file, headers={"Cache-Control": "private, max-age=86400"})
         if path == "/api/info":
-            return JSONResponse(info())
+            workspace(request)
+            return remember(request, JSONResponse(info()))
+        if path.startswith("/api/share/"):
+            return JSONResponse(studio.shared(request.path_params["key"]))
         if path.startswith("/api/plan/"):
-            return JSONResponse(studio.get(request.path_params["key"]))
+            personal = studio.in_space(workspace(request))
+            return JSONResponse(personal.get(request.path_params["key"]))
         if path.startswith("/api/photo/"):
             key = request.path_params["key"]
             item = library.detail(key)
@@ -216,15 +215,16 @@ def create_app(studio, secret):
         "learn": library.learn,
         "use-method": library.use_method,
         "note": library.write_note,
-        "save": studio.save,
-        "preview": studio.preview,
-        "plans": lambda b: studio.recent(
-            b.get("query", ""), b.get("archived", False), b.get("offset", 0)
-        ),
-        "archive": studio.archive,
-        "generate": studio.generate,
-        "job": studio.control,
-        "adopt": studio.adopt,
+    }
+    personal_actions = {
+        "save": "save",
+        "preview": "preview",
+        "plans": "list_plans",
+        "archive": "archive",
+        "generate": "generate",
+        "job": "control",
+        "adopt": "adopt",
+        "share": "share",
     }
 
     async def post(request: Request):
@@ -243,15 +243,18 @@ def create_app(studio, secret):
                 if not isinstance(body, dict):
                     raise ValueError("请填写有效的图片信息")
                 return JSONResponse(await asyncio.to_thread(library.write_note, body, raw))
-        if action not in actions:
+        handler = actions.get(action)
+        if action in personal_actions:
+            handler = getattr(studio.in_space(workspace(request)), personal_actions[action])
+        if not handler:
             return error("没有这个入口", 404)
         if kind != "application/json":
             return error("请提交 JSON 对象", 415)
         body = await request.json()
         if not isinstance(body, dict):
             raise ValueError("请提交有效的对象")
-        result = await asyncio.to_thread(actions[action], body)
-        return JSONResponse(result)
+        result = await asyncio.to_thread(handler, body)
+        return remember(request, JSONResponse(result))
 
     async def failure(request, exc):
         if isinstance(exc, (RecursionError, UnicodeError, json.JSONDecodeError)):
@@ -275,6 +278,7 @@ def create_app(studio, secret):
             "/api/photo/{key:path}",
             "/api/method/{key}",
             "/api/plan/{key}",
+            "/api/share/{key}",
         )
     ]
     routes.append(Route("/api/{action}", post, methods=["POST"]))
@@ -284,7 +288,7 @@ def create_app(studio, secret):
         max_body_size=UPLOAD_LIMIT,
     )
     app.router.redirect_slashes = False
-    return Gateway(GZipMiddleware(app, minimum_size=4096, compresslevel=4), tools, secret)
+    return Gateway(GZipMiddleware(app, minimum_size=4096, compresslevel=4), tools)
 
 
 def main():
@@ -297,7 +301,7 @@ def main():
     try:
         studio = current_studio(runtime)
         resources()
-        app = create_app(studio, password())
+        app = create_app(studio)
         uvicorn.run(
             app,
             host=host,

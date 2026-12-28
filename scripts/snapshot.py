@@ -164,7 +164,7 @@ def main():
         if args.cmd == "create":
             path = create(include_media=args.media, directory=args.directory)
             print("已完成备份并校验", path)
-            print("包含私有记录，未加密。登录口令和模型配置请另行保管。")
+            print("包含私有记录，未加密。模型配置请另行保管。")
         else:
             target = args.target if args.cmd == "restore" else None
             count = verify(args.file, restore=target)

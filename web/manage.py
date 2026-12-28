@@ -1,7 +1,6 @@
 """管理本站唯一服务。只操作工作目录、启动文件、启动时刻和端口一致的进程。"""
 
 import argparse
-import base64
 import fcntl
 import json
 import os
@@ -10,7 +9,6 @@ import socket
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -78,7 +76,7 @@ class Service:
         return pid
 
     def owns_listener(self, pid):
-        """核实该进程实际持有端口，再向它提供站点口令。"""
+        """核实该进程实际持有端口，避免误操作其他服务。"""
         if not pid:
             return False
         proc = Path(f"/proc/{pid}")
@@ -100,13 +98,8 @@ class Service:
             pass
         return False
 
-    def request(self, path, auth=True, body=None):
+    def request(self, path, body=None):
         headers = {}
-        if auth:
-            secret = (DATA / "password.txt").read_text().strip()
-            headers["Authorization"] = (
-                "Basic " + base64.b64encode(("gallery:" + secret).encode()).decode()
-            )
         if body is not None:
             headers.update({"Content-Type": "application/json", "X-Image-Library": "1"})
         req = urllib.request.Request(
@@ -120,17 +113,9 @@ class Service:
     def check(self):
         if not self.owns_listener(self.pid()):
             raise RuntimeError("平台尚未监听本站端口")
-        try:
-            self.request("/", False)
-        except urllib.error.HTTPError as e:
-            e.close()
-            if e.code != 401:
-                raise
-        else:
-            raise RuntimeError("首页缺少登录保护")
         if b"/assets/app.js" not in self.request("/"):
             raise RuntimeError("首页不完整")
-        for asset in ("app.css", "app.js", "studio.js", "ui.js", "picker.js"):
+        for asset in ("app.css", "app.js", "studio.js", "ui.js", "picker.js", "delivery.js"):
             if not self.request("/assets/" + asset):
                 raise RuntimeError("页面资源不完整")
         info = json.loads(self.request("/api/info"))

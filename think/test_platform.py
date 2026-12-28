@@ -1,6 +1,5 @@
 """用临时数据验证网站、图库和创作。写手使用固定的手填答案。"""
 
-import base64
 import json
 import logging
 import os
@@ -28,10 +27,7 @@ from runtime import Busy, Runtime
 from studio import Studio
 from test_flow import fixture
 
-AUTH = {
-    "Authorization": "Basic " + base64.b64encode(b"gallery:testing").decode(),
-    "X-Image-Library": "1",
-}
+API_HEADERS = {"X-Image-Library": "1"}
 
 
 def sample():
@@ -60,39 +56,86 @@ class Application(unittest.TestCase):
         cls.lib.prompt_path.parent.mkdir(parents=True, exist_ok=True)
         cls.lib.prompt_path.write_text(json.dumps({cls.pic: "privatepromptfixturez831"}))
         cls.studio = Studio(cls.lib)
-        cls.client = cls.enterClassContext(TestClient(create_app(cls.studio, "testing")))
+        cls.client = cls.enterClassContext(TestClient(create_app(cls.studio)))
         cls.enterClassContext(patch.dict(os.environ, THINK_DISABLE_PAID="1"))
         cls.enterClassContext(patch.object(llm, "LEDGER", cls.root / "calls.jsonl"))
         cls.enterClassContext(patch.object(llm, "post", side_effect=AssertionError("不能调用外部接口")))
 
     def post(self, path, body, expected=200):
-        r = self.client.post("/api/" + path, json=body, headers=AUTH)
+        r = self.client.post("/api/" + path, json=body, headers=API_HEADERS)
         self.assertEqual(r.status_code, expected, r.text[:160])
         return r.json()
 
     def get(self, path, expected=200):
-        r = self.client.get(path, headers=AUTH, follow_redirects=False)
+        r = self.client.get(path, headers=API_HEADERS, follow_redirects=False)
         self.assertEqual(r.status_code, expected, path)
         return r
 
-    def test_login_and_isolation(self):
-        for url in (
-            "/",
-            "/assets/app.js",
-            "/api/info",
-            "/media/" + self.pic,
-            "/api/prompt/" + self.pic,
-            "/.git/config",
-        ):
-            for bad in ("", "Basic ??", "Basic Og==", "Bearer token"):
-                r = self.client.get(url, headers={"authorization": bad})
-                self.assertEqual(r.status_code, 401)
-                self.assertIn("Basic", r.headers["www-authenticate"])
+    def test_separate_browsers_and_read_only_sharing(self):
+        self.get("/api/info")
+        with TestClient(create_app(self.studio)) as visitor:
+            res = visitor.get("/api/info")
+            self.assertIn("HttpOnly", res.headers["set-cookie"])
+            self.assertNotEqual(visitor.cookies.get("ic_space"), self.client.cookies.get("ic_space"))
+            plan = self.post(
+                "save", {"title": "单独保存", "topic": "一张公园长椅", "images": [self.pic]}
+            )
+            key = plan["id"]
+            self.assertEqual(visitor.get("/api/plan/" + key).status_code, 404)
+            self.assertEqual(
+                visitor.post("/api/plans", headers=API_HEADERS, json={}).json()["projects"], []
+            )
+            for api in ["save", "preview", "archive", "share", "generate", "job", "adopt"]:
+                body = dict(
+                    plan,
+                    publish=True,
+                    token="f" * 32,
+                    number=1,
+                    paid=True,
+                    action="status",
+                    archived=True,
+                )
+                self.assertEqual(
+                    visitor.post("/api/" + api, json=body, headers=API_HEADERS).status_code, 404, api
+                )
+            link = self.post("share", dict(plan, publish=True))
+            self.assertNotEqual(key, link["key"])
+            path = "/api/share/" + link["key"]
+            shared = visitor.get(path).json()
+            for private in ["id", "revision", "adoption", "runs", "share", "space", "archived"]:
+                self.assertNotIn(private, shared)
+            self.assertEqual(shared["references"][0]["id"], self.pic)
+            self.assertEqual(shared["topic"], plan["topic"])
+            edited = self.post("save", dict(plan, topic="修改后还没分享"))
+            self.assertEqual(visitor.get(path).json()["topic"], plan["topic"])
+            self.post("share", dict(plan, publish=True), 409)
+            self.post("share", dict(edited, publish=True))
+            self.assertEqual(visitor.get(path).json()["topic"], edited["topic"])
+            self.post("share", dict(edited, publish=False))
+            self.assertEqual(visitor.get(path).status_code, 404)
+            new_link = self.post("share", dict(edited, publish=True))
+            self.assertNotEqual(link["key"], new_link["key"])
+            self.post("archive", dict(edited, archived=True))
+            self.assertEqual(visitor.get("/api/share/" + new_link["key"]).status_code, 404)
+            self.assertNotIn("space", edited)
+
+    def test_open_access_and_isolation(self):
+        for url in ("/", "/assets/app.js", "/api/info", "/api/prompt/" + self.pic):
+            r = self.client.get(url)
+            self.assertEqual(r.status_code, 200)
+            self.assertNotIn("www-authenticate", r.headers)
+        self.assertEqual(self.client.get("/.git/config").status_code, 404)
         home = self.get("/")
         self.assertIn("frame-ancestors 'none'", home.headers["content-security-policy"])
         self.assertIn("/assets/app.js", home.text)
         self.assertEqual(self.get("/api/info").headers["cache-control"], "no-store")
-        for path in ("/assets/app.js", "/assets/app.css", "/assets/studio.js", "/assets/ui.js"):
+        for path in (
+            "/assets/app.js",
+            "/assets/app.css",
+            "/assets/studio.js",
+            "/assets/ui.js",
+            "/assets/delivery.js",
+        ):
             self.assertTrue(self.get(path).content)
         for path in ("/think", "/think/", "/library", "/library/", "/upload"):
             self.assertEqual(self.get(path, 303).headers["location"], "/#home")
@@ -108,7 +151,7 @@ class Application(unittest.TestCase):
             "/think/old",
             "/study-assets/a.jpg",
         ):
-            self.assertIn(self.client.get(path, headers=AUTH).status_code, (404, 405))
+            self.assertIn(self.client.get(path, headers=API_HEADERS).status_code, (404, 405))
         self.get("/mcp", 403)
         self.get("/api/plan/!invalid", 400)
         self.get("/api/plan/" + "c" * 32, 404)
@@ -121,16 +164,20 @@ class Application(unittest.TestCase):
             {"X-Image-Library": ""},
             {"Origin": "https://testserver/other"},
         ):
-            r = self.client.post("/api/save", json={"topic": "拒绝写入"}, headers={**AUTH, **extra})
+            r = self.client.post(
+                "/api/save", json={"topic": "拒绝写入"}, headers={**API_HEADERS, **extra}
+            )
             self.assertEqual(r.status_code, 403)
-        self.assertEqual(self.client.post("/api/not-present", headers=AUTH, json={}).status_code, 404)
-        self.assertEqual(self.client.post("/api/upload", headers=AUTH, json={}).status_code, 415)
         self.assertEqual(
-            self.client.post("/api/search", headers=AUTH, content=b"not json").status_code, 415
+            self.client.post("/api/not-present", headers=API_HEADERS, json={}).status_code, 404
+        )
+        self.assertEqual(self.client.post("/api/upload", headers=API_HEADERS, json={}).status_code, 415)
+        self.assertEqual(
+            self.client.post("/api/search", headers=API_HEADERS, content=b"not json").status_code, 415
         )
         for path, size in (("save", MAX_BODY), ("upload", UPLOAD_LIMIT)):
             over = self.client.post(
-                "/api/" + path, headers={**AUTH, "content-length": str(size + 1)}, content=b"{}"
+                "/api/" + path, headers={**API_HEADERS, "content-length": str(size + 1)}, content=b"{}"
             )
             self.assertEqual(over.status_code, 413)
         for data in (
@@ -141,7 +188,7 @@ class Application(unittest.TestCase):
             b"[" * 1200 + b"]" * 1200,
         ):
             r = self.client.post(
-                "/api/search", headers={**AUTH, "content-type": "application/json"}, content=data
+                "/api/search", headers={**API_HEADERS, "content-type": "application/json"}, content=data
             )
             self.assertEqual(r.status_code, 400)
         for body in (
@@ -250,7 +297,7 @@ class Application(unittest.TestCase):
         def upload(raw):
             return self.client.post(
                 "/api/upload",
-                headers=AUTH,
+                headers=API_HEADERS,
                 files={"image": ("../../sample.png", raw, "image/png")},
                 data={"note": json.dumps(data)},
             )

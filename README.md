@@ -23,9 +23,7 @@ python3 -m venv .venv
 python3 -IB web/manage.py check
 ```
 
-打开 [http://127.0.0.1:3395/](http://127.0.0.1:3395/)，用户名是 `gallery`。首次启动在 `data/password.txt` 创建随机口令。已有安装会沿用该文件，修改后重启生效。
-
-默认监听 `0.0.0.0:3395`，供可信内网使用。只在本机使用时，可用 `GALLERY_HOST=127.0.0.1 ./web/start.sh` 启动。网页使用 HTTP Basic 登录，跨不可信网络时须在前面配置 HTTPS，避免代理转发 `/mcp`。不要把口令、密钥或登录链接放进 Git。
+直接打开 [图片知识库](http://127.0.0.1:3395/)，无需注册或登录。默认监听 `0.0.0.0:3395`，用于可信内网。能访问该地址的人可以读图库、打开还原词、补充共享知识，付费写作启用时也能确认使用站点额度。仅在本机使用时用 `GALLERY_HOST=127.0.0.1 ./web/start.sh` 启动。请勿将此服务直接暴露在公网或向外转发 `/mcp`。
 
 ```sh
 python3 -IB web/manage.py status
@@ -33,7 +31,7 @@ python3 -IB web/manage.py restart
 ./web/stop.sh
 ```
 
-启动器会检查登录保护、页面资源、数据库、检索和可用的缩略图。停止前核实服务进程和端口，有写作任务时先等任务结束或在方案中停止。运行日志在 `data/platform.log`。
+启动器会检查首页直达、页面资源、数据库、检索和可用的缩略图。停止前核实服务进程和端口，有写作任务时先等任务结束或在方案中停止。运行日志在 `data/platform.log`。
 
 ## 数据与备份
 
@@ -43,12 +41,14 @@ python3 -IB web/manage.py restart
 | --- | --- |
 | `library/`、`data/observe/thumbs/` | 文字观察对应的原图及缩略图 |
 | `images/`、`thumbs/`、`data/pictures.json`、`data/marks.json` | 本机补充素材及其标记 |
-| `data/observe/restore-prompts.json` | 已登录用户按需打开的还原提示词 |
+| `data/observe/restore-prompts.json` | 站内按需查看的还原提示词 |
 | `data/collection/` | 站内上传的图片与缩略图 |
 | `data/think/platform.sqlite3` | 笔记、本站方法、方案、写作记录与采纳 |
 | `data/think/calls.jsonl`、`data/think/cache/` | 97API 计费记录与响应缓存 |
 
-站内共用一个账户。保存的方案、笔记和新增方法对所有登录者可见。草稿、收藏和个人偏好留在当前浏览器，清除浏览器数据前请先保存方案。
+图片、笔记和方法由站内共用。收藏、个人偏好和临时草稿留在浏览器。保存的方案在服务器上，通过当前地址的浏览器 Cookie 自动找回。共用一个浏览器配置的人会看到相同内容。更换设备、清除网站数据或 Cookie 失效后无法直接找回，请提前导出重要方案。
+
+点击「检查与导出」里的「分享」可以生成只读链接。只有明确更新分享才会替换已分享的文字。取消分享或归档会使原链接失效，接收者已保存的副本会保留。
 
 ```sh
 .venv/bin/python -IB scripts/snapshot.py create
@@ -57,9 +57,9 @@ python3 -IB web/manage.py restart
 .venv/bin/python -IB scripts/snapshot.py restore /path/to/platform.zip /path/to/new-directory
 ```
 
-默认快照保存在 `data/think/private/`，含上传图片、数据库、补充素材清单、还原词和费用记录。`--media` 另含现用图库的原图和缩略图，需要本机媒体齐全。快照未加密，请存入受控目录。另行保管 `.env` 和 `data/password.txt`。
+默认快照保存在 `data/think/private/`，含上传图片、数据库、补充素材清单、还原词和费用记录。`--media` 另含现用图库的原图和缩略图，需要本机媒体齐全。快照未加密，请存入受控目录。另行保管 `.env`。
 
-恢复命令只写到尚不存在的目录。换机时先在新机器克隆代码，保持服务未启动，将校验后的恢复目录内容并入全新仓库，补回口令和可选配置，再启动检查。迁移时同步保留最新账本，避免用旧快照覆盖后续费用。
+恢复命令只写到尚不存在的目录。换机时先在新机器克隆代码，保持服务未启动，将校验后的恢复目录内容并入全新仓库，补回可选配置，再启动检查。迁移时同步保留最新账本，避免用旧快照覆盖后续费用。
 
 ## 创作和智能体
 
@@ -75,7 +75,7 @@ python3 -IB web/manage.py restart
 | `think` | 默认返回分步任务。仅在用户明确授权后传 `paid=true` 自动写作 |
 | `think_step` | 读取或提交步骤。提交时带回 `session`、`revision` 和答案 JSON 字符串 `answers` |
 | `think_select` | 记录采纳的原始稿件编号，传 0 撤销 |
-| `save_plan` | 将选定方案保存到创作空间，返回站内路径 |
+| `save_plan` | 保存指定方案，返回可查看和另存的只读路径 |
 
 ## 验证
 
