@@ -1,5 +1,16 @@
+import {
+  wayLabel,
+  noteLabel,
+  observations,
+  editNote,
+  submitNote,
+  clearUpload,
+  learnMethod,
+  learningLabel,
+  submitMethod,
+} from './knowledge.js'
 import { here, goTo, remember, visit, leaveDetails } from './navigation.js'
-import { combine, pickImages } from './picker.js'
+import { combine } from './picker.js'
 import {
   $,
   $$,
@@ -16,7 +27,6 @@ import {
   thumb,
   api,
   copy,
-  cut,
   encode,
   refresh,
   saved,
@@ -29,7 +39,7 @@ import {
   empty,
   options,
 } from './ui.js'
-import { workspace, start, attach, planAction, leaveWorkspace, addMethods, planSubmit } from './studio.js'
+import { workspace, start, attach, attached, planAction, leaveWorkspace, planSubmit } from './studio.js'
 
 $$('[data-icon]').forEach((el) => (el.innerHTML = icon(el.dataset.icon, 19)))
 const filters = { query: '', way: '', source: '', shape: '', order: 'featured', seed: 0, method: '' }
@@ -51,14 +61,6 @@ const isMethods = () => state.view === 'methods' || (state.view === 'saved' && s
 const isGallery = () => ['home', 'methods', 'saved'].includes(state.view)
 const visibleFilter = () =>
   [current.source, current.shape, current.method, current.order === 'newest'].filter(Boolean).length
-const wayLabel = {
-  巧思: '创意巧思',
-  讲解: '信息讲解',
-  展示: '产品展示',
-  感染: '情绪感染',
-  证明: '效果证明',
-  素材: '素材',
-}
 const resetQuery = () => {
   current = { ...filters }
   layer = ''
@@ -123,7 +125,7 @@ function heading() {
       methods
         ? savedTab
           ? ''
-          : `<button class="btn light learn-btn" data-act="learn">${icon('plus', 16)} 提炼方法</button>`
+          : `<button class="btn light learn-btn" data-act="learn">${icon('plus', 16)} <span>${learningLabel()}</span></button>`
         : `<div class="tools"><button class="subtle shuffle" title="换一批" data-act="shuffle" aria-label="换一批">${icon('shuffle', 17)}<span>换一批</span></button>
       <button class="subtle" data-act="filter" aria-label="筛选图片" title="筛选图片">${icon('filter', 17)}<span>筛选</span><b id="filter-count" hidden></b></button>
       ${layoutControls()}</div>`
@@ -438,33 +440,50 @@ function methodLink(m) {
 }
 function sourceLink(kind, key) {
   const route = kind + '/' + encode(key)
-  return `<div class="source-id"><span>${e(key)}</span>
-    <button type="button" class="text-link" data-act="copy-link" data-key="${e(route)}">${icon('link', 15)} 复制链接</button></div>`
+  return `<span class="source-id">${iconBtn('link', '复制链接', 'copy-link', `data-key="${e(route)}"`)}</span>`
+}
+function applyAction(kind, key, label) {
+  if (attached(kind, key))
+    return `<button class="btn light" data-act="close">${icon('check')} 已在方案中</button>`
+  return `<button class="btn accent" data-act="${kind === 'images' ? 'use-image' : 'use-method'}" data-key="${e(key)}">${icon('plus')} ${label}</button>`
 }
 function photoDetail(p) {
   const r = p.record,
     n = p.note
   editing = p
-  const tags = [...(r.tags || []), ...(n?.tags || '').split(/[\s,，、]+/)].filter(Boolean)
+  const tags = [...new Set([...(r.tags || []), ...(n?.tags || '').split(/[\s,，、]+/)].filter(Boolean))]
   const pageNav = photoPointer >= 0 && photoList.length > 1
   const frame = `<div class="detail-image">
    <button class="photo-main" data-act="expand" ${p.hasImage ? 'aria-label="放大图片"' : 'disabled'}>${media(p, { full: true, eager: true })}</button>
    ${pageNav ? `<div class="image-arrows">${iconBtn('left', '上一张', 'prev', photoPointer === 0 ? 'disabled' : '')}<span>${photoPointer + 1} / ${photoList.length}</span>${iconBtn('right', '下一张', 'next', photoPointer === photoList.length - 1 ? 'disabled' : '')}</div>` : ''}
    ${p.hasImage ? `<div class="zoom-action">${iconBtn('expand', '查看大图', 'expand')}</div>` : ''}
  </div>`
-  const primary = `<button class="btn accent" data-act="use-image" data-key="${p.id}">${icon('plus')} 加入方案</button>`
+  const primary = applyAction('images', p.id, '加入方案')
+  const previous = stack.at(-2)
+  const example = p.methods.find((m) => previous?.kind === 'method' && previous.key === m.id && m.evidence)
+  const seen = new Set()
+  const distinct = (text) => {
+    const label = (text || '').replace(/[\s。！!？?]+$/, '')
+    if (!label || seen.has(label)) return false
+    seen.add(label)
+    return true
+  }
+  distinct(p.title)
   show(
     `${frame}
  <section class="detail-side">
-  <div class="detail-top">${backBtn()}<div class="tiny-tags"><span>${e(wayLabel[p.way] || p.way)}</span><span>${e(state.info.sources[p.source] || p.source)}</span></div>${panelClose}</div>
+  <div class="detail-top">${backBtn()}<div class="tiny-tags"><span>${e(wayLabel[p.way] || p.way)}</span><span>${e(state.info.sources[p.source] || p.source)}</span></div>${sourceLink('photo', p.id)}${panelClose}</div>
   <div class="detail-scroll">
    <h2 id="panel-name">${e(p.title)}</h2>
-   ${r.core && p.title !== r.core.replace(/。$/, '') ? `<p class="lead">${e(r.core)}</p>` : ''}
-   ${n?.insight ? `<h3>观察笔记</h3><p>${e(n.insight)}</p>` : ''}
-   ${r.idea ? `<h3>画面解析</h3><p>${e(r.idea)}</p>` : ''}
-   ${r.purpose ? `<h3>表达目的</h3><p>${e(r.purpose)}</p>` : ''}
-   ${tags.length ? `<div class="tiny-tags detail-tags">${tags.map((t) => `<span>${e(t)}</span>`).join('')}</div>` : ''}
-   ${p.methods.length ? `<h3>关联方法</h3>${p.methods.map(methodLink).join('')}` : ''}
+   ${example && distinct(example.evidence) ? `<div class="key-question"><b>${e(example.name)}</b><p>${e(example.evidence)}</p></div>` : ''}
+   ${distinct(r.core) ? `<p class="lead">${e(r.core)}</p>` : ''}
+   ${distinct(n?.insight) ? `<h3>观察笔记</h3><p>${e(n.insight)}</p>` : ''}
+   ${distinct(r.idea) ? `<h3>画面解析</h3><p>${e(r.idea)}</p>` : ''}
+   ${distinct(r.purpose) ? `<h3>表达目的</h3><p>${e(r.purpose)}</p>` : ''}
+   ${tags.length ? `<div class="tiny-tags detail-tags">${tags.map((t) => `<button data-act="tag" data-key="${e(t)}" title="搜索相关图片">${e(t)}</button>`).join('')}</div>` : ''}
+   <div class="case-heading"><h3>设计方法</h3>
+     <button class="text-link" data-act="learn-from">${icon('plus', 14)}用这张图提炼</button></div>
+   ${p.methods.map(methodLink).join('')}
    ${
      r.keys?.length
        ? `<details class="evidence"><summary>画面细节与依据 · ${r.keys.length} 处 ${icon('down', 16)}</summary>
@@ -473,81 +492,25 @@ function photoDetail(p) {
    </details>`
        : ''
    }
+   ${observations(p)}
    ${p.hasPrompt ? `<div class="local-prompt"><button class="text-link" data-act="prompt" data-key="${e(p.id)}">查看还原提示词 ${icon('down', 16)}</button></div>` : ''}
    ${p.similar.length ? `<h3>相关图片</h3>${inlinePics(p.similar)}` : ''}
-   ${sourceLink('photo', p.id)}
   </div>
-  <footer class="dialog-foot">${heart(p.id)}<button class="subtle" data-act="edit-note">${icon('edit', 16)} 编辑笔记</button>${primary}</footer>
+  <footer class="dialog-foot">${heart(p.id)}<button class="subtle" data-act="edit-note">${icon('edit', 16)} ${noteLabel(p)}</button>${primary}</footer>
  </section>`,
     'photo-detail',
   )
 }
-function learnMethod(initial = []) {
-  return pickImages({
-    title: '选两张不同主体的图片',
-    initial,
-    limit: 2,
-    min: 2,
-    confirm: '下一步',
-    onFinish: async (photos) => {
-      const example = (p, i) => `<div class="learning-example" data-pic="${e(p.id)}">
-       <div class="learning-image">${media(p, { full: true, eager: true })}</div>
-       <div>
-         <label>主体 ${i + 1}<input required name="subject" maxlength="50" placeholder="例如，热咖啡"></label>
-         <label>想表达什么<textarea required name="say" rows="2" maxlength="160">${e(cut(p.title, 155))}</textarea></label>
-         <label>画面证据<textarea required name="see" rows="3" maxlength="240" placeholder="写下图中能直接看到的细节"></textarea></label>
-       </div></div>`
-      show(
-        `<div class="dialog-bar"><h2 id="panel-name">提炼设计方法</h2>${panelClose}</div>
-    <form id="learn-form" class="form-pad">
-      <p class="muted">对照两张图，找出换一个主体仍然成立的做法。可点击图片打开大图。</p>
-      ${photos.map(example).join('')}
-      <div class="form-row"><label>方法名称<input maxlength="40" name="name" required placeholder="用一句话说明做法"></label>
-      <label>负责环节<select name="post" required>${options([['', '选择环节'], ...state.info.posts.map((p) => [p.id, p.layer + ' · ' + p.name])], '')}</select></label></div>
-      <label>为什么有效<textarea name="why" rows="2" maxlength="220" required placeholder="这个做法能让观众明白什么？"></textarea></label>
-      <label>使用前先问<input required maxlength="160" name="check" placeholder="写一个可以回答是或否的问题"></label>
-      <label>怎么做<textarea name="how" rows="3" maxlength="350" required placeholder="换成另一个主题也能执行的步骤"></textarea></label>
-      <div class="form-row"><label>适合<textarea name="when" required maxlength="120" rows="2"></textarea></label>
-      <label>慎用<textarea name="not_when" required maxlength="120" rows="2"></textarea></label></div>
-      <label>检索词<input name="terms" required maxlength="160" placeholder="用逗号分开，最多 12 个"></label>
-      <label class="pref"><input type="checkbox" name="confirmed" required>
-        我已核对两张图的依据，同意在站内使用此方法。方法和例证文字可用于智能体及经确认的付费写作。</label>
-      <footer class="dialog-foot"><button type="button" class="btn plain" data-act="close">取消</button>
-        <button class="btn accent" type="submit">收录方法</button></footer>
-    </form>`,
-        'method-detail',
-      )
-      for (const [i, el] of $$('.learning-image').entries()) {
-        if (photos[i].hasImage) {
-          const a = document.createElement('a')
-          a.href = thumb(photos[i], true)
-          a.target = '_blank'
-          a.rel = 'noopener'
-          a.append(el.firstElementChild)
-          el.append(a)
-        }
-      }
-    },
-  })
-}
-
 async function saveMethod(form) {
-  const data = new FormData(form)
-  const examples = $$('.learning-example', form).map((el) => ({
-    pic: el.dataset.pic,
-    ...Object.fromEntries($$('[name]', el).map((field) => [field.name, field.value])),
-  }))
-  const body = Object.fromEntries(
-    ['post', 'name', 'why', 'check', 'how', 'when', 'not_when', 'terms'].map((k) => [k, data.get(k)]),
-  )
-  const item = await api('learn', { ...body, examples, confirmed: data.has('confirmed') })
+  const item = await submitMethod(form)
+  if (!item) return
   await refresh()
   if (!form.isConnected) return
-  resetQuery()
-  renderBrowser()
-  stack = []
-  await openDetail('method', item.id)
-  toast('已收录，可从来源图或方法库打开')
+  selection = null
+  syncSelection()
+  if (isGallery()) await loadPage()
+  if (form.isConnected) await openDetail('method', item.id)
+  toast('已收录，原图和方法已关联')
 }
 
 async function updateUse(btn) {
@@ -563,28 +526,29 @@ async function updateUse(btn) {
 function methodDetail(m) {
   const examples = new Map(m.examples.map((v) => [v.pic, v]))
   show(
-    `<div class="dialog-bar">${backBtn()}<span class="kicker">${e(m.layer)} / ${e(m.post)}</span>${panelClose}</div>
+    `<div class="dialog-bar">${backBtn()}<span class="kicker">${e(m.layer)} / ${e(m.post)}</span>${sourceLink('method', m.id)}${panelClose}</div>
  <div class="method-body">
     <h2 id="panel-name">${e(m.name)}</h2>
     <p class="lead">${e(m.why)}</p>
-    <div class="key-question"><b>先问自己</b><p>${e(m.check)}</p></div>
-    <h3>怎么做</h3><p>${e(m.how)}</p>
-    <div class="when"><div><h3>适合</h3><p>${e(m.when)}</p></div><div><h3>慎用</h3><p>${e(m.not_when)}</p></div></div>
     <div class="case-heading"><h3>图片案例 · ${m.count}</h3>
         <button class="text-link" data-act="related" data-key="${m.id}">查看全部 ${icon('next', 15)}</button>
     </div>
     <div class="examples">${m.cases
-      .slice(0, 3)
+      .slice(0, Math.min(3, m.examples.length || 3))
       .map(
-        (p) => `<button data-act="photo" data-key="${p.id}"><span>${media(p)}</span><b>${e(p.title)}</b>
+        (
+          p,
+        ) => `<button data-act="photo" data-key="${p.id}"><span>${media(p)}</span><b>${e(examples.get(p.id)?.subject || p.title)}</b>
         ${examples.has(p.id) ? `<small>${e(examples.get(p.id).see)}</small>` : ''}</button>`,
       )
       .join('')}</div>
-    ${sourceLink('method', m.id)}
+    <div class="key-question"><b>先问自己</b><p>${e(m.check)}</p></div>
+    <h3>怎么做</h3><p>${e(m.how)}</p>
+    <div class="when"><div><h3>适合</h3><p>${e(m.when)}</p></div><div><h3>慎用</h3><p>${e(m.not_when)}</p></div></div>
  </div>
  <footer class="dialog-foot">${heart(m.id, 'method')}
-       ${m.local && ['在用', '停用·人工'].includes(m.status) ? `<button type="button" class="subtle" data-act="toggle-method" data-status="${e(m.status)}" data-key="${m.id}">${m.status === '在用' ? '暂停' : '恢复'}</button>` : ''}
-       ${m.status === '在用' ? `<button class="btn accent" data-act="use-method" data-key="${m.id}">${icon('plus')} 使用这个方法</button>` : '<span>该方法已暂停使用</span>'}</footer>`,
+       ${m.canManage && ['在用', '停用·人工'].includes(m.status) ? `<button type="button" class="subtle" data-act="toggle-method" data-status="${e(m.status)}" data-key="${m.id}">${m.status === '在用' ? '暂停' : '恢复'}</button>` : ''}
+       ${m.status === '在用' ? applyAction('methods', m.id, '使用这个方法') : '<span>该方法已暂停使用</span>'}</footer>`,
     'method-detail',
   )
 }
@@ -618,105 +582,29 @@ function stepPhoto(delta) {
   const id = photoList[photoPointer + delta]
   if (id) return openDetail('photo', id, true)
 }
-function tagFields(p) {
-  const note = p?.note || {}
-  return `<label>标题<input name="title" required maxlength="120" value="${e(p?.title)}" placeholder="给图片起个名字"></label>
-    <div class="form-row"><label>分类<select name="way">${options(
-      state.info.ways.map((w) => [w, wayLabel[w]]),
-      p?.way || '素材',
-    )}</select></label>
-    <label>标签<input name="tags" maxlength="200" value="${e(note.tags)}" placeholder="逗号分隔"></label></div>
-    <label>观察笔记<textarea name="insight" maxlength="1500" rows="3" placeholder="画面里最有效的细节是什么？">${e(note.insight)}</textarea></label>
-    <div><span class="label">关联方法</span>
-    ${
-      p?.methods
-        ?.filter((m) => !note.methods?.includes(m.id))
-        .map((m) => `<span class="fixed-link">${e(m.name)}</span>`)
-        .join('') || ''
-    }
-    ${addMethods(note.methods || [], p?.methods?.map((m) => m.id).filter((k) => !note.methods?.includes(k)) || [])}</div>`
-}
-let pendingFile = null,
-  previewUrl = null
-function clearUpload() {
-  if (previewUrl) URL.revokeObjectURL(previewUrl)
-  previewUrl = null
-  pendingFile = null
-}
-function filePreview(file) {
-  if (!file) return
-  if (file.size > 16 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-    toast('请使用 16 MB 以内的 JPG、PNG 或 WebP 图片')
-    return
-  }
-  clearUpload()
-  pendingFile = file
-  previewUrl = URL.createObjectURL(file)
-  $('#dropzone .drop-inner').innerHTML =
-    `<img alt="上传预览" src="${previewUrl}"><span>${e(file.name)} · 点击更换</span>`
-  const title = $('#note-form [name=title]')
-  if (!title.value.trim()) title.value = file.name.replace(/\.[^.]+$/, '').slice(0, 120)
-}
-function editNote(p = null) {
-  editing = p
-  clearUpload()
-  show(
-    `<div class="dialog-bar"><h2 id="panel-name">${p ? '编辑笔记' : '上传图片'}</h2>${panelClose}</div>
- <form id="note-form" class="form-pad">
-    ${
-      p
-        ? ''
-        : `<label id="dropzone">
-       <input type="file" id="upload-file" accept="image/jpeg,image/png,image/webp">
-       <span class="drop-inner">${icon('upload', 23)}<b>点击或拖入图片</b><span>JPG、PNG、WebP · 单张 16 MB 以内</span></span>
-    </label>`
-    }
-    ${tagFields(p)}
-    <p class="muted">${p ? '笔记供站内成员查看，原始观察会保留。' : '图片仅保存在本机，不会上传到模型或 GitHub。'}</p>
-    <div class="dialog-foot"><button type="button" class="btn plain" data-act="close">取消</button><button class="btn accent" type="submit">${p ? '保存笔记' : '添加到图库'}</button></div>
- </form>`,
-    'note-dialog',
-  )
-  if (!p) {
-    $('#upload-file').addEventListener('change', (ev) => filePreview(ev.target.files[0]))
-    const drop = $('#dropzone')
-    drop.ondragover = (ev) => {
-      ev.preventDefault()
-      drop.classList.add('drag')
-    }
-    drop.ondragleave = () => drop.classList.remove('drag')
-    drop.ondrop = (ev) => {
-      ev.preventDefault()
-      drop.classList.remove('drag')
-      filePreview(ev.dataTransfer.files[0])
-    }
-  }
-}
-async function writeNote(form) {
-  const fields = new FormData(form)
-  const note = { ...Object.fromEntries(fields), methods: fields.getAll('methods').filter(Boolean) }
-  let result
-  if (editing) {
-    result = await api('note', { ...note, id: editing.id, revision: editing.note?.revision || 0 })
-  } else {
-    if (!pendingFile) throw new Error('请先选择一张图片')
-    const photo = new FormData()
-    photo.set('note', JSON.stringify(note))
-    photo.set('image', pendingFile)
-    result = await api('upload', photo)
-  }
-  clearUpload()
+async function writeNote(form, remove) {
+  const result = await submitNote(form, remove)
+  if (form.isConnected) clearUpload()
   await refresh()
+  if (!form.isConnected) return
   if (isGallery()) {
-    if (!editing && state.view === 'home') {
+    if (form.dataset.edit === 'upload' && state.view === 'home') {
       resetQuery()
       current.order = 'newest'
-      renderBrowser()
-    } else loadPage()
+      await renderBrowser()
+    } else await loadPage()
   }
-  stack = []
+  if (!form.isConnected) return
   await openDetail('photo', result.id)
-  toast(result.duplicate ? '图片已在库中，已打开原记录' : result.revision > 1 ? '已保存笔记' : '已收录')
+  toast(
+    result.duplicate
+      ? '图片已在库中，已打开原记录'
+      : result.removed
+        ? '已删除自己的观察'
+        : form.dataset.edit === 'upload'
+          ? '已收录'
+          : '已保存',
+  )
 }
 
 async function runAction(btn) {
@@ -743,8 +631,11 @@ async function runAction(btn) {
   if (act === 'brief') return start({ topic: current.query })
   if (act === 'upload') return editNote()
   if (act === 'learn') return learnMethod()
+  if (act === 'learn-from') return learnMethod([editing])
   if (act === 'toggle-method') return updateUse(btn)
   if (act === 'edit-note') return editNote(editing)
+  if (act === 'cancel-note') return photoDetail(editing)
+  if (act === 'remove-observation') return writeNote(btn.form, true)
   if (act === 'prompt') {
     const holder = btn.closest('.local-prompt')
     const data = await api('prompt/' + encode(key))
@@ -786,6 +677,10 @@ async function runAction(btn) {
   if (act === 'collapse') return photoDetail(editing)
   if (act === 'use-image' || act === 'use-method')
     return attach({ [act === 'use-image' ? 'images' : 'methods']: [key] }, isGallery() ? current.query : '')
+  if (act === 'tag') {
+    goTo('home', { current: { ...filters, query: key } })
+    return route()
+  }
   if (act === 'related') {
     goTo('home', { current: { ...filters, method: key } })
     return route()
@@ -851,7 +746,7 @@ document.addEventListener('submit', async (ev) => {
   ev.preventDefault()
   if (form.dataset.busy) return
   form.dataset.busy = '1'
-  const submit = $('[type=submit]', form)
+  const submit = ev.submitter || $('[type=submit]', form)
   if (submit) submit.disabled = true
   try {
     if (form.id === 'filters') {
@@ -860,7 +755,7 @@ document.addEventListener('submit', async (ev) => {
       close()
       await loadPage()
     } else if (form.id === 'note-form') {
-      await writeNote(form)
+      await writeNote(form, false)
     } else if (form.id === 'learn-form') {
       await saveMethod(form)
     } else await planSubmit(form)

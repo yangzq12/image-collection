@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import sys
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -27,7 +28,7 @@ from starlette.routing import Route
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
-ASSETS = {"app.css", "app.js", "studio.js", "ui.js", "picker.js", "delivery.js", "navigation.js"}
+ASSETS = set((WEB / "assets.txt").read_text().splitlines())
 SPACE = re.compile("[a-f0-9]{64}")
 CSP = (
     "default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; "
@@ -174,7 +175,7 @@ def create_app(studio):
             return JSONResponse(personal.get(request.path_params["key"]))
         if path.startswith("/api/photo/"):
             key = request.path_params["key"]
-            item = library.detail(key)
+            item = library.detail(key, workspace(request))
             item["hasPrompt"] = (
                 key in library.base and not key.startswith("asset/") and library.prompt_path.is_file()
             )
@@ -182,7 +183,7 @@ def create_app(studio):
         if path.startswith("/api/prompt/"):
             return JSONResponse(library.prompt(request.path_params["key"]))
         if path.startswith("/api/method/"):
-            return JSONResponse(library.method(request.path_params["key"]))
+            return JSONResponse(library.method(request.path_params["key"], workspace(request)))
         return error("没有这个入口", 404)
 
     def listing(data):
@@ -212,6 +213,9 @@ def create_app(studio):
     actions = {
         "search": listing,
         "methods": methods,
+    }
+    contributions = {
+        "observe": library.observe,
         "learn": library.learn,
         "use-method": library.use_method,
         "note": library.write_note,
@@ -242,9 +246,12 @@ def create_app(studio):
                 body = json.loads(metadata)
                 if not isinstance(body, dict):
                     raise ValueError("请填写有效的图片信息")
-                return JSONResponse(await asyncio.to_thread(library.write_note, body, raw))
+                result = await asyncio.to_thread(library.write_note, body, raw, space=workspace(request))
+                return remember(request, JSONResponse(result))
         handler = actions.get(action)
-        if action in personal_actions:
+        if action in contributions:
+            handler = partial(contributions[action], space=workspace(request))
+        elif action in personal_actions:
             handler = getattr(studio.in_space(workspace(request)), personal_actions[action])
         if not handler:
             return error("没有这个入口", 404)

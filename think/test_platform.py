@@ -31,9 +31,9 @@ from test_flow import fixture
 API_HEADERS = {"X-Image-Library": "1"}
 
 
-def sample():
+def sample(red=26):
     raw = BytesIO()
-    im = Image.new("RGBA", (864, 384), (26, 82, 204, 80))
+    im = Image.new("RGBA", (864, 384), (red, 82, 204, 80))
     exif = Image.Exif()
     exif[0x112] = 6
     exif[0x10F] = "metadata-test"
@@ -241,6 +241,19 @@ class Application(unittest.TestCase):
         self.assertEqual(self.post("search", {"query": "privatepromptfixturez831"})["total"], 0)
         self.get("/api/prompt/missing/x", 404)
 
+    def test_case_priority_and_related_images(self):
+        for key, method in self.lib.methods.items():
+            examples = [ref["pic"] for ref in method["examples"]]
+            cases = self.lib.method(key)["cases"]
+            self.assertEqual([row["id"] for row in cases[: len(examples)]], examples[:8])
+        target = self.lib.method("C02")["examples"][0]
+        photo = self.lib.detail(target["pic"])
+        evidence = {m["id"]: m["evidence"] for m in photo["methods"]}
+        self.assertEqual(evidence["C02"], target["see"])
+        similar = photo["similar"]
+        self.assertNotIn(photo["id"], [p["id"] for p in similar])
+        self.assertEqual(len({p["title"] for p in [photo, *similar]}), 6)
+
     def test_filters_and_order(self):
         full = self.post("search", {"limit": 50})["pictures"]
         self.assertEqual([r["id"] for r in full[:20]], list(self.lib.featured)[:20])
@@ -300,7 +313,7 @@ class Application(unittest.TestCase):
         before_rows = self.lib.db.first("SELECT count(*) FROM uploads")[0]
         before = set(folder.glob("*"))
         with self.assertRaises(ValueError):
-            self.lib.write_note({"title": "无效版本", "revision": 3}, sample() + b"x")
+            self.lib.write_note({"title": "无效版本", "revision": 3}, sample(150) + b"x")
         link = os.link
 
         def create_once(src, dst):
@@ -309,7 +322,7 @@ class Application(unittest.TestCase):
             link(src, dst)
 
         with patch("catalog.os.link", side_effect=create_once), self.assertRaises(OSError):
-            self.lib.write_note({"title": "rolledbackfixture03xx"}, sample() + b"x")
+            self.lib.write_note({"title": "rolledbackfixture03xx"}, sample(150) + b"x")
         self.assertEqual(set(folder.glob("*")), before)
         self.assertEqual(self.lib.db.first("SELECT count(*) FROM uploads")[0], before_rows)
         self.assertFalse(
@@ -334,6 +347,15 @@ class Application(unittest.TestCase):
         pid = r.json()["id"]
         self.assertTrue(pid.startswith("upload/"))
         self.assertTrue(upload(sample()).json()["duplicate"])
+        self.assertTrue(upload(sample() + b"new metadata").json()["duplicate"])
+        self.assertTrue(self.get("/api/photo/" + pid).json()["canEdit"])
+        with TestClient(create_app(self.studio)) as visitor:
+            visitor.get("/api/info")
+            self.assertFalse(visitor.get("/api/photo/" + pid).json()["canEdit"])
+            changed = dict(data, id=pid, revision=1, title="越权改名")
+            self.assertEqual(
+                visitor.post("/api/note", headers=API_HEADERS, json=changed).status_code, 409
+            )
         for suffix in ("", "?full=1"):
             self.assertEqual(self.get("/media/" + pid + suffix).headers["content-type"], "image/webp")
         q = {"query": "特殊词组甲乙丙丁", "method": "C02", "source": "upload", "shape": "portrait"}
@@ -347,13 +369,52 @@ class Application(unittest.TestCase):
         self.assertEqual(self.get("/api/photo/" + pid).json()["title"], "新的名字丙戊")
         self.assertFalse(self.get("/api/photo/" + pid).json()["hasPrompt"])
 
+    def test_independent_observations(self):
+        pid = self.pic
+        self.get("/api/info")
+        data = {"id": pid, "insight": "画面见证芒果屋顶", "tags": "云岚青甲", "methods": ["C02"]}
+        second = {"id": pid, "insight": "第二条证据屋顶乙"}
+        with TestClient(create_app(self.studio)) as visitor:
+            visitor.get("/api/info")
+            self.post("note", dict(data, title="替代原标题"), 409)
+            self.post("observe", data)
+            self.post("observe", data, 409)
+            self.assertEqual(
+                visitor.post(
+                    "/api/observe", headers=API_HEADERS, json=dict(data, revision=1)
+                ).status_code,
+                409,
+            )
+            self.assertEqual(
+                visitor.post("/api/observe", headers=API_HEADERS, json=second).status_code, 200
+            )
+            result = self.get("/api/photo/" + pid).json()
+            self.assertEqual(len(result["observations"]), 2)
+            self.assertEqual(
+                [v["insight"] for v in result["observations"] if v["mine"]], [data["insight"]]
+            )
+            self.assertNotIn("space", json.dumps(result["observations"]))
+            self.assertEqual(self.post("search", {"query": "云岚青甲"})["pictures"][0]["id"], pid)
+            self.assertIn(
+                "C02", [r["id"] for r in self.post("methods", {"query": "云岚青甲"})["methods"]]
+            )
+            self.post("observe", dict(id=pid, remove=True, revision=1))
+            self.assertFalse(self.post("search", {"query": "云岚青甲"})["pictures"])
+            self.assertEqual(
+                self.get("/api/photo/" + pid).json()["observations"][0]["insight"], second["insight"]
+            )
+            self.assertEqual(self.post("observe", data)["revision"], 3)
+            self.post("observe", dict(data, revision=1), 409)
+            self.post("observe", dict(id=pid, remove=True, revision=3))
+            visitor.post("/api/observe", headers=API_HEADERS, json=dict(id=pid, revision=1, remove=True))
+
     def test_two_clients_deduplicate_and_refresh(self):
         with closing(Runtime(self.file, writer=fixture)) as rt:
             other = Catalog(rt, root=self.root)
             data = {"title": "并发合入", "way": "证明"}
             with ThreadPoolExecutor(max_workers=2) as pool:
                 writes = [
-                    pool.submit(c.write_note, data, sample() + b"unique") for c in (self.lib, other)
+                    pool.submit(c.write_note, data, sample(225) + b"unique") for c in (self.lib, other)
                 ]
             result = [w.result() for w in writes]
             self.assertEqual(sum(v["duplicate"] for v in result), 1)

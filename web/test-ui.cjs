@@ -303,19 +303,30 @@ async function run() {
       await visible('#wall')
       await act('upload')
       await checkSizes('图片录入', '#note-form')
-      const id = Object.keys(JSON.parse(fs.readFileSync(path.join(base, 'data/think/featured.json'))))[0]
-      const file = path.join(base, 'data/observe/thumbs', id + '.jpg')
-      const body = Buffer.concat([fs.readFileSync(file), Buffer.from(tag)])
-      await find('#upload-file').setInputFiles({ name: 'note.jpg', mimeType: 'image/jpeg', buffer: body })
+      const sample = await page.evaluate((text) => {
+        const canvas = document.createElement('canvas')
+        canvas.width = 270
+        canvas.height = 180
+        const context = canvas.getContext('2d')
+        context.fillStyle = '#1545a5'
+        context.fillRect(0, 0, 270, 180)
+        context.fillStyle = '#ffffff'
+        context.font = '14px sans-serif'
+        context.fillText(text, 12, 72)
+        return canvas.toDataURL('image/png').split(',')[1]
+      }, tag)
+      const body = Buffer.from(sample, 'base64')
+      await find('#upload-file').setInputFiles({ name: 'note.png', mimeType: 'image/png', buffer: body })
       await find('#note-form [name=title]').fill(tag + '<h1>图片</h1>')
       await find('#note-form [name=insight]').fill('测试用的笔记')
+      await click('#note-form .note-more summary')
       await find('#note-form .method-picker').selectOption('C02')
-      await click('#note-form [type=submit]')
+      await click('#note-form footer [type=submit]')
       await waitForSel('#panel-name', tag)
       assert.equal(await find('#panel-name h1').count(), 0)
       await act('edit-note')
       await find('#note-form [name=title]').fill(tag + '改名')
-      await click('#note-form [type=submit]')
+      await click('#note-form footer [type=submit]')
       await waitForSel('#panel-name', '改名')
       await act('close')
       await find('#query').fill(tag + '改名')
@@ -337,12 +348,21 @@ async function run() {
       await click('.pick-photo')
       await find('.pick-photo').nth(1).click()
       await click('#pick-done')
-      await checkSizes('提炼方法', '#learn-form')
+      await checkSizes('对照案例', '#learn-form')
+      assert.ok((await find('#learn-form [name=see]').first().inputValue()).length > 0)
+      await click('[data-rotate="0"]')
       for (let i = 0; i < 2; i++) {
         await find('#learn-form [name=subject]').nth(i).fill(['热饮', '运动鞋'][i])
         await find('#learn-form [name=see]').nth(i).fill(['热气的弧线', '跑道的曲线'][i])
       }
+      await click('#learn-form [type=submit]')
+      await checkSizes('提炼方法', '#principle')
       await find('#learn-form [name=post]').selectOption('P1')
+      await act('close')
+      await act('learn')
+      await visible('#principle')
+      assert.equal(await find('#learn-form [name=post]').inputValue(), 'P1')
+      assert.equal(await find('#learn-form [name=subject]').first().inputValue(), '热饮')
       const answers = {
         name: tag + '让曲线引导视线',
         why: '弧线能把视线带回主角',
@@ -363,7 +383,7 @@ async function run() {
       await waitForSel('[data-act=toggle-method]', '暂停')
       await click('.examples button')
       await visible('.photo-detail')
-      await page.waitForFunction((str) => document.querySelector('.detail-side').textContent.includes(str), tag)
+      await waitForSel('.detail-scroll .key-question', tag)
       await act('close')
       await find('#query').fill(answers.name)
       await waitForSel('.method-card', tag)
@@ -396,6 +416,7 @@ async function run() {
       assert.equal(await find('.local-draft').count(), 0)
       await sharedPlan(browser)
       await require('./test-browse.cjs')(browser, host)
+      await require('./test-knowledge.cjs')(browser, host, tag)
     }
     assert.deepEqual(errors, [])
     assert.deepEqual(paid, [])

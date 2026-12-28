@@ -151,6 +151,7 @@ export function start(data = {}) {
   }
   return begin(data)
 }
+export const attached = (kind, key) => state.view === 'plan' && draft?.[kind]?.includes(key)
 function changeAttachment(items) {
   const merged = combine(draft, items)
   if (merged.images.length === draft.images.length && merged.methods.length === draft.methods.length) {

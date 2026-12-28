@@ -419,6 +419,12 @@ body:is([data-view='plan'], [data-view='share']) .bar-actions {
   pointer-events: none;
   z-index: 20;
 }
+body:has(#selection:not([hidden])) > #toast {
+  bottom: calc(var(--nav-height, 0px) + 106px);
+}
+dialog > #toast {
+  bottom: max(94px, 13dvh);
+}
 #toast.on {
   opacity: 1;
   visibility: visible;
@@ -822,6 +828,7 @@ mark {
 
 /* 案例详情、方法与录入 */
 dialog {
+  scroll-padding-block: 12px 92px;
   width: min(95vw, 470px);
   max-width: calc(100% - 32px);
   max-height: 90vh;
@@ -1185,21 +1192,26 @@ summary {
   aspect-ratio: 1;
 }
 .source-id {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 24px;
-  color: var(--muted);
-  letter-spacing: 0.2px;
-  font-size: 12px;
-}
-.source-id span {
-  min-width: 0;
-}
-.source-id .text-link {
-  font-size: 13px;
+  margin-left: auto;
   flex: none;
+  display: flex;
+}
+.source-id + .icon {
+  margin-left: 0;
+}
+.detail-top .subtle,
+.method-detail .dialog-bar .subtle {
+  flex: none;
+}
+.detail-tags button {
+  font-size: 13px;
+  color: var(--accent-ink);
+  border-radius: 8px;
+  padding: 7px 12px;
+  background: var(--light);
+}
+.detail-tags button:hover {
+  text-decoration: underline;
 }
 .method-detail {
   width: min(670px, 94vw);
@@ -1250,6 +1262,9 @@ summary {
 .examples {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
+}
+.examples:has(> button:nth-child(2):last-child) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .examples button {
   text-align: left;
@@ -1768,6 +1783,7 @@ label.ratio {
   min-width: 0;
 }
 #picker .pick-scroll {
+  scroll-padding-block: 12px;
   flex: 1 1 auto;
   overflow: auto;
   min-height: 70px;
@@ -2390,6 +2406,24 @@ label.ratio {
   .examples b {
     font-size: 12px;
   }
+  .examples button small {
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .method-detail:not(.study-dialog) .dialog-bar {
+    padding-inline: 16px;
+    gap: 8px;
+  }
+  .method-detail .dialog-bar .kicker {
+    line-height: 1.45;
+    padding: 4px 8px;
+  }
+  .detail-top .source-id .icon {
+    margin-left: 0;
+  }
+
   .image-arrows {
     bottom: 12px;
   }
@@ -2777,18 +2811,45 @@ label.ratio {
 .learn-btn {
   white-space: nowrap;
 }
-.learning-example {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-  gap: 20px;
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 19px;
+#clear-study {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--muted);
 }
-.learning-example label + label {
-  margin-top: 12px;
+#clear-study:not([hidden]) + .icon {
+  margin-left: 0;
+}
+.study-dialog {
+  width: min(760px, 95vw);
+}
+#learn-form {
+  padding-top: 10px;
+}
+#learn-form .dialog-foot {
+  justify-content: space-between;
+  gap: 8px;
+}
+#learn-state {
+  color: var(--muted);
+  font-size: 12px;
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-top: 15px;
+}
+.learning-example,
+#principle {
+  display: grid;
+  gap: 15px;
+  min-width: 0;
+  align-content: start;
+}
+#learn-form label {
+  min-width: 0;
 }
 .learning-image {
-  align-self: start;
   border-radius: 12px;
   overflow: hidden;
   background: var(--bg);
@@ -2796,14 +2857,23 @@ label.ratio {
 .learning-image img,
 .learning-image .no-photo {
   width: 100%;
-  height: 300px;
+  height: clamp(144px, 22dvh, 245px);
   object-fit: contain;
 }
 .learning-image a {
   cursor: zoom-in;
 }
-#learn-form label {
-  min-width: 0;
+.evidence-edit {
+  position: relative;
+}
+.evidence-edit button {
+  position: absolute;
+  right: 0;
+  top: 0;
+  font-size: 12px;
+}
+#principle .pref input {
+  flex: none;
 }
 @media (max-width: 600px) {
   .learn-btn {
@@ -2811,9 +2881,21 @@ label.ratio {
     min-height: 34px;
     padding: 7px 10px;
   }
-  .learning-example {
+  .pair {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .learning-example {
     gap: 12px;
+  }
+  .learning-example + .learning-example {
+    border-top: 1px solid var(--line);
+    padding-top: 18px;
+  }
+  #learn-form .dialog-foot {
+    padding-inline: 12px;
+  }
+  #learn-state {
+    font-size: 11px;
   }
   .learning-image img,
   .learning-image .no-photo {
@@ -2929,4 +3011,57 @@ label.ratio {
   .read-images button {
     break-inside: avoid;
   }
+}
+
+/* 共享观察 */
+.note-source {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.note-source img,
+.note-source .no-photo {
+  width: 68px;
+  height: 68px;
+  min-height: 0;
+  object-fit: cover;
+  flex: none;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.note-more {
+  min-width: 0;
+}
+.note-more summary,
+.remove-note summary {
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--accent-ink);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.note-more[open] summary svg {
+  transform: rotate(180deg);
+}
+.note-more > div,
+.remove-note button {
+  margin-top: 12px;
+}
+.remove-note summary {
+  font-size: 13px;
+  color: #a63639;
+}
+.observation {
+  margin-top: 10px;
+  padding: 12px 15px;
+  background: var(--bg);
+  border-radius: 9px;
+}
+.observation small {
+  color: var(--accent-ink);
+}
+.observation p {
+  white-space: pre-wrap;
 }

@@ -87,6 +87,10 @@ class Knowledge(unittest.TestCase):
                 disable = {"id": code, "active": False, "status": "在用"}
                 with self.assertRaises(ValueError):
                     lib.use_method({**disable, "id": "C02"})
+                self.assertFalse(lib.method(code, space="other")["canManage"])
+                self.assertTrue(lib.method(code, space="local")["canManage"])
+                with self.assertRaises(Busy):
+                    lib.use_method(disable, space="other")
                 self.assertEqual(lib.use_method(disable)["status"], "停用·人工")
                 with self.assertRaises(Busy):
                     other.use_method(disable)

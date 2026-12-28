@@ -115,15 +115,7 @@ class Service:
             raise RuntimeError("平台尚未监听本站端口")
         if b"/assets/app.js" not in self.request("/"):
             raise RuntimeError("首页不完整")
-        for asset in (
-            "app.css",
-            "app.js",
-            "studio.js",
-            "ui.js",
-            "picker.js",
-            "delivery.js",
-            "navigation.js",
-        ):
+        for asset in (ROOT / "web/assets.txt").read_text().splitlines():
             if not self.request("/assets/" + asset):
                 raise RuntimeError("页面资源不完整")
         info = json.loads(self.request("/api/info"))
@@ -154,11 +146,13 @@ class Service:
             raise RuntimeError("端口的服务标识有变化，已保留原进程")
         if current.get("active"):
             raise RuntimeError("仍有写作任务，请先在方案中结束任务")
-        if self.pid() != pid:
+        start = self.stamp(pid)
+        if start is None or self.pid() != pid:
             raise RuntimeError("进程已经变更，请检查状态")
         os.kill(pid, signal.SIGTERM)
         deadline = time.monotonic() + 30
-        while self.pid() == pid:
+        # 退出时 cmdline 可能先被清空。发出信号后仅核对原进程的启动时刻。
+        while self.stamp(pid) == start:
             if time.monotonic() > deadline:
                 raise RuntimeError("还在完成请求，未强行终止")
             time.sleep(0.1)
