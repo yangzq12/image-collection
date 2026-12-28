@@ -297,10 +297,17 @@ function attribute(name, value) {
   return value ? `<div class="role-attribute"><b>${e(name)}</b><p>${e(value)}</p></div>` : ''
 }
 
+function roleName(s, id) {
+  return id === 'X' ? '直接说明' : s.roles.get(id)?.name
+}
 function skills(design) {
   if (!design.cards.length) return ''
+  const usage =
+    design.role.layer === '创意' && design.role.id !== 'D2'
+      ? '创意提案时只提供候选方法的原理和提问。'
+      : '派工时提供候选方法的原理、提问、做法、适用条件和最多两个例子。'
   return `<h3>岗位方法 <small>${design.cards.length} 条</small></h3>
-    <p class="team-note">派工时只将选中的方法内容写入提示词。具体取舍见该次输出里的 item 字段。</p>
+    <p class="team-note">${usage}实际传入哪些方法见本次输入，最终取舍见输出的「采用方法」字段。</p>
     <div class="role-cards">${design.cards
       .map(
         (
@@ -354,24 +361,33 @@ function blueprint(s) {
         design.links.length
           ? `<details class="expander"><summary>关联的专业岗位 · ${design.links.length} ${icon('down', 15)}</summary>
         <p class="team-note">连线只提供历史配合信息。没有被点名的岗位不会因此自动参加。</p>
-        <ul class="role-links">${design.links.map((pair) => `<li>${e(s.roles.get(pair.from)?.name || pair.from)} → ${e(s.roles.get(pair.to)?.name || pair.to)} <small>样本 ${pair.prior}</small></li>`).join('')}</ul></details>`
+        <ul class="role-links">${design.links.map((pair) => `<li>${e(roleName(s, pair.from) || pair.from)} → ${e(roleName(s, pair.to) || pair.to)} <small>样本 ${pair.prior}</small></li>`).join('')}</ul></details>`
           : ''
       }
     </div>`
 }
 
-function readable(data, nested = false) {
+function readable(s, data, field = '') {
   if (data == null || data === '') return '<span class="unfilled">空</span>'
   if (typeof data === 'boolean') return data ? '是' : '否'
-  if (typeof data !== 'object') return e(data)
+  if (typeof data !== 'object') {
+    // 方法名来自该次执行快照，避免用新版方法替换旧记录。
+    const label =
+      field === 'post'
+        ? roleName(s, data)
+        : field === 'item'
+          ? s.call.methods.find((m) => m.id === data)?.name
+          : ''
+    return label ? `${e(label)} <small>${e(data)}</small>` : e(data)
+  }
   if (!Object.keys(data).length) return '<span class="unfilled">无</span>'
   if (Array.isArray(data)) {
-    return `<ol class="read-items">${data.map((row) => `<li>${readable(row, true)}</li>`).join('')}</ol>`
+    return `<ol class="read-items">${data.map((row) => `<li>${readable(s, row, field)}</li>`).join('')}</ol>`
   }
-  return `<dl class="read-fields${nested ? ' sub' : ''}">${Object.entries(data)
+  return `<dl class="read-fields${field ? ' sub' : ''}">${Object.entries(data)
     .map(
       ([k, v]) =>
-        `<div><dt>${e(names[k] || k)}${names[k] ? `<small>${e(k)}</small>` : ''}</dt><dd>${readable(v, true)}</dd></div>`,
+        `<div><dt>${e(names[k] || k)}${names[k] ? `<small>${e(k)}</small>` : ''}</dt><dd>${readable(s, v, k)}</dd></div>`,
     )
     .join('')}</dl>`
 }
@@ -387,7 +403,8 @@ function binding(call) {
   if (directions?.length) return attribute('核对方向', directions.join('、'))
   return ''
 }
-function result(call) {
+function result(s) {
+  const { call } = s
   if (call.issue) return `<p class="team-note">${e(call.issue)}</p>`
   if (!call.response)
     return `<p class="team-note">${call.state === 'running' ? '岗位仍在执行，可稍后刷新记录。' : '未收到可归档的输出。'}</p>`
@@ -403,7 +420,7 @@ function result(call) {
      ${attribute('推荐方法', suggested.join('、') || '无')}
      <details class="expander"><summary>检索结果完整字段 ${icon('down', 15)}</summary>${nativeBlock(call.response, '程序输出')}</details>`
   }
-  return readable(call.response)
+  return readable(s, call.response)
 }
 
 function runContent(s) {
@@ -434,11 +451,11 @@ function runContent(s) {
         ${attribute('传入方法', methodNames)}
         ${attribute('实际工具', c.tools.length ? c.tools.join('、') : '未记录工具调用')}
         ${attribute('外部 Skills', c.policy.skills.join('、') || '未挂载')}`
-          : `${readable(c.request)}${attribute('检索程序', c.policy.tools.join('、'))}`
+          : `${readable(s, c.request)}${attribute('检索程序', c.policy.tools.join('、'))}`
     }
     <div class="jump-heading"><h3 id="run-output" tabindex="-1">输出 <small>${e(title?.name)}</small></h3>
-    <button type="button" class="text-link" data-act="role-jump" data-key="input">回到输入</button></div>${result(c)}
-    ${c.adjusted ? `<h3>程序整理后</h3><p class="team-note">${c.adjusted.line ? '岗位选用了整段原文。按原介绍恢复分行，保留原字样。' : '从事实清单中移除了仍待核对的提问。'}其余字段不变。</p>${readable(c.adjusted)}` : ''}
+    <button type="button" class="text-link" data-act="role-jump" data-key="input">回到输入</button></div>${result(s)}
+    ${c.adjusted ? `<h3>程序整理后</h3><p class="team-note">${c.adjusted.line ? '岗位选用了整段原文。按原介绍恢复分行，保留原字样。' : '从事实清单中移除了仍待核对的提问。'}其余字段不变。</p>${readable(s, c.adjusted)}` : ''}
     <button type="button" class="text-link see-native" data-act="role-tab" data-key="raw">查看完整原始字段 ${icon('next', 15)}</button>
     </div>`
 }

@@ -155,7 +155,7 @@ module.exports = async function inspection(browser, host, { uploads = false } = 
       await click('.node-pager button:last-child')
     }
     assert.deepEqual(sequence.slice(0, 3), ['资料整理', '检索案例', '需求分析'])
-    assert.deepEqual(sequence.slice(-4), ['方案优选', '制图统稿', '生成图片', '成图校对'])
+    assert.deepEqual(sequence.slice(-4), ['方案评选', '制图统稿', '生成图片', '成图校对'])
     await act('journey-map')
     await click('[data-node=sources]')
     await open('.evidence-photos button')

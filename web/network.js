@@ -246,7 +246,7 @@ function build(model) {
     }
   }
   const delivered = net.paths.map(routeId)
-  add(5, 'rank', '方案优选', delivered, {
+  add(5, 'rank', '方案评选', delivered, {
     status: net.order.length ? 'done' : finished ? 'idle' : call('优选')?.state,
     call: call('优选'),
   })
@@ -504,10 +504,10 @@ function roleAccess(item, route, model) {
     item.col === 2
       ? [
           ['blind', '独立读者'],
-          ['gate', '事实核对'],
+          ['gate', '事实与表达核对'],
         ].concat(
           model.job.network.calls.some((c) => c.path === route && c.stage === '修改')
-            ? [[model.job.read?.plain ? 'E5' : 'fix', '修改']]
+            ? [model.job.read?.plain ? ['E5', '图形标注'] : ['fix', '画面编辑']]
             : [],
         )
       : [[item.id, '']]

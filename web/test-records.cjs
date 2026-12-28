@@ -92,6 +92,12 @@ module.exports = async function records(browser, host) {
       assert(text.includes(role.input) && text.includes(role.output))
       assert(text.includes('工具与技能'))
       assert(text.includes('外部 Skills'))
+      if (design.links.some((edge) => edge.from === 'X')) {
+        assert(text.includes('直接说明 → ' + role.name))
+        assert(!text.includes('X → '))
+      }
+      if (role.id === 'D4') assert(text.includes('只提供候选方法的原理和提问'))
+      if (role.id === 'D2') assert(text.includes('最多两个例子'))
       assert.equal(await page.locator('.role-cards details').count(), design.cards.length)
       for (const [i, v] of design.variants.entries()) {
         if (i) {
@@ -218,7 +224,14 @@ module.exports = async function records(browser, host) {
           assert.equal(await page.textContent('.sent-text'), c.request['turn/start'].input[0].text)
           assert.equal(await page.locator('.run-inside .ref-file').count(), c.images.length)
         }
-        if (['paint', 'gate', 'read'].includes(c.role)) await fit(c.role, [320, 390, 950])
+        const values = await page.locator('.run-inside .read-fields dd').allTextContents()
+        for (const row of c.response?.fit || c.response?.slots || c.response?.ideas || []) {
+          const roleName = list.find((role) => role.id === row.post)?.name
+          const method = c.methods.find((m) => m.id === row.item)
+          if (roleName) assert(values.includes(roleName + ' ' + row.post))
+          if (method) assert(values.includes(method.name + ' ' + row.item))
+        }
+        if (['paint', 'gate', 'read', 'D4', 'E1'].includes(c.role)) await fit(c.role, [320, 390, 950])
         if (['compose', 'read', 'sources'].includes(c.role)) {
           await act('role-jump', 'output')
           await page.waitForFunction(() => document.activeElement.id === 'run-output')
