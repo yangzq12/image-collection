@@ -37,7 +37,7 @@ export function outputPhoto(key, large = false) {
 function inputUrl(item, index, art, large) {
   if (item.kind === 'product') return productUrl(item.key, large)
   if (item.kind === 'guide') {
-    if (!art) return thumb({ id: item.key }, large)
+    if (!art) return thumb({ id: item.key }) + (large ? '?reference=' + item.sha256 : '')
     return '/api/attachment/' + encodeURIComponent(art) + '?position=' + index
   }
   if (!large) return outputPhoto(item.key)

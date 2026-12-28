@@ -71,7 +71,11 @@ def main():
         with socket.socket() as listener, patch("worklog.perform", side_effect=rt.writer_sample):
             listener.bind(("127.0.0.1", 0))
             addr = listener.getsockname()
-            app = create_app(current_studio(rt))
+            studio = current_studio(rt)
+            # 独立测试图库也能验证图序与撤选，不依赖服务器上的任何原图。
+            for i, style in enumerate(("光线", "剪影", "留白")):
+                studio.library.write_note({"title": "钥匙认领海报 " + style}, sample(91 + i * 50))
+            app = create_app(studio)
             server = uvicorn.Server(
                 uvicorn.Config(
                     app, log_level="warning", access_log=False, proxy_headers=False, ws="none"
@@ -95,6 +99,11 @@ def main():
                 if not rt.written:
                     raise AssertionError("样本记录不符")
                 assert paint.call_count == 3 and review.call_count == 4
+                assert [len(c.args[1]) for c in paint.call_args_list] == [0, 1, 4]
+                assert [len(c.kwargs["photos"]) for c in review.call_args_list] == [1, 1, 2, 5]
+                assert "图 2 · 配色参考" in paint.call_args.args[0]
+                assert "图 3 · 质感参考" in paint.call_args.args[0]
+                assert "图 4 · 修改底图" in paint.call_args.args[0]
                 assert any(photos for task, _, photos in rt.written if task["stage"] == "资料")
                 for task, _, photos in rt.written:
                     text = task["input"]

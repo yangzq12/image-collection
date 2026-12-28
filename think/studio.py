@@ -8,6 +8,7 @@ from copy import copy
 
 import handoff
 import materials
+import record_files
 import recording
 from catalog import clean, integer, strings
 from quality import production_slots
@@ -712,7 +713,7 @@ class Studio:
             cases = []
         spec["products"] = record.get("products", [])
         spec["note"] = clean(body.get("note", ""), 600)
-        options = list(dict.fromkeys([*record["images"], *(i["id"] for i in cases)]))
+        options = list(dict.fromkeys([*record.get("images", []), *(i["id"] for i in cases)]))
         return current, source, number, spec, options
 
     def _prepare(self, body, *, paint=False):
@@ -723,7 +724,7 @@ class Studio:
         options = [
             {"id": key, "title": self.library.rows[key]["title"]}
             for key in keys
-            if key in self.library.rows
+            if key in self.library.rows and self.library.rows[key]["hasImage"]
         ]
         guides, extras = handoff.selected(self.library, body.get("guides", []), options)
         spec["guides"] = guides
@@ -781,6 +782,27 @@ class Studio:
             for entry in entries:
                 calls.append({**entry, "art": row["token"]})
         return {"version": recording.APP_VERSION, "calls": calls, "images": [dict(r) for r in images]}
+
+    def record_files(self, body):
+        # 项目和写作轮次从所属浏览器的数据库中查找，不接受外部指定的记录或文件路径。
+        records = self.traces(body)
+        if not records["calls"]:
+            raise KeyError("这次还没有可导出的岗位记录")
+
+        def read(call, info, position):
+            art = self.rt.illustrations
+            kind = info["kind"]
+            if kind == "product":
+                return materials.image(self.db, self.space, info["key"])
+            if kind == "guide":
+                return art.view(call["art"], self.space, position)
+            if kind in ("parent", "review"):
+                return art.view(info["key"], self.space)
+            if kind == "image" and info["key"] == call["art"]:
+                return art.file(call["art"], self.space, False)
+            raise KeyError("本次记录中有找不到的附件")
+
+        return record_files.archive(records, read)
 
     def paint(self, body):
         if body.get("confirmed") is not True:

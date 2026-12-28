@@ -952,6 +952,55 @@ class CreativeSpace(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(result[-1]).hexdigest(), item["sha256"])
             return result
 
+    def check_record_pack(self, body):
+        self.post("record-files", body, 404, self.b)
+        response = self.a.post("/api/record-files", json=body, headers=API_HEADERS)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(int(response.headers["content-length"]), len(response.content))
+        self.assertIn("no-store", response.headers["cache-control"])
+        self.assertEqual(response.headers["content-type"], "application/zip")
+        expected = self.post("traces", body)
+        with zipfile.ZipFile(BytesIO(response.content)) as z:
+            self.assertIsNone(z.testzip())
+            self.assertEqual(json.loads(z.read("records.json")), expected)
+            index = z.read("index.html").decode()
+            self.assertNotIn("<script", index)
+            self.assertNotIn("/home/", index)
+            self.assertEqual(index.count("<article "), len(expected["calls"]))
+            paths = set()
+            mapping = json.loads(z.read("files.json"))["calls"]
+            for call, entry in zip(expected["calls"], mapping, strict=True):
+                for item, ref in zip(call["images"], entry["images"], strict=True):
+                    self.assertEqual(ref["index"], item["index"])
+                    self.assertEqual(
+                        ref["file"], call["request"]["turn/start"]["input"][item["index"]]["path"]
+                    )
+                    paths.add(ref["path"])
+                    self.assertEqual(recording.digest(z.read(ref["path"])), item["sha256"])
+                if call["role"] == "paint" and call["response"]:
+                    paths.add(entry["output"])
+                    self.assertEqual(
+                        recording.digest(z.read(entry["output"])), call["response"]["sha256"]
+                    )
+            self.assertEqual(set(z.namelist()), paths | {"index.html", "records.json", "files.json"})
+            for file in paths:
+                self.assertIn(file, index)
+            return index
+
+    def test_offline_records_export_only_current_session_and_escaped_text(self):
+        p = self.plan(topic='给咖啡做海报 <script>alert("x")</script>')
+        query = {"id": p["id"]}
+        self.post("record-files", query, 404)
+        req = self.request(p)
+        self.post("generate", req)
+        self.wait(req)
+        query["source"] = req["token"]
+        page = self.check_record_pack(query)
+        self.assertIn("&lt;script&gt;", page)
+        self.post("record-files", {**query, "id": self.plan()["id"]}, 404)
+        with patch("materials.image", return_value=sample(99)):
+            self.post("record-files", query, 409)
+
     def test_same_multimodal_input_for_preview_file_client_and_revisions(self):
         keys = [self.upload(raw=sample(num)) for num in (33, 66, 99)]
         plan = self.plan(products=keys)
@@ -1019,11 +1068,15 @@ class CreativeSpace(unittest.TestCase):
         self.assertEqual(self.check_file_pack(q, p), photos)
         self.assertEqual(self.post("render-input", body)["digest"], p["digest"])
         self.post("paint", {**body, "revision": changed["revision"]}, 409)
+        self.check_record_pack(body)
 
     def test_only_explicit_gallery_choices_become_files_and_are_archived(self):
         keys = list(self.lib.featured)[:2]
         p = self.plan(images=keys, picture="以实物为主，不保留背景。")
         body = self.request(p)
+        self.assertFalse(self.post("render-input", body)["available"])
+        for key in keys:
+            self.enterContext(patch.dict(self.lib.rows[key], hasImage=True))
         pending = self.post("render-input", body)
         self.assertEqual([a["id"] for a in pending["available"]], keys)
         self.assertEqual(len(pending["images"]), 1)
@@ -1045,6 +1098,15 @@ class CreativeSpace(unittest.TestCase):
             self.assertEqual([a["label"] for a in saved["images"]], ["主体参考", "配色参考", "质感参考"])
             self.post("paint", {**body, "digest": pending["digest"]}, 409)
             files = self.check_file_pack(body, saved)
+            for index in (1, 2):
+                ref = saved["images"][index]
+                route = "/media/" + ref["key"] + "?reference="
+                self.assertEqual(self.a.get(route + ref["sha256"]).content, files[index])
+                self.assertEqual(self.a.get(route + "wrong").status_code, 400)
+                self.assertEqual(self.a.get(route + "0" * 64).status_code, 409)
+            f.write_bytes(sample(118))
+            self.post("paint", {**body, "digest": saved["digest"]}, 409)
+            f.write_bytes(sample(77))
             self.post("paint", {**body, "digest": saved["digest"]})
             job = self.wait(body, "painting")
             self.assertTrue(job["ready"])
@@ -1059,6 +1121,7 @@ class CreativeSpace(unittest.TestCase):
         calls = self.post("traces", {"id": p["id"]})["calls"]
         self.assertEqual([c["role"] for c in calls], ["paint", "proof"])
         self.post("traces", {"id": p["id"]}, 404, self.b)
+        self.check_record_pack({"id": p["id"]})
 
     def test_no_phantom_files_or_undelivered_copy(self):
         self.reply = lambda t: example(t, plain=True)

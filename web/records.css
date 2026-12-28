@@ -1410,3 +1410,46 @@ dialog.paint-window {
     display: none;
   }
 }
+
+.design-actions,
+.jump-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.design-actions {
+  margin: 14px 0 20px;
+  justify-content: flex-start;
+  gap: 8px 20px;
+}
+.design-actions button,
+.jump-heading button,
+.record-tools button {
+  min-height: 36px;
+  font-size: 14px;
+}
+.jump-heading {
+  margin: 17px 0 10px;
+}
+.team-sheet .jump-heading h3 {
+  margin: 0;
+  scroll-margin-top: 88px;
+}
+.jump-heading button {
+  padding-inline: 4px;
+}
+.role-menu .record-tools {
+  column-gap: 14px;
+}
+@media (max-width: 700px) {
+  .role-menu .record-tools {
+    width: 100%;
+    border-top: 1px solid var(--line);
+    padding-top: 5px;
+  }
+  .role-menu {
+    margin-bottom: 9px;
+  }
+}

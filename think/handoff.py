@@ -2,6 +2,7 @@
 
 import json
 import zipfile
+from functools import lru_cache
 from io import BytesIO
 
 import finishing
@@ -14,6 +15,21 @@ USES = {
     "palette": ("配色参考", "只借鉴色彩关系与明暗层次；不改变主体本色、文字与标记。"),
     "texture": ("质感参考", "只借鉴笔触、表面质感与光影表现；不复制图案或标记。"),
 }
+
+
+@lru_cache(maxsize=4)
+def _reference(file, revision):
+    # 只缓存共享图库的格式转换。客户图和已保存的底图从各自的私有区取。
+    return image_files(file.read_bytes())[0]
+
+
+def reference(library, key, expected=None):
+    file = library.file(key, False)
+    stat = file.stat()
+    data = _reference(file, (stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns, stat.st_size))
+    if expected is not None and expected != recording.digest(data):
+        raise Busy("参考图已经变化，请重新核对。")
+    return data
 
 
 def selected(library, choices, options):
@@ -37,7 +53,7 @@ def selected(library, choices, options):
         seen.add(key)
         label, use = USES[option["use"]]
         refs.append({"kind": "guide", "key": key, "label": label, "use": use, "mode": option["use"]})
-    images = [image_files(library.file(ref["key"], False).read_bytes())[0] for ref in refs]
+    images = [reference(library, ref["key"]) for ref in refs]
     return refs, images
 
 

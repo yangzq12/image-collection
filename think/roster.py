@@ -4,7 +4,7 @@ import codex_client
 import handoff
 import illustrations
 import recording
-from finishing import PARTS, block, render
+from finishing import PARTS, finish, render
 from flow import corrections
 from net import DIRECT, LAYERS, SHORT
 from team import SEATS, TITLES
@@ -246,16 +246,33 @@ def _example(flow, key, stage, plain, revised):
     return {"request": request, "repair": correction, "policy": codex_client.policy(False)}
 
 
-def _production(key):
-    draft = {"ratio": "3:4", "sections": [block(k, t, "〈" + t + "〉") for k, t in PARTS.items()]}
-    refs = recording.products(["〈商品照〉"], ["〈保留的外观〉"])
-    spec = {"sheet": draft, "products": ["〈商品照〉"], "note": "〈反馈〉"}
+def _production(key, mode):
+    products = [] if mode == "仅文字" else ["〈商品照〉"]
+    reply = {
+        "ratio": "3:4",
+        **{k: "〈" + t + "〉" for k, t in PARTS.items()},
+        "references": ["〈保留的外观〉"] if products else [],
+    }
+    draft = finish({"materials": {}}, {"创意": {"主要的一句字": "〈指定文案〉"}}, reply)
+    refs = recording.products(products, draft["references"])
+    spec = {"sheet": draft, "products": products, "note": ""}
+    if mode == "参考与修改":
+        label, use = handoff.USES["palette"]
+        refs.extend(
+            [
+                {"kind": "guide", "key": "〈图库图〉", "label": label, "use": use},
+                recording.artwork("〈修改底图〉"),
+            ]
+        )
+        spec["note"] = "〈本次调整〉"
+    elif mode == "已保存手稿":
+        spec.update(sheet=None, instructions="〈根据手稿整理的制图说明〉", ratio="3:4")
     source = render({"sections": handoff.sections(spec, refs)})
-    native = codex_client.request_fields("生成图片", "", source, None, 1)
+    native = codex_client.request_fields("生成图片", "", source, None, len(refs))
     if key == "proof":
         source = illustrations.review_prompt({"prepared": {"request": native}})
         native = codex_client.request_fields(
-            "成图校对", illustrations.REVIEW, source, illustrations.CHECK_SCHEMA, 2
+            "成图校对", illustrations.REVIEW, source, illustrations.CHECK_SCHEMA, len(refs) + 1
         )
     return {"request": native, "policy": codex_client.policy(key == "paint")}
 
@@ -272,13 +289,20 @@ def variants(flow, role):
             }
         ]
     if key in ("paint", "proof"):
-        return [{"label": role["name"], **_production(key)}]
+        return [
+            {"label": variant, **_production(key, variant)}
+            for variant in ("附商品照", "参考与修改", "仅文字", "已保存手稿")
+        ]
     stage = role["layer"] if "layer" in role else STAGES[key]
     modes = [("标准委托", stage, False, False)]
     if key == "E5":
         modes += [("直接说明", "信息", True, False), ("说明稿修改", "修改", True, True)]
     if key == "gate":
-        modes += [("复核", stage, False, True), ("说明稿", stage, True, False)]
+        modes += [
+            ("复核", stage, False, True),
+            ("说明稿", stage, True, False),
+            ("说明稿复核", stage, True, True),
+        ]
     if key == "rank":
         modes += [("说明稿", stage, True, False)]
     if key == "compose":

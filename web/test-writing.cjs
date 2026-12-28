@@ -3,6 +3,8 @@ const browserType = process.env.TEST_BROWSER || 'chromium'
 const engine = require('playwright')[browserType]
 const assert = require('node:assert/strict')
 const { join } = require('node:path')
+const { readFile } = require('node:fs/promises')
+const { createHash } = require('node:crypto')
 const port = Number(process.argv[2])
 const folder = process.argv[3]
 assert(Number.isInteger(port) && port > 1024 && port < 65536 && ![3395, 13395].includes(port))
@@ -388,11 +390,97 @@ async function main() {
     await click('#paint-form [data-act=close]')
     assert.equal(count('paint'), 1)
     await act('journey-paint')
-    await p.fill('#paint-form textarea', '保留轮廓，减小标题')
-    await click('#paint-form [type=submit]')
-    await open('.art-versions button:nth-child(2)')
-    await open('.proof-card')
-    assert.equal(count('paint'), 2)
+    {
+      await open('.choose-references')
+      await click('.choose-references>summary')
+      const choice = p.locator('select[data-guide]')
+      assert.equal(await choice.count(), 3)
+      await choice.nth(1).selectOption('texture')
+      await choice.nth(0).selectOption('palette')
+      assert(await choice.nth(2).isDisabled())
+      await open('.paint-pictures .ref-file:nth-child(4)')
+      await choice.nth(1).selectOption('')
+      await p.waitForFunction(() => document.querySelectorAll('.paint-pictures .ref-file').length === 3)
+      assert(!(await choice.nth(2).isDisabled()))
+      await choice.nth(1).selectOption('texture')
+      await click('.print-preview summary')
+      // 修改期间不允许提交旧输入，故意让第一个请求晚到。
+      let release
+      const pending = new Promise((resolve) => {
+        release = resolve
+      })
+      await p.route('**/api/render-input', async (route) => {
+        const data = route.request().postDataJSON()
+        if (data.note === '第一次的调整') await pending
+        await route.continue().catch(() => {})
+      })
+      const stale = p.waitForRequest(
+        (r) => r.url().endsWith('/api/render-input') && r.postDataJSON().note === '第一次的调整',
+      )
+      await p.fill('#paint-form textarea', '第一次的调整')
+      await stale
+      assert(await p.locator('#paint-form [type=submit]').isDisabled())
+      const note = '保留轮廓，减小标题'
+      const preview = p.waitForResponse(
+        (r) => r.url().endsWith('/api/render-input') && r.request().postDataJSON().note === note,
+      )
+      await p.fill('#paint-form textarea', note)
+      const fresh = await (await preview).json()
+      release()
+      await open('#paint-form [type=submit]:enabled')
+      const refs = p.locator('.paint-pictures .ref-file')
+      assert.equal(await refs.count(), 4)
+      assert.deepEqual(
+        fresh.images.map((f) => f.kind),
+        ['product', 'guide', 'guide', 'parent'],
+      )
+      assert.equal(await p.textContent('.print-preview pre'), fresh.request['turn/start'].input[0].text)
+      for (const [index, photo] of fresh.images.entries()) {
+        const href = await refs.nth(index).getAttribute('href')
+        const sent = await context.request.get(host + href)
+        assert(sent.ok(), href)
+        assert.equal(
+          createHash('sha256')
+            .update(await sent.body())
+            .digest('hex'),
+          photo.sha256,
+        )
+      }
+      const downloading = p.waitForEvent('download')
+      await click('.paint-packet [data-send=download]')
+      const savedFile = await readFile(await (await downloading).path())
+      assert(savedFile.includes(Buffer.from(note)) && savedFile.includes(Buffer.from(fresh.digest)))
+      assert(submitted.filter(([path]) => path.includes('/api/render-')).every(([, q]) => q.confirmed == null))
+      assert.equal(count('paint'), 1)
+      await click('#paint-form [type=submit]')
+      await open('.art-versions button:nth-child(2)')
+      await open('.proof-card')
+      assert.equal(count('paint'), 2)
+      const sent = submitted.findLast(([path]) => path === '/api/paint')[1]
+      assert.equal(sent.digest, fresh.digest)
+      assert.deepEqual(
+        sent.guides.map((g) => g.use),
+        ['palette', 'texture'],
+      )
+      await click('.input-summary .read-prompt')
+      await open('.packet-content')
+      assert.deepEqual(
+        await p.locator('.render-line p').allTextContents(),
+        fresh.sections.map((f) => f.text),
+      )
+      assert.equal(await p.locator('.packet-content .ref-file').count(), 4)
+      await act('close')
+      await act('journey-logs')
+      await open('.run-list')
+      const packed = p.waitForEvent('download')
+      await act('role-archive')
+      const contents = await readFile(await (await packed).path())
+      assert(contents.includes(Buffer.from('index.html')) && contents.includes(Buffer.from('files.json')))
+      for (const file of fresh.images) assert(contents.includes(Buffer.from(file.sha256)))
+      await act('close')
+      await closed()
+      console.log('素材、两种图库参考、修改底图和校对图逐张对应，慢响应无法替换新输入。')
+    }
     await act('journey-compare')
     assert.match(await p.innerText('.paired'), /调整前/)
     await act('close')

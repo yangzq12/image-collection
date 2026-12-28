@@ -111,9 +111,23 @@ module.exports = async function records(browser, host) {
         await click('#role-template .expander>summary')
         if (design.cards.length) await click('.role-cards summary')
         await fit('设计 ' + role.id)
+        const file = await save(() => act('role-download'))
+        assert.deepEqual(JSON.parse(file.toString()), design)
+        await act('copy-link', 'roles/' + role.id)
+        await page.waitForFunction(
+          (role) => window.recordedText === location.origin + '/#roles/' + role,
+          role.id,
+        )
       }
       await dismiss()
     }
+    await page.goto(host + '/#roles/compose')
+    await wait('.role-design')
+    assert.equal(await page.textContent('#panel-name'), list.find((r) => r.id === 'compose').name)
+    await page.reload()
+    await wait('.role-design')
+    await dismiss()
+    await page.waitForURL(host + '/#roles')
     console.log('岗位总览与全部岗位的输入、输出、工具、方法和提示词模板逐一对应')
     for (const [prefix, url, enabled] of [
       ['case', '#example', info.example],
@@ -164,6 +178,12 @@ module.exports = async function records(browser, host) {
       assert.equal(await page.locator('.run-list button').count(), receipts.calls.length)
       const all = await save(() => act('role-export'))
       assert.deepEqual(JSON.parse(all.toString()), receipts)
+      const bundle = await save(() => act('role-archive'))
+      const actual = Buffer.from(
+        await (await fetch(host + '/api/example/' + prefix + '-records.zip')).arrayBuffer(),
+      )
+      assert.equal(hash(bundle), hash(actual))
+      assert(['records.json', 'files.json', 'index.html'].every((k) => bundle.includes(Buffer.from(k))))
       for (const [i, c] of receipts.calls.entries()) {
         await act('role-log', i)
         await wait('.run-inside')
@@ -173,6 +193,12 @@ module.exports = async function records(browser, host) {
           assert.equal(await page.locator('.run-inside .ref-file').count(), c.images.length)
         }
         if (['paint', 'gate', 'read'].includes(c.role)) await fit(c.role, [320, 390, 950])
+        if (['compose', 'read', 'sources'].includes(c.role)) {
+          await act('role-jump', 'output')
+          await page.waitForFunction(() => document.activeElement.id === 'run-output')
+          await act('role-jump', 'input')
+          await page.waitForFunction(() => document.activeElement.id === 'run-input')
+        }
         await act('role-tab', 'raw')
         await wait('.raw-message')
         const [request, response, metadata] = await raw('.raw-message')

@@ -153,6 +153,8 @@ export function paintForm(record, { job, selected = 0, parent, note = '', done }
     source: job?.token || '',
     number: selected,
     parent: parent?.token || '',
+  }
+  const confirmation = {
     previous: record.art?.[0]?.token,
     token: unique(),
     confirmed: true,
@@ -223,7 +225,7 @@ export function paintForm(record, { job, selected = 0, parent, note = '', done }
     form.dataset.busy = '1'
     previewer.sync()
     try {
-      const info = await api('paint', send)
+      const info = await api('paint', { ...send, ...confirmation })
       if (!form.isConnected || !panel.open) return
       close()
       if (done) done(info)

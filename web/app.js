@@ -1071,6 +1071,7 @@ async function route(firstPage) {
     window.scrollTo({ top: entry.top, behavior: 'instant' })
     remember()
   }
+  if (view === 'roles' && id) return (await import('./roles.js')).openDesign(id)
   if (target) return openDetail(target.kind, target.key, false, entry)
   if (panel.open) close()
   if (isGallery() && state.images.length > (entry.browse?.count || 0)) saveBrowse()

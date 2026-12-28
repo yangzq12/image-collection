@@ -11,6 +11,8 @@ import {
   pretty,
 } from './exchange.js'
 
+import { renamePage } from './navigation.js'
+
 const icons = ['search', 'spark', 'check', 'columns', 'grid', 'photo']
 const describe = {
   intake: '提取已知事实和待确认事项',
@@ -144,7 +146,7 @@ export async function rosterPage() {
     main.innerHTML = `<div class="roster-page">
       <div class="roster-top">
         <div><h1>岗位总览</h1><p>从接收资料到成图校对，按题目分工。点开岗位查看提示词、工具和设计方法。</p>${stats(data)}</div>
-        <div class="roster-jump">${state.info.example || state.info.bookExample ? `<a class="btn plain" href="#example">看一次实际分工</a>` : ''}
+        <div class="roster-jump">${state.info.example || state.info.bookExample ? `<a class="btn plain" href="${state.info.example ? '#example' : '#example/book'}">看一次实际分工</a>` : ''}
           <a class="btn accent" href="#create">开始创作 ${icon('next', 16)}</a></div>
       </div>${board(data)}
       <p class="roster-note">创意、元素和表现三层共有 16 个专业岗位。只需查阅或操作的题目可直接走图形标注和构图版式，省去创意发散。</p>
@@ -179,9 +181,20 @@ const pill = (label, act, on = false, key = '') =>
 
 function overview(s, logs) {
   s.origin = logs ? 'logs' : 'all'
+  const controls = logs
+    ? `<div class="record-tools">
+      ${!s.m.demo && (s.calls.some((c) => c.state === 'running') || [s.m.job, s.m.art].some((t) => ['running', 'queued', 'stopping'].includes(t?.state))) ? '<button class="text-link" type="button" data-act="role-refresh">刷新记录</button>' : ''}
+      ${
+        s.calls.length
+          ? `<button class="subtle" type="button" data-act="role-export" title="仅下载全部记录的 JSON">仅 JSON</button>
+      <button class="text-link" type="button" data-act="role-archive">${icon('download', 16)}下载完整记录</button>`
+          : ''
+      }
+    </div>`
+    : ''
   const menu = `<div class="role-menu">
     <div>${pill('岗位总览', 'all', !logs)}${pill('本次记录 · ' + s.calls.length, 'logs', logs)}</div>
-    ${logs && s.calls.length ? `<button class="text-link" type="button" data-act="role-export">${icon('download', 16)}导出全部记录</button>` : ''}
+    ${controls}
     </div>`
   const header = titleBar('创作团队')
   const content = logs ? ledger(s) : `${stats(s.data)}${board(s.data, s.calls, true)}`
@@ -220,7 +233,7 @@ function badge(c) {
 function ledger(s) {
   if (!s.calls.length) return `<p class="team-note">还没有可查看的执行记录。旧版方案仅保留当时归档的资料。</p>`
   const participants = new Set(s.calls.filter((c) => c.role !== 'sources').map((c) => c.role))
-  return `<p class="team-note">本次涉及 ${participants.size} 个智能体岗位。并行交付、修正和校对分别列出，点击记录查看当时的输入与输出。</p>
+  return `<p class="team-note">本次涉及 ${participants.size} 个智能体岗位。并行交付、修正和校对分别列出。完整记录含原文与收发的图片，解压后打开 index.html 查看。</p>
     <div class="run-list">${s.calls
       .map(
         (c, i) => `<button type="button" data-act="role-log" data-key="${i}">
@@ -331,6 +344,8 @@ function blueprint(s) {
       <div><b>交付</b><p>${e(r.output)}</p></div>
       </div>
       ${attribute('何时参与', r.route)}${attribute('如何判断', r.how)}${attribute('切入方式', r.seat)}
+      <div class="design-actions"><button type="button" class="text-link" data-act="copy-link" data-key="roles/${r.id}">${icon('link', 15)}复制岗位链接</button>
+        <button type="button" class="subtle" data-act="role-download">${icon('download', 15)}下载岗位设计</button></div>
       <div id="role-template">${taskTemplate(design, 0)}</div>
       ${skills(design)}
       ${
@@ -399,7 +414,8 @@ function runContent(s) {
        ${c.started ? `<time datetime="${new Date(c.started).toISOString()}">${new Date(c.started).toLocaleString('zh-CN', { hour12: false })}</time>` : ''}
     </div>
     ${binding(c)}
-    <h3>输入 ${c.images.length ? `<small>按发送顺序 · ${c.images.length} 张附件</small>` : ''}</h3>
+    <div class="jump-heading"><h3 id="run-input" tabindex="-1">输入 ${c.images.length ? `<small>按发送顺序 · ${c.images.length} 张附件</small>` : ''}</h3>
+    <button type="button" class="text-link" data-act="role-jump" data-key="output">跳到输出 ${icon('down', 14)}</button></div>
     ${refs(c, c.art)}
     ${
       c.kind === 'legacy'
@@ -416,7 +432,8 @@ function runContent(s) {
         ${attribute('外部 Skills', c.policy.skills.join('、') || '未挂载')}`
           : `${readable(c.request)}${attribute('检索程序', c.policy.tools.join('、'))}`
     }
-    <h3>输出 <small>${e(title?.name)}</small></h3>${result(c)}
+    <div class="jump-heading"><h3 id="run-output" tabindex="-1">输出 <small>${e(title?.name)}</small></h3>
+    <button type="button" class="text-link" data-act="role-jump" data-key="input">回到输入</button></div>${result(c)}
     <button type="button" class="text-link see-native" data-act="role-tab" data-key="raw">查看完整原始字段 ${icon('next', 15)}</button>
     </div>`
 }
@@ -481,16 +498,56 @@ function display(s) {
       $('#run-picker', panel)?.focus({ preventScroll: true })
     }
 }
+async function exportBundle(s, btn) {
+  const { m } = s
+  if (m.demo) {
+    const link = document.createElement('a')
+    link.href = '/api/example/' + (m.book ? 'book' : 'case') + '-records.zip'
+    link.download = '创作记录.zip'
+    link.click()
+    return
+  }
+  btn.disabled = true
+  const label = btn.innerHTML
+  btn.textContent = '正在打包…'
+  try {
+    const data = await api('record-files', { id: m.record.id, source: m.job?.token || '' })
+    if (!(data instanceof Blob)) throw new Error('暂时无法下载记录。')
+    asFile(data, '创作记录.zip')
+  } finally {
+    btn.disabled = false
+    btn.innerHTML = label
+  }
+}
+
+export function openDesign(key) {
+  if (!page?.data || state.view !== 'roles') return
+  const s = (sheet = { data: page.data, roles: indexRoles(page.data), calls: [], images: [] })
+  return select(s, key)
+}
+
 export function roleAction(btn) {
   const { act, key } = btn.dataset
   if (act === 'role-reload') return rosterPage()
-  if (act === 'role-design' && !panel.contains(btn) && page?.data) {
-    const s = (sheet = { data: page.data, roles: indexRoles(page.data), calls: [], images: [] })
-    return select(s, key)
-  }
+  if (act === 'role-design' && !panel.contains(btn)) return openDesign(key)
   const s = sheet
   if (!s || !panel.contains(btn)) return
   if (act === 'role-design') return select(s, key)
+  if (act === 'role-archive') return exportBundle(s, btn)
+  if (act === 'role-refresh') return openTeam(s.m, 'logs')
+  if (act === 'role-download')
+    return asFile(
+      new Blob([pretty(s.design)], { type: 'application/json;charset=utf-8' }),
+      '岗位设计-' + s.key + '.json',
+    )
+  if (act === 'role-jump') {
+    const target = $('#run-' + key, panel)
+    if (target) {
+      target.scrollIntoView({ block: 'start' })
+      target.focus({ preventScroll: true })
+    }
+    return
+  }
   if (act === 'role-logs' || act === 'role-all') return overview(s, act === 'role-logs')
   if (act === 'role-log') {
     const call = s.calls[Number(key)]
@@ -521,5 +578,9 @@ export function roleAction(btn) {
   }
 }
 panel.addEventListener('close', () => {
-  if (!panel.open) sheet = null
+  if (!panel.open) {
+    if (!sheet?.m && sheet?.key && state.view === 'roles' && location.hash === '#roles/' + sheet.key)
+      renamePage('roles')
+    sheet = null
+  }
 })

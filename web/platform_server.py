@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "think"))
 
 import codex_client
+import handoff
 import materials
 import roster
 import uvicorn
@@ -25,10 +26,17 @@ from picture_search import split_query
 from revision import RATIOS
 from runtime import Runtime
 from starlette.applications import Starlette
+from starlette.background import BackgroundTask
 from starlette.datastructures import Headers, MutableHeaders, UploadFile
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from starlette.responses import (
+    FileResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from starlette.routing import Route
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -44,6 +52,7 @@ UPLOAD_LIMIT = MAX_FILE + 48 * 1024
 EXAMPLE_FILES = {
     "case.json",
     "case-log.json",
+    "case-records.zip",
     "case-inputs.json",
     "case-1.zip",
     "case-2.zip",
@@ -62,6 +71,7 @@ BOOK_FILES = {
     "book.webp",
     "book.png",
     "book-log.json",
+    "book-records.zip",
     "book-inputs.json",
     "book-1.zip",
     "book-2.zip",
@@ -206,6 +216,14 @@ def create_app(studio):
                 return error("未找到资源", 404)
             return FileResponse(WEB / name, headers={"Cache-Control": "no-cache"})
         if path.startswith("/media/"):
+            check = request.query_params.get("reference")
+            if check is not None:
+                if not re.fullmatch("[a-f0-9]{64}", check):
+                    raise ValueError("请从本次制图输入中查看图库参考")
+                content = handoff.reference(library, request.path_params["key"], check)
+                return Response(
+                    content, media_type="image/webp", headers={"Cache-Control": "private, no-store"}
+                )
             file = library.file(request.path_params["key"], request.query_params.get("full") != "1")
             return FileResponse(file, headers={"Cache-Control": "private, max-age=86400"})
         if path == "/api/roles" or path.startswith("/api/role/"):
@@ -334,6 +352,7 @@ def create_app(studio):
         "render-input": "render_input",
         "render-files": "render_files",
         "traces": "traces",
+        "record-files": "record_files",
         "paint": "paint",
         "painting": "painting",
         "job": "control",
@@ -391,6 +410,23 @@ def create_app(studio):
         if not isinstance(body, dict):
             raise ValueError("请提交有效的对象")
         result = await asyncio.to_thread(handler, body)
+        if action == "record-files":
+            size = result.seek(0, 2)
+            result.seek(0)
+            return remember(
+                request,
+                StreamingResponse(
+                    iter(partial(result.read, 256 * 1024), b""),
+                    background=BackgroundTask(result.close),
+                    media_type="application/zip",
+                    headers={
+                        "Content-Length": str(size),
+                        "Content-Encoding": "identity",
+                        "Cache-Control": "private, no-store",
+                        "Content-Disposition": 'attachment; filename="project-records.zip"',
+                    },
+                ),
+            )
         if action == "render-files":
             return remember(
                 request,
