@@ -162,8 +162,9 @@ export async function api(path, payload, signal) {
   }
   return result
 }
-export async function refresh() {
-  state.info = await api('info')
+export async function refresh(initial = false) {
+  const { firstPage, ...summary } = await api(initial ? 'info?start=1' : 'info')
+  state.info = summary
   state.named = new Map(state.info.methods.map((m) => [m.id, m]))
   // 只读取同源浏览器里仍能对应到当前知识的收藏和选择，保留原数据。
   try {
@@ -182,6 +183,7 @@ export async function refresh() {
   } catch {
     /* 浏览器可关闭本机存储，其他读取不依赖它。 */
   }
+  return firstPage
 }
 export function options(items, value) {
   return items

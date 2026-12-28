@@ -176,6 +176,12 @@ class Application(unittest.TestCase):
         self.get("/api/plan/!invalid", 400)
         self.get("/api/plan/" + "c" * 32, 404)
 
+    def test_initial_gallery_uses_regular_search(self):
+        self.assertNotIn("firstPage", self.get("/api/info").json())
+        start = self.get("/api/info?start=1").json()
+        self.assertEqual(start["firstPage"], self.post("search", {}))
+        self.assertNotIn("restore_prompt", json.dumps(start))
+
     def test_origin_body_and_fields(self):
         for extra in (
             {"Origin": "null"},

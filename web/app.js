@@ -41,7 +41,18 @@ import {
   empty,
   options,
 } from './ui.js'
-import { workspace, start, attach, attached, planAction, leaveWorkspace, planSubmit } from './studio.js'
+
+// 只有打开方案或调用创作动作时才载入编辑、写作和交付模块。
+let studio
+async function loadStudio() {
+  if (!studio) studio = await import('./studio.js')
+  return studio
+}
+async function useStudio(button, action) {
+  const page = routing
+  const editor = await loadStudio()
+  if (page === routing && button.isConnected && (!button.closest('dialog') || panel.open)) return action(editor)
+}
 
 $$('[data-icon]').forEach((el) => (el.innerHTML = icon(el.dataset.icon, 19)))
 const filters = { query: '', way: '', source: '', shape: '', order: 'featured', seed: 0, method: '' }
@@ -174,7 +185,7 @@ function toggleSelection(kind, key) {
   else selection = combine(selection, { [kind]: [key] })
   syncSelection()
 }
-async function renderBrowser(restoreCount = 0) {
+async function renderBrowser(restoreCount = 0, firstPage) {
   main.innerHTML = heading()
   const input = $('#query')
   input.addEventListener('input', (evt) => {
@@ -195,7 +206,7 @@ async function renderBrowser(restoreCount = 0) {
       updateQuery('', 0)
     }
   })
-  await loadPage()
+  await loadPage(false, firstPage)
   while (input.isConnected && !isMethods() && more && !loading && state.images.length < restoreCount) {
     const size = state.images.length
     await loadPage(true)
@@ -317,7 +328,7 @@ const resize = new ResizeObserver(([entry]) => {
   resizeFrame = requestAnimationFrame(() => arrange())
 })
 resize.observe(main)
-async function loadPage(append = false) {
+async function loadPage(append = false, firstPage) {
   if (!isGallery() || (append && (!more || loading))) return
   clearTimeout(searchTimer)
   if (controller) controller.abort()
@@ -334,28 +345,30 @@ async function loadPage(append = false) {
   try {
     const offset = append ? state.images.length : 0
     const related = !!(current.query && !methods && !bookmarks && !append)
-    const page = await (methods
-      ? api(
-          'methods',
-          {
-            query: current.query,
-            ...(layer === 'mine' ? { mine: true } : { layer }),
-            ...(bookmarks ? { favorite: saved('method') } : {}),
-          },
-          signal,
-        )
-      : api(
-          'search',
-          {
-            ...current,
-            ...(current.way === 'mine' ? { way: '', mine: true } : {}),
-            offset,
-            limit: 36,
-            related,
-            ...(bookmarks ? { favorite: saved('image') } : {}),
-          },
-          signal,
-        ))
+    const page =
+      firstPage ||
+      (await (methods
+        ? api(
+            'methods',
+            {
+              query: current.query,
+              ...(layer === 'mine' ? { mine: true } : { layer }),
+              ...(bookmarks ? { favorite: saved('method') } : {}),
+            },
+            signal,
+          )
+        : api(
+            'search',
+            {
+              ...current,
+              ...(current.way === 'mine' ? { way: '', mine: true } : {}),
+              offset,
+              limit: 36,
+              related,
+              ...(bookmarks ? { favorite: saved('image') } : {}),
+            },
+            signal,
+          )))
     if (signal.aborted) return
     more = !!page.more
     const total = methods ? page.methods.length : page.total
@@ -475,7 +488,7 @@ function sourceLink(kind, key) {
   return `<span class="source-id">${iconBtn('link', '复制链接', 'copy-link', `data-key="${e(route)}"`)}</span>`
 }
 function applyAction(kind, key, label) {
-  if (attached(kind, key))
+  if (studio?.attached(kind, key))
     return `<button class="btn light" data-act="close">${icon('check')} 已在方案中</button>`
   return `<button class="btn accent" data-act="${kind === 'images' ? 'use-image' : 'use-method'}" data-key="${e(key)}">${icon('plus')} ${label}</button>`
 }
@@ -673,7 +686,7 @@ async function runAction(btn) {
     selection = selection ? null : { images: [], methods: [] }
     return syncSelection()
   }
-  if (act === 'batch') return attach(selection)
+  if (act === 'batch') return useStudio(btn, (s) => s.attach(selection))
   if (act === 'learn-saved') {
     const ids = selection.images
     const page = (await api('search', { favorite: ids, limit: 2 })).pictures
@@ -682,8 +695,8 @@ async function runAction(btn) {
   }
   if (selection && btn.closest('#listing') && (act === 'photo' || act === 'method'))
     return toggleSelection(act === 'photo' ? 'images' : 'methods', key)
-  if (act === 'new') return start()
-  if (act === 'brief') return start({ topic: current.query })
+  if (act === 'new' || act === 'brief')
+    return useStudio(btn, (s) => s.start(act === 'brief' ? { topic: current.query } : {}))
   if (act === 'upload') return editNote()
   if (act === 'learn') return learnMethod()
   if (act === 'learn-from') return learnMethod([editing])
@@ -733,7 +746,9 @@ async function runAction(btn) {
   if (act === 'collapse') return collapsePhoto()
   if (act === 'scale') return scalePhoto()
   if (act === 'use-image' || act === 'use-method')
-    return attach({ [act === 'use-image' ? 'images' : 'methods']: [key] }, isGallery() ? current.query : '')
+    return useStudio(btn, (s) =>
+      s.attach({ [act === 'use-image' ? 'images' : 'methods']: [key] }, isGallery() ? current.query : ''),
+    )
   if (act === 'tag') {
     goTo('home', { current: { ...filters, query: key } })
     return route()
@@ -774,7 +789,8 @@ async function runAction(btn) {
     return loadPage()
   }
   if (act === 'retry-page') return init()
-  return planAction(btn)
+  if (act === 'retry-studio') return location.reload()
+  return studio?.planAction(btn)
 }
 function report(error) {
   if (error.name !== 'AbortError') toast(error.message || '操作未完成，请重试')
@@ -815,7 +831,7 @@ document.addEventListener('submit', async (ev) => {
       await writeNote(form, false)
     } else if (form.id === 'learn-form') {
       await saveMethod(form)
-    } else await planSubmit(form)
+    } else await studio?.planSubmit(form)
   } catch (err) {
     report(err)
   } finally {
@@ -881,7 +897,7 @@ const titles = {
   share: '查看方案',
   saved: '我的收藏',
 }
-async function route() {
+async function route(firstPage) {
   const seq = ++routing
   const entry = here()
   const target = entry.trail.at(-1)
@@ -895,7 +911,7 @@ async function route() {
     controller?.abort()
     if (panel.open) close()
     resetQuery()
-    leaveWorkspace()
+    studio?.leaveWorkspace()
     state.view = view
     state.images = []
     selection = null
@@ -911,8 +927,24 @@ async function route() {
       current = { ...filters, ...saved?.current }
       layer = saved?.layer || ''
       savedMethods = saved?.savedMethods || false
-      await renderBrowser(saved?.count)
-    } else await workspace(view, id)
+      const initial = view === 'home' && Object.entries(filters).every(([k, v]) => current[k] === v)
+      await renderBrowser(saved?.count, initial ? firstPage : null)
+    } else {
+      if (!studio) main.innerHTML = '<div class="loading">正在打开创作空间…</div>'
+      try {
+        const editor = await loadStudio()
+        if (seq !== routing) return
+        await editor.workspace(view, id)
+      } catch (error) {
+        if (seq !== routing) return
+        main.innerHTML = empty(
+          'plan',
+          '暂时无法打开创作空间',
+          error.message,
+          '<button class="btn plain" data-act="retry-studio">重新载入</button>',
+        )
+      }
+    }
     if (seq !== routing) return
     window.scrollTo({ top: entry.top, behavior: 'instant' })
   }
@@ -922,8 +954,8 @@ async function route() {
 }
 async function init() {
   try {
-    await refresh()
-    await route()
+    const firstPage = await refresh(true)
+    await route(firstPage)
   } catch (err) {
     main.innerHTML = empty(
       'photo',

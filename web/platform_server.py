@@ -166,7 +166,10 @@ def create_app(studio):
             file = library.file(request.path_params["key"], request.query_params.get("full") != "1")
             return FileResponse(file, headers={"Cache-Control": "private, max-age=86400"})
         if path == "/api/info":
-            return remember(request, JSONResponse(info(workspace(request))))
+            data = info(workspace(request))
+            if request.query_params.get("start") == "1":
+                data["firstPage"] = library.search()
+            return remember(request, JSONResponse(data))
         if path.startswith("/api/share/"):
             return JSONResponse(studio.shared(request.path_params["key"]))
         if path.startswith("/api/plan/"):
