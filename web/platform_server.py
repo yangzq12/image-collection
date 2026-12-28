@@ -17,6 +17,7 @@ import uvicorn
 from agent import ERRORS, MAX_BODY, agent, current_studio, database, describe
 from catalog import MAX_FILE
 from lookup_rank import resources
+from picture_search import split_query
 from revision import RATIOS
 from runtime import Runtime
 from starlette.applications import Starlette
@@ -221,7 +222,11 @@ def create_app(studio):
         who = contributor(data, space)
         if data.keys() - {"query", "layer", "favorite"}:
             raise ValueError("请检查方法筛选条件")
-        return {"methods": library.find_methods(**data, contributor=who)}
+        result = {"methods": library.find_methods(**data, contributor=who)}
+        _, excluded = split_query(data.get("query", ""))
+        if excluded:
+            result["excluded"] = list(excluded)
+        return result
 
     actions = {
         "search": listing,

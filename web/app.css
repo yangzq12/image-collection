@@ -583,6 +583,9 @@ dialog > #toast {
   color: var(--muted);
   font-size: 13px;
 }
+.conditions.excluded {
+  overflow-wrap: anywhere;
+}
 .conditions button,
 .related-method {
   color: var(--accent-ink);

@@ -12,6 +12,11 @@ module.exports = async function browse(browser, host) {
   const act = (k) => click('[data-act=' + k + ']')
   try {
     await page.goto(host)
+    await page.fill('#query', '不要出现价格和优惠')
+    await visible('#summary .excluded')
+    assert.match(await page.innerText('#summary'), /按文字记录排除「价格、优惠」/)
+    assert.equal(await find('.related-method, [data-act=brief]').count(), 0)
+    assert.ok(await find('.photo-card').count())
     await page.fill('#query', '汽车')
     await page.waitForFunction(() => history.state?.browse?.current?.query === '汽车')
     await act('more')

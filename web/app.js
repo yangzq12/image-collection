@@ -18,6 +18,7 @@ import {
   $,
   $$,
   escape as e,
+  cut,
   icon,
   iconBtn,
   panelClose,
@@ -261,7 +262,7 @@ function updateQuery(value, delay = 200) {
   }
   searchTimer = setTimeout(() => loadPage(), delay)
 }
-function summary(methods, total) {
+function summary(methods, total, { excluded = [], filterOnly }) {
   let filtersHtml = ''
   if (!isMethods()) {
     const count = visibleFilter()
@@ -278,8 +279,12 @@ function summary(methods, total) {
       filtersHtml = `<div class="conditions"><span>${labels.map(e).join(' · ')}</span><button data-act="reset-filters">清除筛选 ${icon('close', 15)}</button></div>`
     }
   }
+  if (excluded.length) {
+    const label = e(cut(excluded.join('、'), 52))
+    filtersHtml += `<div class="conditions excluded" role="status">按文字记录排除「${label}」</div>`
+  }
   let refs = ''
-  if (current.query && (total || methods.length) && !isMethods() && state.view !== 'saved') {
+  if (current.query && !filterOnly && (total || methods.length) && !isMethods() && state.view !== 'saved') {
     refs = `<div class="search-related">
       ${
         methods.length
@@ -405,7 +410,7 @@ async function loadPage(append = false, firstPage) {
       $('.explore-head .search-box').hidden = !filtered && size < 7
       $('.toolbar').hidden = !filtered && size < 7
     }
-    if (!append) summary(related ? page.methods || [] : [], total)
+    if (!append) summary(related ? page.methods || [] : [], total, page)
     if (!total) {
       state.images = []
       const none = bookmarks && !favorites.size

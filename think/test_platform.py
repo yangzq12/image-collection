@@ -313,6 +313,30 @@ class Application(unittest.TestCase):
             self.assertFalse(any(t in self.lib.docs[item["id"]] for t in ["优惠", "价格"]))
         self.post("search", {"related": 1}, 400)
 
+    def test_exclusions_also_work_without_a_subject(self):
+        query = "不要出现价格和优惠、价格。"
+        page = self.post("search", {"query": query, "related": True})
+        self.assertEqual(page["excluded"], ["价格", "优惠"])
+        self.assertTrue(page["filterOnly"])
+        long = "abcdefghijklmnopqrst0123456789和" + "9" * 24
+        wide = self.post("search", {"query": "不要出现" + long})
+        self.assertTrue(wide["filterOnly"])
+        self.assertEqual(wide["excluded"], long.split("和"))
+        self.assertEqual(page["methods"], [])
+        self.assertGreater(page["total"], 0)
+        self.assertLess(page["total"], self.post("search", {})["total"])
+        for picture in page["pictures"]:
+            self.assertFalse(any(word in self.lib.docs[picture["id"]] for word in page["excluded"]))
+            self.assertFalse(picture["matched"])
+        keys = [item["id"] for item in reversed(page["pictures"][:4])]
+        rows = self.post("search", {"query": query, "favorite": keys})
+        self.assertEqual([item["id"] for item in rows["pictures"]], keys)
+        methods = self.post("methods", {"query": query})
+        self.assertTrue(methods["methods"])
+        self.assertEqual(methods["excluded"], page["excluded"])
+        self.assertNotIn("C50", [m["id"] for m in methods["methods"]])
+        self.assertNotIn("excluded", self.post("search", {"query": "不要酒驾"}))
+
     def test_natural_briefs_show_evidence(self):
         for query, subject, signal in (
             ("给年轻人做一张轻盈跑鞋海报", "跑鞋", "轻"),

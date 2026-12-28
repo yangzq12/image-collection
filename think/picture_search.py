@@ -22,7 +22,7 @@ MEDIA = re.compile(
 EXCLUDE = re.compile(
     r"(?:请)?(?:不要|不需要|避免|禁止|不想|请勿|不能|不希望)(?:再)?"
     r"(?:出现|使用|显示|看到|展示|放入|添加|放上|带有|加入|包含|涉及|写上)"
-    r"([^，。；,;！!？?\n]{1,40})"
+    r"([^，。；,;！!？?\n]+)"
 )
 FILLER = re.compile(r"想找|关于|一张|一幅|让人|画面|有一|想做|创意图|设计图")
 LOOSE = {"没有", "需要", "选择", "商品", "产品", "一个", "使用", "内容", "画面", "品牌", "创意"}
@@ -40,8 +40,10 @@ def split_query(query):
             excluded.append(v)
         return " "
 
-    positive = EXCLUDE.sub(constraint, raw).strip(" ，。；,")
-    return positive, tuple(excluded)
+    positive = EXCLUDE.sub(constraint, raw)
+    if not excluded:
+        return raw, ()
+    return positive.strip(" \n\t，。；,;！!？?"), tuple(dict.fromkeys(excluded))
 
 
 def focus(text):
@@ -49,11 +51,8 @@ def focus(text):
     return main if tokens(main) else text
 
 
-def match_methods(catalog, query, pictures, layer):
+def match_methods(catalog, positive, pictures, layer):
     """先看适用场景与靠前的真实案例，类别相同的历史资料只作补充。"""
-    positive, excluded = split_query(query)
-    if not positive:
-        return {}
     main = FILLER.sub(" ", focus(positive)).strip() or positive
     ranked = catalog.rt.find_methods(main[:800], 8, layer, True)
     terms = catalog.net.conditions.index
@@ -92,11 +91,7 @@ def match_methods(catalog, query, pictures, layer):
             if scores.get(key, 0) <= 2:
                 clues[key] = matched
             scores[key] = scores.get(key, 0) + weight
-    return {
-        key: clues[key]
-        for key in sorted(scores, key=lambda k: (-scores[k], k))
-        if not any(word in catalog.method_docs.get(key, "") for word in excluded)
-    }
+    return {key: clues[key] for key in sorted(scores, key=lambda k: (-scores[k], k))}
 
 
 # 只扩展可用素材表现的感受。返回的命中词仍然取自观察原文。
@@ -138,10 +133,7 @@ def phrases(text, matched, document):
     return result[:3]
 
 
-def rank(catalog, keys, query, priority):
-    full, excluded = split_query(query)
-    if not full:
-        return [], {}
+def rank(catalog, keys, full, priority):
     main = focus(full)
     parts = tokens(main)
     scores = catalog.index.scores(main)
@@ -162,8 +154,6 @@ def rank(catalog, keys, query, priority):
     for key in keys:
         doc = catalog.note_docs[key] if key in catalog.note_docs else catalog.docs[key]
         primary = catalog.primary[key]
-        if excluded and any(word in doc for word in excluded):
-            continue
         exact = full in doc or full == key
         if not exact and key not in shared and not related:
             continue

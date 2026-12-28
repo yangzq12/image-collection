@@ -12,7 +12,7 @@ from hashlib import sha256
 from io import BytesIO
 
 from net import DATA, ROOT
-from picture_search import match_methods, rank
+from picture_search import match_methods, rank, split_query
 from PIL import Image, ImageOps, UnidentifiedImageError
 from review import action
 from runtime import Busy
@@ -681,15 +681,18 @@ class Catalog:
             raise ValueError("未知方法分类")
         allowed = None if favorite is None else {key: i for i, key in enumerate(strings(favorite, 500))}
         traces = {}
-        if query:
+        exact, excluded = split_query(query)
+        if exact:
             photos = self.search(query=query, limit=7)["pictures"] if pictures is None else pictures
-            traces = match_methods(self, query, photos, layer)
-        exact = normalize(query)
+            traces = match_methods(self, exact, photos, layer)
+        elif excluded and pictures is not None:
+            # 只有排除条件时，图库保留原有排序，不推荐没有正向依据的方法。
+            return []
         self.refresh()
         with self.lock, self.db.mutex:
             own = self._contributed(contributor) if contributor else None
             order = list(traces)
-            if not query or len(exact) <= 40:
+            if len(exact) <= 40:
                 first = [
                     k
                     for k, m in self.methods.items()
@@ -717,14 +720,16 @@ class Catalog:
                         for key in note["methods"]:
                             if key not in order:
                                 order.append(key)
-                            traces.setdefault(key, [query])
-            if not query:
+                            traces.setdefault(key, [exact])
+            if not exact:
                 if allowed is None:
                     order.sort(key=lambda k: not self.methods[k].get("local"))
                 else:
                     order.sort(key=lambda k: allowed.get(k, len(allowed)))
             choices = []
             for k in order:
+                if excluded and any(word in self.method_docs.get(k, "") for word in excluded):
+                    continue
                 if own is not None and k not in own:
                     continue
                 short = self._method(k)
@@ -838,13 +843,20 @@ class Catalog:
                 return (self.priority.get(k, 10000), k.split("/")[1])
 
             excerpts = {}
-            by_id = next((k for k in self.methods if query and k.lower() == query.lower()), None)
+            positive, excluded = split_query(query)
+            if excluded:
+                keys = [
+                    k
+                    for k in keys
+                    if not any(word in self.note_docs.get(k, self.docs.get(k, "")) for word in excluded)
+                ]
+            by_id = next((k for k in self.methods if positive and k.lower() == positive), None)
             if by_id:
                 related = set(self._related(by_id))
                 keys = [k for k in keys if k in related]
                 keys.sort(key=featured)
-            elif query:
-                keys, excerpts = rank(self, keys, query, featured)
+            elif positive:
+                keys, excerpts = rank(self, keys, positive, featured)
             elif allowed is not None and not method:
                 keys.sort(key=allowed.__getitem__)
             elif not method:
@@ -866,4 +878,8 @@ class Catalog:
                 if terms and (line := self._excerpt(k, terms)):
                     item["excerpt"] = line
                 page.append(item)
-            return {"total": len(keys), "pictures": page, "more": offset + len(page) < len(keys)}
+            result = {"total": len(keys), "pictures": page, "more": offset + len(page) < len(keys)}
+            if excluded:
+                result["excluded"] = list(excluded)
+                result["filterOnly"] = not positive
+            return result
