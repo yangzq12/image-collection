@@ -16,7 +16,7 @@ export const phases = {
   stopping: '正在停止生图',
   failed: '未能完成生图',
 }
-const picture = (id, full = false) =>
+export const picture = (id, full = false) =>
   ['poster', 'revision', 'book'].includes(id)
     ? '/api/example/' + id + (full ? '.png' : '.webp')
     : '/api/art/' + encodeURIComponent(id) + (full ? '?full=1' : '')

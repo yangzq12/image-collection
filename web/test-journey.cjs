@@ -1,5 +1,6 @@
 // 浏览示例不消耗 Codex 额度。任何意外生成请求即使在本机也会被拦住并使测试失败。
 const assert = require('node:assert/strict')
+const { readFile } = require('node:fs/promises')
 const sizes = [320, 360, 390, 480, 504, 600, 704, 768, 820, 881, 920, 1024, 1280, 1440, 1800]
 
 module.exports = async function inspection(browser, host, { uploads = false } = {}) {
@@ -38,7 +39,7 @@ module.exports = async function inspection(browser, host, { uploads = false } = 
       const bad = await p.evaluate(async () => {
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
         const list = document.querySelectorAll(
-          'html,.bar,.journey-panel,.journey-title,.directions,.journey-toolbar,.node-walk,.case-wrap,.case-origin b,.diagram,.net-post,.net-posts,.inspect-controls,.art-compare,.result-sheet,.art-caption,.node-detail,.process-head,dialog[open],dialog[open] .idea-column',
+          'html,.bar,.journey-panel,.journey-title,.directions,.journey-toolbar,.node-walk,.case-wrap,.case-origin b,.diagram,.net-post,.net-posts,.inspect-controls,.art-compare,.result-sheet,.art-caption,.node-detail,.process-head,dialog[open],dialog[open] .idea-column,.proposal-paper,.proposal-tools,.paper-notes',
         )
         const issues = [...list]
           .filter((x) => x.clientWidth > 0 && x.scrollWidth > x.clientWidth + 2)
@@ -168,8 +169,35 @@ module.exports = async function inspection(browser, host, { uploads = false } = 
     await closed()
     assert.equal(await p.getAttribute('.directions [aria-pressed=true]', 'data-key'), '1')
     assert.equal(await p.locator('.painting').count(), 0)
+    const viewTitle = await p.title()
+    await act('journey-export')
+    await open('.proposal-paper')
+    assert.equal(await p.locator('.proposal-paper img').count(), 0)
+    assert.equal(await p.title(), '图片提案')
+    await act('close')
+    await closed()
+    await p.waitForFunction((t) => document.title === t, viewTitle)
     await click('[data-node=paint]')
     await open('.painting')
+    await act('journey-export')
+    await open('.proposal-tools .plain:enabled')
+    assert.match(await p.innerText('.proposal-paper'), /给它起个外号/)
+    assert.equal(await p.locator('.proposal-paper img').count(), 1)
+    await dimensions('提案预览', [320, 375, 560, 700, 701, 768, 1280])
+    const saving = p.waitForEvent('download')
+    await click('.proposal-tools .plain')
+    const file = await saving
+    assert.equal(file.suggestedFilename(), '图片提案.html')
+    const html = await readFile(await file.path(), 'utf8')
+    assert(html.includes('我戴小橙帽') && html.includes('data:image/png;base64,'))
+    assert(!/\/api\/|blob:|<script|src="http|#journey|\/assets\//i.test(html))
+    await p.evaluate(() => window.dispatchEvent(new Event('beforeprint')))
+    assert.equal(await p.locator('#print-document .paper-hero img').count(), 1)
+    await p.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+    assert.equal(await p.locator('#print-document').count(), 0)
+    await act('close')
+    await closed()
+    console.log('当前方向的文字提案、图文提案和打印版通过，未含站内路径或脚本')
     await act('journey-compare')
     await open('.art-compare.paired img')
     await p.evaluate(() =>

@@ -24,6 +24,7 @@ import { originalPhotos, position, network, connect, disconnect } from './networ
 import { inspectPhoto } from './materials.js'
 import { enlarge, findArt, paintForm, phases, pictureFrame, proofCard, productionNotes } from './artwork.js'
 import { useExample } from './create.js'
+import { previewProposal } from './proposal.js'
 
 let current
 const code = /^[a-f0-9]{32}$/
@@ -278,6 +279,7 @@ function outcome(m) {
       <div class="make-actions">
        ${canPaint ? `<button type="button" class="btn accent" data-act="journey-paint">${icon('spark', 17)}${primary}</button>` : ''}
        ${j && can ? `<button type="button" class="btn plain" data-act="journey-adopt" data-key="${adopted ? 0 : no}">${icon(adopted ? 'back' : 'check', 16)}${adopted ? '撤销采用' : '采用并编辑'}</button>` : ''}
+       <button type="button" class="subtle" data-act="journey-export">${icon('download', 16)}导出提案</button>
        ${j ? `<button type="button" class="subtle" data-act="journey-copy">${icon('copy', 16)}复制说明</button>` : ''}
       </div>
       ${
@@ -569,6 +571,7 @@ export async function action(btn, navigate) {
   if (act === 'journey-result') return lookAt('.result-sheet')
   if (act === 'journey-use' && m.demo) return useExample(m.book, () => current === m)
   if (act === 'journey-enlarge' || act === 'journey-compare') return enlarge(m, act === 'journey-compare')
+  if (act === 'journey-export') return previewProposal(m, selectedIdea(m))
   if (act === 'journey-copy') return copy(selectedIdea(m)['制作说明'], btn)
   if (
     [

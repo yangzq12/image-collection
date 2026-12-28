@@ -1914,3 +1914,60 @@
 .paint-details + .paint-details {
   margin-top: 5px;
 }
+
+.proposal-sheet {
+  width: min(94vw, 940px);
+  scroll-padding-block: 78px 90px;
+}
+.proposal-sheet .dialog-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #fff;
+}
+.proposal-notice {
+  background: var(--bg);
+  color: var(--muted);
+  padding: 12px 24px;
+  font-size: 13px;
+}
+.proposal-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  position: sticky;
+  bottom: 0;
+  border-top: 1px solid var(--line);
+  background: #fff;
+  padding: 15px 24px;
+}
+.proposal-tools span {
+  flex: 1 1 180px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.proposal-tools .text-link {
+  color: var(--accent-ink);
+}
+@media (max-width: 580px) {
+  .proposal-notice {
+    padding: 10px 16px;
+  }
+  .proposal-sheet .dialog-bar {
+    padding: 12px 16px;
+  }
+  .proposal-tools {
+    padding: 12px;
+    gap: 8px;
+  }
+  .proposal-tools span {
+    flex-basis: 100%;
+  }
+  .proposal-tools .btn {
+    font-size: 13px;
+    padding: 8px;
+    flex: 1 1 auto;
+  }
+}

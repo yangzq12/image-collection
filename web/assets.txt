@@ -20,3 +20,5 @@ artwork.js
 inspection.js
 journey.js
 journey.css
+proposal.js
+proposal.css

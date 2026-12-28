@@ -1,0 +1,217 @@
+/* 此文件也随离线提案保存。只包含排版，不取用任何站点资源。 */
+.proposal-paper {
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: clamp(20px, 4.4vw, 50px);
+  font:
+    15px/1.72 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    'PingFang SC',
+    'Microsoft YaHei',
+    'Noto Sans CJK SC',
+    sans-serif;
+  color: #222b43;
+  background: #fff;
+  max-width: 940px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.proposal-paper * {
+  box-sizing: border-box;
+}
+.proposal-paper header {
+  padding: 0 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-bottom: 1px solid #ccd3ea;
+  font-size: 13px;
+  color: #59657e;
+}
+.proposal-paper header b {
+  border-left: 5px solid #4055e7;
+  padding-left: 10px;
+  font-size: 16px;
+  letter-spacing: 0.1em;
+  color: #2438ae;
+  line-height: 1.12;
+}
+.proposal-paper .paper-hero {
+  margin: 30px 0;
+}
+.proposal-paper .paper-hero.with-poster {
+  display: grid;
+  grid-template-columns: minmax(0, 47%) minmax(0, 1fr);
+  gap: clamp(20px, 4vw, 36px);
+  align-items: center;
+}
+.proposal-paper .paper-hero.with-poster.landscape {
+  display: block;
+}
+.proposal-paper figure {
+  margin: 0;
+}
+.proposal-paper .landscape figure {
+  margin-bottom: 24px;
+}
+.proposal-paper img {
+  display: block;
+  width: 100%;
+  max-height: 580px;
+  object-fit: contain;
+}
+.proposal-paper h2,
+.proposal-paper h3,
+.proposal-paper p {
+  margin: 0;
+}
+.proposal-paper strong {
+  display: block;
+  margin-bottom: 8px;
+  color: #4f5f78;
+  font-size: 14px;
+  font-weight: 500;
+}
+.proposal-paper h2 {
+  font-size: clamp(24px, 3.1vw, 34px);
+  font-weight: 750;
+  line-height: 1.36;
+  color: #141e3a;
+  text-wrap: balance;
+}
+.proposal-paper section {
+  margin-top: 18px;
+}
+.proposal-paper h3 {
+  font-weight: 600;
+  margin-bottom: 4px;
+  color: #3246ba;
+  font-size: 14px;
+  break-after: avoid;
+}
+.proposal-paper p {
+  white-space: pre-line;
+  orphans: 2;
+  widows: 2;
+}
+.proposal-paper .paper-notes {
+  border-top: 1px solid #ccd3ea;
+  padding-top: 24px;
+}
+.proposal-paper .paper-notes h2 {
+  font-size: 20px;
+  margin-bottom: 16px;
+  break-after: avoid;
+}
+.proposal-paper .paper-notes section {
+  margin-top: 12px;
+  display: grid;
+  gap: 16px;
+  grid-template-columns: 5em minmax(0, 1fr);
+  align-items: baseline;
+}
+.proposal-paper aside {
+  border-top: 1px solid #ccd3ea;
+  margin-top: 24px;
+  color: #595043;
+}
+.proposal-paper aside h3 {
+  color: #875a15;
+}
+@media screen and (max-width: 700px) {
+  .proposal-paper .paper-hero.with-poster,
+  .proposal-paper .paper-notes section {
+    display: block;
+  }
+  .proposal-paper .paper-hero {
+    margin: 18px 0 24px;
+  }
+  .proposal-paper figure {
+    margin: 0 0 20px;
+  }
+  .proposal-paper img {
+    max-height: 58vh;
+  }
+  .proposal-paper header {
+    font-size: 12px;
+  }
+  .proposal-paper header b {
+    font-size: 14px;
+  }
+  .proposal-paper {
+    font-size: 14px;
+  }
+}
+@media print {
+  @page {
+    margin: 14mm;
+  }
+  .proposal-paper {
+    font-size: 10.5pt;
+    line-height: 1.6;
+    padding: 0;
+    width: 100%;
+    max-width: none;
+  }
+  .proposal-paper header {
+    padding-bottom: 9pt;
+    font-size: 9.5pt;
+  }
+  .proposal-paper header b {
+    font-size: 11pt;
+  }
+  .proposal-paper .paper-hero.with-poster,
+  .proposal-paper .paper-hero {
+    margin: 18pt 0;
+    display: flow-root;
+  }
+  .proposal-paper .with-poster:not(.landscape) figure {
+    float: left;
+    margin: 0 18pt 8pt 0;
+    width: 45%;
+  }
+  .proposal-paper .landscape figure {
+    margin-bottom: 14pt;
+  }
+  .proposal-paper img {
+    max-height: 110mm;
+  }
+  .proposal-paper .landscape img {
+    max-height: 86mm;
+  }
+  .proposal-paper strong {
+    font-size: 10pt;
+    margin-bottom: 4pt;
+  }
+  .proposal-paper h2 {
+    font-size: 20pt;
+    break-after: avoid;
+  }
+  .proposal-paper h3 {
+    font-size: 10pt;
+    margin-bottom: 2pt;
+  }
+  .proposal-paper section {
+    margin-top: 10pt;
+    break-inside: avoid;
+  }
+  .proposal-paper .paper-notes {
+    clear: both;
+    padding-top: 13pt;
+  }
+  .proposal-paper .paper-notes h2 {
+    font-size: 13pt;
+    margin-bottom: 9pt;
+  }
+  .proposal-paper .paper-notes section {
+    margin-top: 7pt;
+    gap: 12pt;
+  }
+  .proposal-paper aside {
+    margin-top: 14pt;
+    break-inside: avoid;
+  }
+}
