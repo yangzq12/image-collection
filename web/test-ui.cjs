@@ -78,7 +78,7 @@ async function sharedPlan(browser) {
 async function run() {
   const browser = await chromium.launch({ args: ['--no-sandbox'] })
   const errors = [],
-    paid = []
+    generated = []
   const page = await browser.newPage({
     viewport: { width: 1440, height: 920 },
     acceptDownloads: true,
@@ -95,7 +95,7 @@ async function run() {
     if (res.status() >= 400) errors.push(res.status() + ' ' + new URL(res.url()).pathname)
   })
   page.on('request', (req) => {
-    if (req.url().endsWith('/api/generate')) paid.push(1)
+    if (/\/api\/(generate|paint)$/.test(req.url())) generated.push(1)
   })
   async function checkSizes(what, sel) {
     await visible(sel)
@@ -136,10 +136,15 @@ async function run() {
     const response = await page.goto(host + '/')
     assert.equal(response.status(), 200)
     assert.ok(!response.headers()['www-authenticate'])
+    await visible('#start-form')
+    await checkSizes('开始创作', '#start-form')
+    assert.equal(await find('[name=n]').first().inputValue(), '2')
+    assert.equal(await find('[name=draw]').first().isChecked(), false)
+    await click('[data-tab=home]')
     await visible('#wall .photo-card')
     if (!live) {
       const facts = await page.evaluate(() => fetch('/api/info').then((r) => r.json()))
-      assert.equal(facts.paid, false, '写入检查仅在禁用付费的预发布环境运行')
+      assert.equal(facts.codex, false, '写入检查仅在禁用 Codex 的预发布环境运行')
       assert.equal(facts.active, 0)
       assert.ok(facts.methods.length >= 96)
       await page.evaluate(() => localStorage.setItem('gallery.v2.saved', 'C07,wrong-method'))
@@ -471,7 +476,8 @@ async function run() {
       await require('./test-returning.cjs')(browser, host)
     }
     assert.deepEqual(errors, [])
-    assert.deepEqual(paid, [])
+    await require('./test-journey.cjs')(browser, host, { uploads: full })
+    assert.deepEqual(generated, [])
     console.log('图、方法、收藏、创作、导出及刷新恢复通过', full ? '预发布写入通过' : '仅浏览，不写入服务端')
   } catch (err) {
     console.error(

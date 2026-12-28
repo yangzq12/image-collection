@@ -1,0 +1,368 @@
+"""真实分工、校验和事务，Codex 只用手写交付样本替代。"""
+
+import json
+import logging
+import os
+import secrets
+import sys
+import tempfile
+import time
+import unittest
+from collections import Counter
+from io import BytesIO
+from pathlib import Path
+from threading import Event
+from unittest.mock import patch
+
+from PIL import Image
+from starlette.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
+sys.path.insert(0, str(Path(__file__).parent))
+import codex_client
+from catalog import Catalog
+from platform_server import create_app
+from runtime import ACTIVE, Runtime
+from storage import pack
+from studio import Studio
+from team import collect
+from test_flow import TOPIC, fixture
+from test_platform import API_HEADERS, sample
+
+REVIEW = {"kept": ["颜色一致"], "concerns": ["请对照原始标签"], "copy": "认领", "next": "核对文案"}
+PHOTO = "绝不能当作公共图库图片"
+
+
+def example(task, *, needs=("E1", "E3", "P1"), plain=False):
+    key = task["id"]
+    if key == "intake":
+        return {
+            "subject": "钥匙",
+            "facts": ["失物招领"],
+            "direction": "把钥匙作为识别标记",
+            "visible": [] if "附图数量　0" in task["input"] else [PHOTO],
+            "unknown": ["领取时间"],
+            "search": ["钥匙", "认领"],
+        }
+    if task["stage"] == "创意":
+        return fixture([{**task, "id": "idea"}], needs=needs)["idea"]
+    return fixture([task], plain=plain)[key]
+
+
+class CreativeSpace(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.addClassCleanup(logging.disable, logging.root.manager.disable)
+        logging.disable(logging.INFO)
+        cls.enterClassContext(patch.dict(os.environ, THINK_DISABLE_CODEX="1"))
+        cls.enterClassContext(patch.object(codex_client, "config", return_value="never-run"))
+        cls.enterClassContext(patch.object(codex_client, "health", return_value=(True, "test-fixture")))
+        cls.enterClassContext(
+            patch.object(codex_client, "connect", side_effect=AssertionError("禁止调用真实客户端"))
+        )
+        cls.root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        cls.rt = Runtime(cls.root / "test.sqlite3")
+        cls.addClassCleanup(cls.rt.close)
+        cls.lib = Catalog(cls.rt, root=cls.root)
+        cls.studio = Studio(cls.lib)
+
+    def setUp(self):
+        self.a = self.enterContext(TestClient(create_app(self.studio)))
+        self.b = self.enterContext(TestClient(create_app(self.studio)))
+        self.a.get("/api/info")
+        self.b.get("/api/info")
+        self.calls = []
+        self.reply = example
+
+        def deliver(task, name, check, photos):
+            check()
+            self.calls.append((task, name, photos))
+            return self.reply(task)
+
+        self.enterContext(patch("worklog.perform", side_effect=deliver))
+        self.draw = self.enterContext(patch.object(codex_client, "draw", return_value=sample(33)))
+        self.review = self.enterContext(patch.object(codex_client, "ask", return_value=REVIEW))
+
+    def post(self, action, data, code=200, browser=None):
+        res = (browser or self.a).post("/api/" + action, headers=API_HEADERS, json=data)
+        self.assertEqual(res.status_code, code, res.text[:180])
+        return res.json()
+
+    def upload(self, browser=None, raw=None, code=200):
+        res = (browser or self.a).post(
+            "/api/material",
+            headers=API_HEADERS,
+            files={"image": ("原名.png", raw or sample(), "image/png")},
+        )
+        self.assertEqual(res.status_code, code, res.text[:160])
+        return res.json().get("id")
+
+    def plan(self, browser=None, **kw):
+        data = {
+            "topic": TOPIC,
+            "intro": "个人说明，不能出现在分享里",
+            "ratio": "3:4",
+            "products": [self.upload(browser)],
+            **kw,
+        }
+        return self.post("save", data, browser=browser)
+
+    @staticmethod
+    def request(record, **more):
+        return {
+            "id": record["id"],
+            "revision": record["revision"],
+            "token": secrets.token_hex(16),
+            "confirmed": True,
+            "n": 2,
+            **more,
+        }
+
+    def wait(self, req, api="job", browser=None):
+        until = time.monotonic() + 6
+        while time.monotonic() < until:
+            info = self.post(api, {**req, "action": "status"}, browser=browser)
+            if info["state"] not in ACTIVE:
+                return info
+            time.sleep(0.01)
+        self.fail("任务未结束")
+
+    def test_topic_before_scene_and_empty_evidence(self):
+        checks = [
+            ("冷萃咖啡", ["瓶装冷萃咖啡", "琥珀色玻璃瓶", "米色背景静物"], "咖啡"),
+            ("雨伞", ["折叠雨伞", "雨中通勤", "背包"], "雨伞"),
+            ("牙膏", ["牙膏", "家庭", "深蓝背景"], "牙膏"),
+            ("柠檬茶", ["柠檬茶", "气泡", "透明瓶"], "柠檬茶"),
+        ]
+        for topic, terms, expected in checks:
+            result = collect(self.lib, {"subject": topic, "search": terms}, [])
+            cards = result["sources"]
+            self.assertIn(expected, cards[0]["title"])
+            self.assertEqual(len(cards), len({p["id"] for p in cards}))
+            self.assertGreaterEqual(3, len(cards))
+            self.assertTrue(all(p["matched"] and not p["selected"] for p in cards))
+        missing = collect(self.lib, {"subject": "未知", "search": ["皖隙霖褘", "咣禤", "僖墢"]}, [])
+        self.assertEqual(missing["sources"], [])
+
+    def test_product_files_never_public(self):
+        count = len(self.lib.rows)
+        key = self.upload()
+        self.assertEqual(self.upload(), key)
+        self.assertNotEqual(self.upload(self.b), key)
+        self.assertEqual(len(self.lib.rows), count)
+        self.upload(raw=b"invalid", code=400)
+        route = "/api/material/" + key
+        self.assertEqual(self.b.get(route).status_code, 404)
+        self.assertEqual(self.b.get(route + "?full=1").status_code, 404)
+        r = self.a.get(route + "?full=1")
+        self.assertIn("no-store", r.headers["cache-control"])
+        self.assertNotIn(b"metadata-test", r.content)
+        with Image.open(BytesIO(r.content)) as picture:
+            self.assertEqual(picture.size, (384, 864))
+            self.assertFalse(picture.getexif())
+        self.post("save", {"topic": "新海报", "products": [key]}, 404, self.b)
+        self.post("save", {"topic": "数量", "products": [key] * 4}, 400)
+        self.post("save", {"topic": "资料", "intro": "长" * 6001}, 400)
+        p = self.plan()
+        self.assertEqual(p["products"], [key])
+        self.assertEqual(self.post("plans", {"query": "个人说明"})["projects"][0]["id"], p["id"])
+        share = self.post("share", {**p, "publish": True})
+        data = self.b.get("/api/share/" + share["key"]).json()
+        for sensitive in ["intro", "products", "art", "runs", "个人说明", key]:
+            self.assertNotIn(sensitive, pack(data))
+
+    def test_independent_roles_and_real_retrieval(self):
+        pic = next(iter(self.lib.featured))
+        p = self.plan(images=[pic])
+        req = self.request(p)
+        self.post("generate", {**req, "confirmed": False}, 400)
+        self.post("generate", req)
+        done = self.wait(req)
+        self.assertEqual(done["state"], "done", done["error"])
+        self.assertEqual(self.post("generate", req), done)
+        trace = done["network"]
+        self.assertEqual(trace["sources"][0]["id"], pic)
+        self.assertTrue(trace["sources"][0]["selected"])
+        self.assertTrue(all(k in self.lib.methods for k in trace["suggested"]))
+        self.assertEqual(len(trace["paths"]), 2)
+        self.assertEqual(len(trace["calls"]), len(self.calls))
+        self.assertTrue(all(c["state"] == "done" for c in trace["calls"]))
+        self.assertEqual(
+            Counter(t["stage"] for t, _, _ in self.calls),
+            Counter(
+                {"资料": 1, "审题": 1, "创意": 2, "盲读": 2, "核对": 1, "元素": 4, "表现": 2, "优选": 1}
+            ),
+        )
+        for t, role, photos in self.calls:
+            self.assertTrue(role)
+            self.assertEqual(len(photos), int(t["stage"] == "资料"))
+            if t["stage"] == "盲读":
+                self.assertEqual(set(json.loads(t["input"])), {"画面", "图上文字"})
+                for private in (PHOTO, TOPIC, p["intro"], "3:4", pic):
+                    self.assertNotIn(private, t["input"])
+            if t["stage"] in ("创意", "元素", "表现"):
+                self.assertEqual(t["input"].count("【岗位 "), 1)
+        self.post("job", {**req, "action": "status"}, 404, self.b)
+        self.post("adopt", {**req, "number": 1}, 404, self.b)
+        for changes in ({"products": []}, {"intro": "新介绍"}, {"images": []}):
+            p = self.post("save", {**p, **changes})
+            self.post("adopt", {**req, "number": 1, "revision": p["revision"]}, 409)
+
+    def test_identical_topic_different_spaces_no_past_or_private_material(self):
+        for visitor in (self.a, self.b):
+            p = self.plan(visitor, products=[], intro="")
+            req = self.request(p, n=1)
+            self.post("generate", req, browser=visitor)
+            done = self.wait(req, browser=visitor)
+            self.assertEqual(done["state"], "done")
+            self.assertEqual(len(done["result"]["ideas"]), 1)
+            self.assertEqual(done["network"]["intake"]["visible"], [])
+        self.assertFalse(any("旧稿只用于避重" in t["input"] for t, _, _ in self.calls))
+
+    def test_exactly_one_retry_for_one_invalid_slot(self):
+        def deliver(t):
+            answer = example(t)
+            if t["id"] == "E-1-E1" and "请按原格式重交" not in t["input"]:
+                answer["slots"][0]["design"] = ""
+            return answer
+
+        self.reply = deliver
+        req = self.request(self.plan())
+        self.post("generate", req)
+        done = self.wait(req)
+        self.assertEqual(done["state"], "done")
+        counts = Counter(t["id"] for t, _, _ in self.calls)
+        self.assertEqual([k for k, n in counts.items() if n > 1], ["E-1-E1"])
+        self.assertEqual(counts["E-1-E1"], 2)
+
+    def test_resume_after_interrupted_role_and_no_credentials(self):
+        def deliver(t):
+            if t["id"] == "E-2-E1":
+                raise codex_client.ProviderError(codex_client.NO_LOGIN)
+            return example(t)
+
+        self.reply = deliver
+        req = self.request(self.plan())
+        self.post("generate", req)
+        paused = self.wait(req)
+        self.assertEqual(paused["state"], "failed")
+        self.assertIn("ChatGPT", paused["error"])
+        self.assertIn("interrupted", [r["state"] for r in paused["network"]["calls"]])
+        self.reply = example
+        self.post("job", {**req, "action": "retry", "confirmed": 0}, 400)
+        self.post("job", {**req, "action": "retry"})
+        done = self.wait(req)
+        self.assertEqual(done["state"], "done")
+        counts = Counter(t["id"] for t, _, _ in self.calls)
+        self.assertEqual([k for k, n in counts.items() if n > 1], ["E-2-E1"])
+        self.assertEqual(counts["E-2-E1"], 2)
+
+    def test_drawing_requires_consent_memoizes_and_is_scoped(self):
+        p = self.plan(picture="摆在桌面上的钥匙", line="请认领")
+        req = self.request(p)
+        for wrong in (1, "true", False, None):
+            self.post("paint", {**req, "confirmed": wrong}, 400)
+        self.post("paint", req, 404, self.b)
+        self.draw.assert_not_called()
+        self.post("paint", req)
+        job = self.wait(req, "painting")
+        self.assertEqual(job["state"], "done")
+        self.assertEqual(job["review"], REVIEW)
+        self.assertTrue(job["ready"])
+        self.assertEqual(job, self.post("paint", req))
+        self.draw.assert_called_once()
+        self.review.assert_called_once()
+        self.assertEqual(len(self.draw.call_args.args[1]), 1)
+        self.assertEqual(len(self.review.call_args.kwargs["photos"]), 2)
+        self.assertNotIn(p["intro"], self.draw.call_args.args[0])
+        self.post("paint", {**req, "note": "不同请求"}, 409)
+        self.post("paint", self.request(p), 409)
+        self.post("painting", {**req, "action": "status"}, 404, self.b)
+        route = "/api/art/" + req["token"]
+        self.assertEqual(self.b.get(route + "?full=1").status_code, 404)
+        self.assertEqual(self.b.get(route + "?download=1").status_code, 404)
+        image = self.a.get(route + "?download=1")
+        self.assertEqual(image.content, sample(33))
+        self.assertIn("no-store", image.headers["cache-control"])
+        self.assertIn("attachment", image.headers["content-disposition"])
+        self.assertEqual(self.a.get(route).headers["content-type"], "image/webp")
+        self.assertEqual(self.post("plans", {})["projects"][0]["art"], job["token"])
+        another = self.plan(picture="另一稿")
+        self.post("paint", self.request(another, parent=job["token"]), 400)
+        request2 = self.request(p, parent=job["token"], previous=job["token"], note="把标题放大")
+        self.post("paint", request2)
+        self.assertTrue(self.wait(request2, "painting")["ready"])
+        self.assertIn("把标题放大", self.draw.call_args.args[0])
+        self.assertEqual(len(self.draw.call_args.args[1]), 2)
+        self.assertEqual(len(self.a.get("/api/plan/" + p["id"]).json()["art"]), 2)
+        link = self.post("share", {**p, "publish": True})
+        self.assertNotIn(job["token"], self.b.get("/api/share/" + link["key"]).text)
+
+    def test_recommended_drawing_once_and_no_implicit_adoption(self):
+        p = self.plan()
+        req = self.request(p, draw=True)
+        self.post("generate", {**req, "draw": 1}, 400)
+        self.post("generate", req)
+        done = self.wait(req)
+        self.assertEqual(done["state"], "done")
+        self.assertTrue(done["draw"])
+        image = self.wait(req, "painting")
+        self.assertTrue(image["ready"])
+        self.assertEqual(image["number"], done["network"]["order"][0]["no"])
+        self.assertEqual(done, self.post("generate", req))
+        self.draw.assert_called_once()
+        self.post("generate", {**req, "draw": False}, 409)
+        self.assertNotIn("adoption", self.a.get("/api/plan/" + p["id"]).json())
+        self.post("paint", self.request(p, source=req["token"], number=3), 400)
+
+    def test_keep_completed_png_if_review_fails(self):
+        req = self.request(self.plan(picture="钥匙"))
+        self.review.side_effect = codex_client.ProviderError(codex_client.LIMIT)
+        self.post("paint", req)
+        info = self.wait(req, "painting")
+        self.assertEqual(info["state"], "done")
+        self.assertIn("校对未完成", info["error"])
+        self.assertTrue(info["ready"])
+        self.assertIsNone(info["review"])
+
+    def test_stop_prevents_extra_calls_and_blocks_archive(self):
+        wait = Event()
+        began = Event()
+
+        def draw(source, inputs, check, event):
+            event("drawing")
+            began.set()
+            wait.wait(5)
+            check()
+
+        self.draw.side_effect = draw
+        p = self.plan(picture="橙色招牌")
+        req = self.request(p)
+        self.post("paint", req)
+        self.assertTrue(began.wait(2))
+        try:
+            self.post("archive", {**p, "archived": True}, 409)
+            self.post("paint", self.request(p, previous=req["token"]), 409)
+            self.post("painting", {**req, "action": "stop"}, 404, self.b)
+            self.assertEqual(self.post("painting", {**req, "action": "stop"})["state"], "stopping")
+        finally:
+            wait.set()
+        self.assertEqual(self.wait(req, "painting")["state"], "stopped")
+        self.review.assert_not_called()
+        self.assertEqual(self.a.get("/api/art/" + req["token"]).status_code, 404)
+        self.assertTrue(self.post("archive", {**p, "archived": True})["archived"])
+
+    def test_direct_information_route(self):
+        self.reply = lambda t: example(t, plain=True)
+        p = self.plan(products=[], topic="列出领钥匙的步骤")
+        req = self.request(p, n=1)
+        self.post("generate", req)
+        job = self.wait(req)
+        self.assertEqual(job["state"], "done")
+        self.assertTrue(job["read"]["plain"])
+        self.assertEqual(
+            [t["stage"] for t, _, _ in self.calls],
+            ["资料", "审题", "信息", "盲读", "核对", "表现", "优选"],
+        )
+        self.assertEqual([t["post"] for t, _, _ in self.calls if "post" in t], ["E5", "P1"])
+        self.draw.assert_not_called()

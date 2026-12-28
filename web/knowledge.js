@@ -115,7 +115,7 @@ function principle() {
     </div>
     <label>使用前先问<input required maxlength="160" name="check" placeholder="例如，观众能顺着轨迹找到主体吗？"></label>
     <label>补充检索词（可选）<input name="terms" maxlength="160" placeholder="用逗号分隔，方法正文已可搜索"></label>
-    <label class="pref"><input type="checkbox" name="confirmed" required>已核对两张图的依据。方法和例证文字可供站内查看，也可用于智能体和经确认的付费写作。</label>
+    <label class="pref"><input type="checkbox" name="confirmed" required>已核对两张图的依据。方法和例证文字可供站内查看，也可供创作时的 Codex 岗位参考。</label>
   </div>`
 }
 async function compare(photos, work, writing = false) {

@@ -19,7 +19,7 @@ from starlette.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import llm
+import codex_client
 from catalog import MAX_FILE, Catalog, image_files
 from platform_server import MAX_BODY, UPLOAD_LIMIT, create_app
 from review import report
@@ -58,9 +58,10 @@ class Application(unittest.TestCase):
         cls.lib.prompt_path.write_text(json.dumps({cls.pic: "privatepromptfixturez831"}))
         cls.studio = Studio(cls.lib)
         cls.client = cls.enterClassContext(TestClient(create_app(cls.studio)))
-        cls.enterClassContext(patch.dict(os.environ, THINK_DISABLE_PAID="1"))
-        cls.enterClassContext(patch.object(llm, "LEDGER", cls.root / "calls.jsonl"))
-        cls.enterClassContext(patch.object(llm, "post", side_effect=AssertionError("不能调用外部接口")))
+        cls.enterClassContext(patch.dict(os.environ, THINK_DISABLE_CODEX="1"))
+        cls.enterClassContext(
+            patch.object(codex_client, "connect", side_effect=AssertionError("不能调用外部接口"))
+        )
 
     def post(self, path, body, expected=200):
         r = self.client.post("/api/" + path, json=body, headers=API_HEADERS)
@@ -103,7 +104,7 @@ class Application(unittest.TestCase):
                     publish=True,
                     token="f" * 32,
                     number=1,
-                    paid=True,
+                    confirmed=True,
                     action="status",
                     archived=True,
                 )
@@ -243,7 +244,7 @@ class Application(unittest.TestCase):
 
     def test_catalog_integrity_and_private_prompt(self):
         info = self.get("/api/info").json()
-        self.assertFalse(info["paid"])
+        self.assertFalse(info["codex"])
         self.assertGreaterEqual(info["pictures"], 2127)
         self.assertEqual(len(info["methods"]), 96)
         self.assertEqual(len(self.lib.net.posts), 16)
@@ -588,23 +589,23 @@ class Application(unittest.TestCase):
         p = self.post("save", {"topic": "认领钥匙海报", "images": [self.pic], "methods": ["C02"]})
         request = {"id": p["id"], "revision": 1, "token": "f" * 32}
         for v in (True, 1, "yes", None):
-            bad = {**request, "paid": v}
+            bad = {**request, "confirmed": v}
             if v is True:
                 bad["n"] = 0
             self.post("generate", bad, 400)
         with patch.object(self.rt, "writer", None):
-            self.post("generate", {**request, "paid": True}, 503)
+            self.post("generate", {**request, "confirmed": True}, 503)
         self.assertFalse(self.get("/api/plan/" + p["id"]).json()["runs"])
-        self.post("generate", {**request, "paid": True})
+        self.post("generate", {**request, "confirmed": True})
         done = self.wait_job(request)
         self.assertEqual(done["state"], "done", done["error"])
         self.assertEqual(done["result"]["focus"], ["C02"])
-        self.assertEqual(done, self.post("generate", {**request, "paid": True}))
-        self.post("generate", {**request, "token": "e" * 32, "paid": True}, 409)
-        self.post("generate", {**request, "n": 2, "paid": True}, 409)
+        self.assertEqual(done, self.post("generate", {**request, "confirmed": True}))
+        self.post("generate", {**request, "token": "e" * 32, "confirmed": True}, 409)
+        self.post("generate", {**request, "n": 2, "confirmed": True}, 409)
         other = self.post("save", {"topic": "另一个项目"})
         self.post("job", {**request, "id": other["id"], "action": "status"}, 404)
-        self.post("generate", {**request, "paid": True, "id": other["id"]}, 409)
+        self.post("generate", {**request, "confirmed": True, "id": other["id"]}, 409)
         self.assertEqual(len(self.get("/api/plan/" + p["id"]).json()["runs"]), 1)
         previous = ""
         for n in (1, 2, 0):
@@ -626,7 +627,7 @@ class Application(unittest.TestCase):
     def test_brief_changes_preserve_previous_writing(self):
         p = self.post("save", {"topic": "找钥匙活动", "ratio": "3:4", "methods": ["C02"]})
         request = {"id": p["id"], "revision": p["revision"], "token": "7" * 32}
-        self.post("generate", {**request, "paid": True})
+        self.post("generate", {**request, "confirmed": True})
         done = self.wait_job(request)
         self.assertEqual(done["ratio"], "3:4")
         self.assertEqual(done["result"]["topic"], p["topic"])
@@ -657,13 +658,13 @@ class Application(unittest.TestCase):
             return fixture(tasks)
 
         with patch.object(self.rt, "writer", wait):
-            self.post("generate", {**request, "paid": True})
+            self.post("generate", {**request, "confirmed": True})
             try:
                 self.assertTrue(started.wait(3))
                 self.post("archive", {**p, "archived": True}, 409)
                 self.post(
                     "generate",
-                    {**request, "token": "c" * 32, "paid": True, "previous": request["token"]},
+                    {**request, "token": "c" * 32, "confirmed": True, "previous": request["token"]},
                     409,
                 )
                 self.assertEqual(self.post("job", {**request, "action": "stop"})["state"], "stopping")
@@ -674,11 +675,11 @@ class Application(unittest.TestCase):
         for values in [{"ratio": "2:3"}, {"ratio": "", "methods": ["C02"]}]:
             p = self.post("save", {**p, **values})
             self.post(
-                "job", {**request, "revision": p["revision"], "action": "retry", "paid": True}, 409
+                "job", {**request, "revision": p["revision"], "action": "retry", "confirmed": True}, 409
             )
         p = self.post("save", {**p, "methods": []})
         request["revision"] = p["revision"]
-        self.post("job", {**request, "action": "retry", "paid": True})
+        self.post("job", {**request, "action": "retry", "confirmed": True})
         self.assertEqual(self.wait_job(request)["state"], "done")
         modified = self.post("save", {**p, "topic": "完全不同的需求"})
         self.post("adopt", {**request, "revision": modified["revision"], "number": 1}, 409)

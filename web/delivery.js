@@ -97,7 +97,7 @@ function sharePanel(link, changed) {
         <button class="btn plain" data-act="copy-share">复制链接</button>
         ${current ? '' : '<button class="btn light" data-act="publish">更新分享</button>'}
       </div>`
-    : `<p>持有链接的人可以查看和另存这版方案。以后修改的内容不会自动分享。</p>
+    : `<p>持有链接的人可以查看和另存这版方案的文字、图库参考和方法。素材照片、原始介绍、成图和后续修改不会自动分享。</p>
       <button class="btn light" data-act="publish">保存并生成只读链接</button>`
   return `<section id="sharing" class="sharing" hidden>${controls}
     ${localAddress ? '<small>当前是本机地址。跨设备分享时，请从可访问的内网地址打开本站。</small>' : ''}</section>`

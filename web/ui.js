@@ -54,9 +54,9 @@ export function icon(name, size = 18) {
 export const iconBtn = (name, label, act, extra = '') =>
   `<button type="button" class="icon" data-act="${act}" aria-label="${escape(label)}" title="${escape(label)}" ${extra}>${icon(name)}</button>`
 export const panelClose = iconBtn('close', '关闭', 'close')
-export function media(p, { full = false, eager = false } = {}) {
+export function media(p, { full = false, eager = false, decorative = false } = {}) {
   if (!p?.hasImage) return `<span class="no-photo">${icon('photo', 26)}<span>仅有文字</span></span>`
-  return `<img src="${thumb(p, full)}" alt="${escape(p.title)}" ${eager ? '' : 'loading="lazy"'} decoding="async">`
+  return `<img src="${thumb(p, full)}" alt="${decorative ? '' : escape(p.title)}" ${eager ? '' : 'loading="lazy"'} decoding="async">`
 }
 export function empty(iconName, title, note, action = '') {
   return `<section class="empty"><span>${icon(iconName, 32)}</span><h2>${escape(title)}</h2><p>${escape(note)}</p>${action}</section>`

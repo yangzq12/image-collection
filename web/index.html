@@ -7,6 +7,8 @@
     <meta name="robots" content="noindex,nofollow" />
     <title>图片知识库</title>
     <link rel="stylesheet" href="/assets/app.css" />
+    <link rel="stylesheet" href="/assets/create.css" />
+    <link rel="stylesheet" href="/assets/journey.css" />
     <link rel="preload" href="/api/info?start=1" as="fetch" crossorigin />
     <link rel="modulepreload" href="/assets/ui.js" />
     <link rel="modulepreload" href="/assets/picker.js" />
@@ -16,7 +18,7 @@
     <a class="skip" href="#main">跳到内容</a>
     <header class="mast">
       <div class="wrap bar">
-        <a class="brand" href="#home" aria-label="图片知识库首页">
+        <a class="brand" href="#create" aria-label="图片知识库首页">
           <svg viewBox="0 0 40 40" aria-hidden="true" width="38" height="38">
             <rect x="3.3" y="6" width="29" height="29" rx="7" fill="#a5b2ff" transform="rotate(-12 18 21)" />
             <rect
@@ -39,11 +41,13 @@
           图片知识库
         </a>
         <nav class="nav" aria-label="主导航">
+          <a href="#create" data-tab="create"><span data-icon="spark"></span>开始创作</a>
           <a href="#home" data-tab="home"><span data-icon="columns"></span>灵感图库</a>
           <a href="#methods" data-tab="methods"><span data-icon="book"></span>设计方法</a>
           <a href="#saved" data-tab="saved"><span data-icon="heart"></span>我的收藏</a>
-          <a href="#plans" data-tab="plans"><span data-icon="plan"></span>创作空间</a>
+          <a href="#plans" data-tab="plans"><span data-icon="plan"></span>我的方案</a>
         </nav>
+        <a class="manual-link subtle" href="#plan/new"><span data-icon="edit"></span>手动编写</a>
         <div class="bar-actions">
           <button class="icon-text" aria-label="上传图片" title="上传图片" data-act="upload">
             <span data-icon="upload"></span><span class="action-label">上传图片</span>
@@ -54,7 +58,7 @@
       </div>
     </header>
     <main id="main" tabindex="-1" class="wrap">
-      <div class="loading" role="status">正在打开图库…</div>
+      <div class="loading" role="status">正在打开图片知识库…</div>
     </main>
     <dialog id="panel" aria-labelledby="panel-name"></dialog>
     <div id="toast" role="status" aria-live="polite"></div>

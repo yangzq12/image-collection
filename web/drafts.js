@@ -1,7 +1,7 @@
 // 方案只在用户点保存或分享时写入内网。浏览器中的每份草稿独立保留。
 import { read, persist, storageKeys, unique, cut } from './ui.js'
 
-export const fields = ['title', 'topic', 'picture', 'line', 'design', 'confirm', 'ratio']
+export const fields = ['title', 'topic', 'intro', 'picture', 'line', 'design', 'confirm', 'ratio']
 export const entry = (project) => ({ id: project.id, revision: project.revision })
 export const nameOf = (p) => p.title?.trim() || cut(p.topic?.trim() || p.picture?.trim() || '未命名方案', 32)
 export const localId = (key) => /^d-[a-f0-9]{32}$/.test(key)
@@ -10,11 +10,19 @@ const prefix = 'draft.'
 export const blank = () => ({
   ...Object.fromEntries(fields.map((k) => [k, ''])),
   images: [],
+  products: [],
   methods: [],
   references: [],
 })
 export const content = (p) => ({
   ...Object.fromEntries(fields.map((k) => [k, typeof p[k] === 'string' ? p[k] : ''])),
+  products: [
+    ...new Set(
+      Array.isArray(p.products)
+        ? p.products.filter((k) => typeof k === 'string' && /^[a-f0-9]{32}$/.test(k))
+        : [],
+    ),
+  ].slice(0, 3),
   images: [...new Set(Array.isArray(p.images) ? p.images.filter((k) => typeof k === 'string') : [])].slice(
     0,
     8,
@@ -25,7 +33,10 @@ export const content = (p) => ({
   ),
 })
 export const meaningful = (p) =>
-  !!(p && (p.id || p.images?.length || p.methods?.length || fields.some((k) => p[k]?.trim())))
+  !!(
+    p &&
+    (p.id || p.products?.length || p.images?.length || p.methods?.length || fields.some((k) => p[k]?.trim()))
+  )
 export const readDraft = (key) => {
   const v = read(prefix + key, null)
   return v && typeof v === 'object'

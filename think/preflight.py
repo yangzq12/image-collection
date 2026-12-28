@@ -214,11 +214,11 @@ def shared(left, right, topic):
     return [q[:36] for q in sorted(common, key=len, reverse=True)[:3]]
 
 
-def with_checks(result, previous=()):
+def with_checks(result, previous=(), *, intro=""):
     """同题旧稿取自当时的避重输入。新反馈、再次写作都不会改变本次对照范围。"""
     if not result.get("done", True) or not result.get("ideas"):
         return result
-    topic = result["topic"]
+    topic = result["topic"] + ("\n" + intro if intro else "")
     given = claims(topic)
     ideas = result["ideas"]
     current = [v["创意"]["画面"] for v in ideas]

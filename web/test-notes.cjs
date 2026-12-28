@@ -25,7 +25,7 @@ module.exports = async function notes(browser, host, tag) {
   const original = '已有图片资料'
   const addition = '同一张图的另一条观察'
   try {
-    await owner.goto(host)
+    await owner.goto(host + '/#home')
     await open(owner, '.photo-open')
     const sample = await owner.evaluate((text) => {
       const canvas = document.createElement('canvas')
@@ -52,7 +52,7 @@ module.exports = async function notes(browser, host, tag) {
     await upload(owner, original)
     await open(owner, '.photo-detail')
     const source = owner.url()
-    await page.goto(host)
+    await page.goto(host + '/#home')
     await open(page, '.photo-open')
     await upload(page, addition)
     await open(page, '.duplicate-note')

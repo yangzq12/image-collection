@@ -1,0 +1,561 @@
+// 用户的创作过程。真实数据、只读示例与历史稿共用同一张分工图。
+import {
+  $,
+  $$,
+  main,
+  panel,
+  panelClose,
+  state,
+  show,
+  close,
+  escape as e,
+  api,
+  copy,
+  icon,
+  toast,
+  cut,
+  options,
+} from './ui.js'
+import { active, sameBrief, rememberChoice, confirmCreation } from './writing.js'
+import { entry, nameOf, readDraft } from './drafts.js'
+import { here, remember } from './navigation.js'
+import { originalPhotos, position, network, connect, disconnect } from './network.js'
+import { inspectPhoto } from './materials.js'
+import { enlarge, findArt, paintForm, phases, pictureFrame, proofCard } from './artwork.js'
+import { useExample } from './create.js'
+
+let current
+const code = /^[a-f0-9]{32}$/
+const descriptions = {
+  资料: ['整理资料', '分开记录介绍中的事实、照片里的外观和需要确认的信息。'],
+  审题: ['理解需求', '从图库查找线索，判断这次要讲清什么，选择合适的岗位。'],
+  创意: ['提出画面', '每个入选岗位各自提出一条画面思路。'],
+  信息: ['梳理信息', '判断读者先查什么，再把要点排成可执行的画面。'],
+  盲读: ['独立盲读', '只给读者看画面和文案，检验他们能读出什么。'],
+  核对: ['核对表达', '对照你的需求和读者反馈，排查误读和缺乏依据的说法。'],
+  修改: ['修正误读', '保留主意，只修改影响理解的细节，随后重新盲读。'],
+  元素: ['设计画面元素', '确定主体、道具和文字的细节。'],
+  表现: ['确定视觉表现', '落实版式、镜头、光线等制作决定。'],
+  优选: ['比较方案', '按专业处理、吸引力和区别度挑选推荐稿。'],
+}
+const editable = (m) => !m.demo && !m.record.archived && (!m.job || sameBrief(m.record, m.job))
+const naming = (j) => j.result?.review?.order || j.network.order || []
+const choices = (j) => (naming(j).length ? naming(j).map((r) => r.no) : j.network.paths.map((p) => p.no))
+const selectedIdea = (m) => m.job?.result?.ideas.find((i) => i['编号'].endsWith('-' + m.selected))
+const withImage = (m) => m.record.art.find(active)
+const waiting = (m) => active(m.job) || !!withImage(m)
+const manual = (m) => m.record.art.filter((a) => !a.source)
+const fmt = (t) =>
+  new Date(t * 1000).toLocaleString('zh-CN', {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+
+function header(m) {
+  const { job: j, record: p, demo } = m
+  const run = j?.token || 'manual'
+  const views = (p.runs || []).map((r, i) => [r.token, `第 ${p.runs.length - i} 次 · ${fmt(r.created)}`])
+  if (manual(m).length) views.unshift(['manual', '手稿成图'])
+  const materials = j?.materials || p
+  return `<div class="journey-toolbar">
+    <a class="subtle" href="${demo ? '#create' : '#plans'}">${icon('back', 16)}${demo ? '开始创作' : '我的方案'}</a>
+    ${views.length > 1 ? `<select aria-label="切换创作记录" id="run-history">${options(views, run)}</select>` : ''}
+    <div class="journey-tools">
+    ${demo && state.info.example && state.info.bookExample ? `<a class="switch-link text-link" href="#example${m.book ? '' : '/book'}">${m.book ? '产品照示例' : '一句话示例'}</a>` : ''}
+    ${
+      demo
+        ? `<button class="btn accent" type="button" data-act="journey-use">试用这份需求 ${icon('next', 16)}</button>`
+        : `<a class="btn plain" href="#plan/${p.id}">${icon('edit', 16)}${p.archived ? '查看原稿' : '编辑方案'}</a>`
+    }
+    </div>
+  </div>
+  <header class="journey-title">
+    <div>${demo ? '<span class="demo-badge">真实示例 · 只读</span>' : ''}
+    <h1>${e(cut(j?.topic || nameOf(p), 95))}</h1></div>
+    <div class="brief-strip">${originalPhotos(materials.products)}
+      ${[
+        j ? j.ratio : p.ratio,
+        materials.intro ? '已附介绍' : '',
+        materials.products?.length ? materials.products.length + ' 张素材' : '',
+      ]
+        .filter(Boolean)
+        .map((v) => `<span>${e(v)}</span>`)
+        .join('')}
+      ${j ? '<button type="button" class="text-link" data-act="journey-brief">查看需求</button>' : ''}
+      ${j?.state === 'done' ? `<button type="button" class="text-link jump-process" data-act="journey-process">${demo ? '看方案与成图' : '看创作过程'} ${icon('down', 15)}</button>` : ''}
+    </div>
+  </header>`
+}
+
+function progress(m) {
+  const job = m.job,
+    art = withImage(m)
+  const recording = active(job)
+  const running = recording ? job : art
+  if (!running) return ''
+  const calls = recording ? job.network.calls.filter((c) => c.state === 'running') : []
+  const names =
+    job && ['创意', '元素', '表现', '盲读', '修改'].includes(job.stage)
+      ? [...new Set(calls.map((c) => c.title))]
+      : []
+  const [title, note] = recording
+    ? descriptions[job.stage] || ['准备创作', '正在安排岗位。']
+    : [phases[art.phase], '图片将保存在本方案中，可离开后再回来。']
+  const stopping = running.state === 'stopping'
+  return `<div class="work-progress"><span class="pulse">${icon('spark', 23)}</span><div class="live-brief">
+     <b>${stopping ? '正在停止' : running.state === 'queued' ? '排队中' : title}</b>
+     ${names.length ? `<span>${e(names.join(' · '))}</span>` : ''}
+     <p>${stopping ? '已完成的内容会保留。' : e(note)}</p>
+     </div>
+     <div class="progress-controls">
+      ${art && !recording && art.source === (job?.token || '') && art.number !== m.selected ? `<button type="button" class="text-link" data-act="journey-direction" data-key="${art.number}">看方向 ${art.number}</button>` : ''}
+      ${!m.demo ? `<button class="subtle" type="button" data-act="journey-stop" ${stopping ? 'disabled' : ''}>停止${recording ? '创作' : '生图'}</button>` : ''}
+     </div></div>`
+}
+
+function alerts(m) {
+  const j = m.job
+  if (m.demo || !j) return ''
+  const old = !editable(m)
+  const stopped = ['failed', 'stopped'].includes(j.state)
+  const label = m.record.archived
+    ? '方案已归档，恢复后可以继续。'
+    : old
+      ? '需求、介绍、素材或设计条件已变化。这次的记录仅供查看和复制。'
+      : readDraft(m.record.id)
+        ? '这份方案还有未保存的修改。采用前请先保存或放弃草稿。'
+        : ''
+  const warn = label ? `<div class="warning">${e(label)}</div>` : ''
+  if (!j.error && !stopped) return warn
+  return (
+    warn +
+    `<div class="paused" role="status"><div><b>${stopped ? '创作已暂停' : '交稿提醒'}</b>
+    <p>${e(j.error || '已保留完成的步骤，稍后可以继续。')}</p></div>
+    ${stopped && !old ? `<button type="button" class="btn plain" data-act="journey-retry">继续生成</button>` : ''}</div>`
+  )
+}
+function switches(m) {
+  const j = m.job
+  if (!j) return ''
+  const order = choices(j).sort((a, b) => a - b)
+  if (order.length === 0) return ''
+  return `<div class="directions" aria-label="创意方向">${order
+    .map((no) => {
+      const p = j.network.paths.find((r) => r.no === no)
+      const pick = naming(j)[0]?.no === no
+      const adopted = m.record.adoption?.token === j.token && m.record.adoption.number === no
+      const line = p?.post === 'X' ? '信息设计' : position(p?.post)
+      return `<button type="button" data-act="journey-direction" data-key="${no}" aria-pressed="${m.selected === no}">
+      <span>方向 ${no}</span><b>${e(line)}</b>${adopted ? '<em>已采用</em>' : pick && order.length > 1 ? '<em>推荐</em>' : ''}
+      ${m.record.art.some((a) => a.source === j.token && a.number === no && a.ready) ? icon('photo', 16) : ''}
+    </button>`
+    })
+    .join(
+      '',
+    )}${j.state === 'done' && order.length > 1 ? `<button type="button" class="compare-directions" data-act="journey-compare-ideas">${icon('columns', 16)}对比思路</button>` : ''}</div>`
+}
+
+function compareIdeas(m) {
+  const job = m.job,
+    order = naming(job)
+  const cards = choices(job)
+    .sort((a, b) => a - b)
+    .map((no) => {
+      const path = job.network.paths.find((p) => p.no === no)
+      const rank = order.find((p) => p.no === no)
+      const read = job.network.readings.filter((r) => r.no === no).at(-1)
+      if (!path?.idea || !rank) return ''
+      const { line, picture, truth, item } = path.idea
+      const method = state.named.get(item)?.name
+      const row = (label, text) => (text ? `<div><dt>${e(label)}</dt><dd>${e(text)}</dd></div>` : '')
+      const recommended = order[0].no === no
+      return `<article class="idea-column ${recommended ? 'recommended' : ''}">
+      <div><strong>方向 ${no} · ${e(position(path.post))}</strong>${recommended ? '<em>推荐</em>' : ''}</div>
+      <h3>${e(line || '以画面为主')}</h3>
+      <dl>
+      ${row('主画面', picture)}
+      ${row(method ? '切入点 · ' + method : '切入点', truth)}
+      ${row('读者的理解', read?.reader?.message)}
+      ${row('独特之处', rank.difference)}
+      </dl>
+      <button class="btn ${recommended ? 'accent' : 'plain'}" data-act="journey-choose" data-key="${no}">看方向 ${no} ${icon('right', 15)}</button>
+    </article>`
+    })
+    .join('')
+  show(
+    `<div class="dialog-bar"><h2 id="panel-name">对比思路</h2>${panelClose}</div>
+    <div class="idea-comparison">${cards}</div>`,
+    'compare-ideas',
+  )
+}
+
+function production(m, idea) {
+  const slots = [...Object.values(idea['元素']), ...Object.values(idea['表现'])]
+  const index = m.job.result.ideas.indexOf(idea)
+  const notes = m.job.result.preflight?.drafts?.[index]?.notes || []
+  const remarks = idea['发布前核对']
+  return `<details class="make-steps"><summary>${icon('plan', 16)} 制作细节${remarks || notes.length ? '与核对项' : ''} ${icon('down', 16)}</summary>
+    ${slots.map((v) => `<div><b>${e(v['岗位'])}</b><p>${e(v['决定'])}</p></div>`).join('')}
+    ${remarks ? `<div><b>制作前核对</b><p>${e(remarks)}</p></div>` : ''}
+    ${notes.map((v) => `<div><b>${e(v.title)}</b><p>${e(v.advice)}</p></div>`).join('')}
+    <button type="button" data-act="journey-copy" class="text-link">${icon('copy', 16)}复制完整制图说明</button>
+  </details>`
+}
+function outcome(m) {
+  const { job: j, record: p, selected: no, art } = m
+  const idea = selectedIdea(m)
+  const path = j?.network.paths.find((v) => v.no === no)
+  if (j && !idea) {
+    if (j.state !== 'done')
+      return path?.idea
+        ? `<aside class="draft-glimpse"><h3>方向 ${no} · 画面草案</h3>
+       <p>${e(path.idea.picture)}</p><small>${active(j) ? '正在核对和完善，最终请以交稿为准。' : '保留了停止前的草稿。'}</small></aside>`
+        : ''
+    return `<div class="paused"><div><b>这次没有通过核对的稿件</b>
+      <p>${e(j.network.dropped.map((d) => d.reason).join(' ') || '请尝试补充主体、用途或已有介绍。')}</p></div>
+      ${editable(m) ? `<a href="#plan/${p.id}" class="btn accent">补充需求</a>` : ''}</div>`
+  }
+  const c = idea?.['创意']
+  const rank = j?.network.order.find((r) => r.no === no)
+  const headline = c ? c['主要的一句字'] : p.line
+  const adopted = !!(j && j.result.ratings[idea['编号']])
+  const can = editable(m) && !readDraft(p.id)
+  const canPaint = can && !withImage(m)
+  const primary = art?.ready ? '在这张图上修改' : art ? '重新生图' : '生成这张图'
+  const frame = pictureFrame(m)
+  return `<div class="result-sheet ${frame ? 'illustrated' : ''}">
+    ${frame}
+    <article class="proposal">
+      <div class="proposal-body">
+       <h2>${e(headline || (j ? '主画面' : '手稿成图'))}</h2>
+       <p class="main-idea">${e(c ? c['画面'] : p.picture)}</p>
+       ${rank ? `<div class="ranking"><b>${j.network.order.length > 1 && j.network.order[0].no === no ? '推荐理由' : '画面看点'}</b><p>${e(rank.interest)}</p></div>` : ''}
+      </div>
+      <div class="make-actions">
+       ${canPaint ? `<button type="button" class="btn accent" data-act="journey-paint">${icon('spark', 17)}${primary}</button>` : ''}
+       ${j && can ? `<button type="button" class="btn plain" data-act="journey-adopt" data-key="${adopted ? 0 : no}">${icon(adopted ? 'back' : 'check', 16)}${adopted ? '撤销采用' : '采用并编辑'}</button>` : ''}
+       ${j ? `<button type="button" class="subtle" data-act="journey-copy">${icon('copy', 16)}复制说明</button>` : ''}
+      </div>
+      ${idea ? production(m, idea) : ''}
+      ${art?.ready ? proofCard(art, canPaint) : ''}
+    </article>
+  </div>`
+}
+
+function footprint(m) {
+  return JSON.stringify([
+    m.job?.state,
+    m.job?.stage,
+    m.job?.network.calls.map((v) => [v.state, v.attempts]),
+    m.record.revision,
+    m.record.runs?.length,
+    m.record.art.map((a) => [a.token, a.phase, a.ready, a.state]),
+  ])
+}
+function present(m) {
+  if (m !== current) return
+  const j = m.job
+  if (j) {
+    const valid = choices(j)
+    if (!valid.includes(m.selected) || (!m.pinned && j.state === 'done')) m.selected = valid[0] || 1
+  } else m.selected = 0
+  findArt(m)
+  const holding = document.activeElement?.closest('[data-act]')
+  const focused = holding && main.contains(holding) ? [holding.dataset.act, holding.dataset.key] : null
+  const expanded = new Set($$('details[open]', main).map((el) => el.className))
+  const later = m.demo || (j && j.state !== 'done')
+  const result = outcome(m)
+  const networkBlock = j ? network(m) : ''
+  const announcement = active(j)
+    ? descriptions[j.stage]?.[0] || '创作中'
+    : withImage(m)
+      ? phases[withImage(m).phase]
+      : j?.state === 'done'
+        ? '已交付 ' + j.result.ideas.length + ' 个方向'
+        : ''
+  if (!$('#journey'))
+    main.innerHTML =
+      '<div class="journey-panel" id="journey"></div><div class="sr-only" id="live-step" role="status"></div>'
+  const title = $('#live-step')
+  if (title.textContent !== announcement) title.textContent = announcement
+  $('#journey').innerHTML = `${header(m)}${progress(m)}${alerts(m)}${switches(m)}
+    ${later ? networkBlock + result : result + networkBlock}
+    ${
+      j?.network.dropped.length && j.result?.ideas.length
+        ? `<details class="dropped"><summary>未入选的思路 · ${j.network.dropped.length}</summary>
+      ${j.network.dropped.map((x) => `<p>${e(position(x.post))}&emsp;${e(x.reason)}</p>`).join('')}</details>`
+        : ''
+    }
+    ${j && active(j) ? '<p class="privacy-tip">离开页面后创作会继续。回到「我的方案」即可查看最新进度。</p>' : ''}
+    <div id="network-warning" hidden role="status"></div>`
+  for (const node of $$('details', main)) if (expanded.has(node.className)) node.open = true
+  const history = $('#run-history')
+  if (history)
+    history.onchange = () => {
+      location.hash = 'journey/' + m.record.id + '/' + history.value
+    }
+  if (focused)
+    $$('[data-act]', main)
+      .find((el) => el.dataset.act === focused[0] && el.dataset.key === focused[1])
+      ?.focus({ preventScroll: true })
+  connect(m)
+}
+function poll(m, delay = 1700) {
+  clearTimeout(m.timer)
+  if (m !== current || m.demo || !waiting(m)) return
+  m.timer = setTimeout(async () => {
+    if (m !== current) return
+    const before = footprint(m)
+    try {
+      const j = m.job
+      const job = active(j) ? await api('job', { id: m.record.id, token: j.token, action: 'status' }) : j
+      if (m !== current) return
+      let record = m.record
+      if ((active(j) && !active(job)) || withImage(m)) {
+        record = await api('plan/' + m.record.id)
+      }
+      if (m !== current) return
+      // 如果用户在请求进行时主动停止，不得用旧的轮询响应覆盖操作结果。
+      if (before !== footprint(m)) {
+        poll(m)
+        return
+      }
+      m.job = job
+      m.record = record
+      $('#network-warning').hidden = true
+      if (before !== footprint(m)) present(m)
+      poll(m, document.hidden ? 6500 : 1650)
+    } catch {
+      if (current !== m) return
+      const warn = $('#network-warning')
+      warn.hidden = false
+      warn.textContent = '进度暂时无法更新，正在重连。已提交的任务不会重复发送。'
+      poll(m, 5000)
+    }
+  }, delay)
+}
+export function leave() {
+  clearTimeout(current?.timer)
+  disconnect()
+  current = null
+}
+export async function open(view, id, token) {
+  const sample = view === 'example'
+  const m = (current = { demo: sample, focus: '', all: false, selected: 1 })
+  if (sample) {
+    m.book = id === 'book' || (!id && !state.info.example && state.info.bookExample)
+    if (!(m.book ? state.info.bookExample : state.info.example)) throw new Error('这台服务器未安装示例图包。')
+    const data = await api(m.book ? 'example/book.json' : 'example/case.json')
+    m.record = data.record
+    m.job = data.job
+  } else {
+    if (!code.test(id || '') || (token && token !== 'manual' && !code.test(token)))
+      throw new Error('方案链接不完整。')
+    m.record = await api('plan/' + id)
+    if (current !== m) return
+    const latest = m.record.runs[0]
+    const image = m.record.art[0]
+    const live = m.record.runs.find(active)
+    const recent = image?.created >= latest?.created && !live ? image.source || 'manual' : latest?.token
+    const run = token || live?.token || recent
+    if (run && run !== 'manual') {
+      const row = m.record.runs.find((r) => r.token === run)
+      if (!row) throw new Error('没有找到本次创作记录。')
+      m.job = await api('job', { id, token: run, action: 'status' })
+      // 方案和过程是两次读取。若恰好在两次请求之间交稿，同时取回刚排队的成图。
+      if (m === current && row.state !== m.job.state && !active(m.job)) m.record = await api('plan/' + id)
+    } else if (!m.record.picture && !manual(m).length) {
+      if (current === m) location.replace('#plan/' + id)
+      return
+    }
+  }
+  if (m !== current) return
+  const saved = here().browse
+  if (saved?.selected) {
+    m.selected = saved.selected
+    m.pinned = true
+  } else if (m.job) {
+    const last = m.record.art.find((a) => a.source === m.job.token)
+    const adopted = m.record.adoption
+    if (last || adopted?.token === m.job.token) {
+      m.selected = last?.number || adopted.number
+      m.pinned = true
+    }
+  }
+  m.focus = saved?.node || ''
+  m.image = saved?.image
+  m.all = !!saved?.all
+  document.title = cut(m.job?.topic || nameOf(m.record), 35) + ' · 图片知识库'
+  present(m)
+  poll(m)
+}
+function saveLocation(m) {
+  remember({ ...here().browse, selected: m.selected, node: m.focus, image: m.image, all: m.all })
+}
+function switchChoice(m, key) {
+  m.selected = Number(key)
+  m.pinned = true
+  m.focus = ''
+  m.image = ''
+}
+function lookAt(selector) {
+  const target = $(selector)
+  if (!target) return
+  target.scrollIntoView({
+    block: 'start',
+    behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+  })
+}
+function change(m, act, btn) {
+  const { key } = btn.dataset
+  const reading = ['journey-node', 'journey-step'].includes(act)
+  const anchor = reading || act === 'journey-all' || act === 'journey-follow' ? '.process' : '.directions'
+  const top = $(anchor)?.getBoundingClientRect().top
+  if (act === 'journey-direction') switchChoice(m, key)
+  if (act === 'journey-image') m.image = key
+  if (reading) {
+    if (btn.dataset.route && Number(btn.dataset.route) !== m.selected) switchChoice(m, btn.dataset.route)
+    m.focus = key
+  }
+  if (act === 'journey-all') {
+    m.all = !m.all
+    if (!m.all && $('.net-post.unused[aria-pressed=true]')) m.focus = ''
+  }
+  if (act === 'journey-follow') m.focus = ''
+  present(m)
+  const next = $(anchor)?.getBoundingClientRect().top
+  if (top != null && next != null) window.scrollBy(0, next - top)
+  if (reading) {
+    const detail = $('#role-detail')
+    const bounds = detail.getBoundingClientRect()
+    detail.focus({ preventScroll: true })
+    if (bounds.top < 80 || bounds.top > innerHeight - 210 || act === 'journey-step') {
+      const process = $('.process').getBoundingClientRect()
+      // 宽屏尽量同时保留分工图和交付，手机直接定位到所选岗位。
+      lookAt(process.height < innerHeight - 125 ? '.process' : '#role-detail')
+    }
+  }
+  saveLocation(m)
+}
+function showBrief(m) {
+  const j = m.job,
+    fields = j.materials,
+    focus = j.focus.map((k) => state.named.get(k)?.name).filter(Boolean)
+  show(`<div class="dialog-bar"><h2 id="panel-name">这次的需求</h2>${panelClose}</div>
+    <div class="form-pad brief-summary"><p>${e(j.topic)}</p>${originalPhotos(fields.products)}
+    ${fields.intro ? `<p>${e(fields.intro)}</p>` : ''}
+    <p class="muted">${[j.ratio || '自动画幅', j.n + ' 个方向', focus.join('、')].filter(Boolean).map(e).join(' · ')}</p>
+    ${
+      m.demo
+        ? '<small>示例中的品牌、产品或活动均为演示素材。</small>'
+        : `<a href="#plan/${m.record.id}" class="text-link">编辑当前方案 ${icon('right', 16)}</a>`
+    }</div>`)
+}
+async function adopt(m, number) {
+  if (readDraft(m.record.id)) throw new Error('请先保存或放弃此方案的本机草稿')
+  const job = m.job
+  const res = await api('adopt', { ...entry(m.record), token: job.token, number })
+  rememberChoice(job.token, res.choice)
+  if (m !== current) return
+  if (panel.open) close()
+  if (number) {
+    toast('已采用，画面与文案已填入方案')
+    location.hash = 'plan/' + m.record.id
+  } else {
+    m.record = res.project
+    job.result.ratings = res.choice.ratings
+    present(m)
+    toast('已撤销采用，保留编辑内容')
+  }
+}
+export async function action(btn) {
+  const m = current
+  if (!m) return
+  const { act, key } = btn.dataset
+  const { record: p, job: j, art } = m
+  if (act === 'journey-original') return inspectPhoto(key)
+  if (act === 'journey-compare-ideas') return compareIdeas(m)
+  if (act === 'journey-choose') {
+    close()
+    change(m, 'journey-direction', btn)
+    $('.directions [aria-pressed=true]')?.focus({ preventScroll: true })
+    lookAt(m.demo ? '.result-sheet' : '.directions')
+    return
+  }
+  if (act === 'journey-brief') return showBrief(m)
+  if (act === 'journey-process') return lookAt(m.demo ? '.result-sheet' : '.process')
+  if (act === 'journey-map') {
+    $('.net-post[aria-pressed=true]')?.focus({ preventScroll: true })
+    return lookAt('.process')
+  }
+  if (act === 'journey-result') return lookAt('.result-sheet')
+  if (act === 'journey-use' && m.demo) return useExample(m.book)
+  if (act === 'journey-enlarge' || act === 'journey-compare') return enlarge(m, act === 'journey-compare')
+  if (act === 'journey-copy') return copy(selectedIdea(m)['制作说明'], btn)
+  if (
+    [
+      'journey-direction',
+      'journey-image',
+      'journey-all',
+      'journey-follow',
+      'journey-node',
+      'journey-step',
+    ].includes(act)
+  )
+    return change(m, act, btn)
+  if (m.demo) return
+  if (act === 'journey-stop') {
+    if (active(j)) m.job = await api('job', { id: p.id, token: j.token, action: 'stop' })
+    else {
+      const image = withImage(m)
+      if (image) Object.assign(image, await api('painting', { id: p.id, token: image.token, action: 'stop' }))
+    }
+    if (m !== current) return
+    present(m)
+    poll(m, 500)
+    return
+  }
+  if (act === 'journey-retry') return confirmCreation(p, j)
+  if (!editable(m)) return
+  if (act === 'journey-paint' || act === 'journey-revise-advice') {
+    return paintForm(p, {
+      job: j,
+      selected: m.selected,
+      parent: art?.ready ? art : null,
+      note: act === 'journey-revise-advice' ? art.review.next : '',
+      done: (item) => {
+        if (m !== current) return
+        m.record.art = [item, ...m.record.art.filter((v) => v.token !== item.token)]
+        m.image = item.token
+        m.focus = ''
+        present(m)
+        poll(m, 700)
+        lookAt('.work-progress')
+      },
+    })
+  }
+  if (act === 'journey-adopt') {
+    if (Number(key) && [p.picture, p.line, p.design, p.confirm].some(Boolean)) {
+      show(`<div class="dialog-bar"><h2 id="panel-name">采用这一稿？</h2>${panelClose}</div>
+        <div class="form-pad"><p>将替换已保存的画面、文案、设计与核对项。现有的图片与创作记录会保留。</p>
+          <div class="dialog-foot"><button type="button" class="btn plain" data-act="close">返回</button>
+          <button type="button" class="btn accent" data-act="journey-confirm" data-key="${key}">确认采用</button></div></div>`)
+      return
+    }
+    return adopt(m, Number(key))
+  }
+  if (act === 'journey-confirm') return adopt(m, Number(key))
+}
+export async function submit(form) {
+  const m = current
+  if (form.id !== 'generate-form' || !m || m.demo || form.elements.token.value !== m.job.token) return
+  m.job = await api('job', { ...entry(m.record), token: m.job.token, action: 'retry', confirmed: true })
+  if (m !== current) return
+  close()
+  m.focus = ''
+  present(m)
+  poll(m, 500)
+}

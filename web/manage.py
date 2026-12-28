@@ -36,7 +36,7 @@ class Service:
             self.env.update(
                 PORT="13395",
                 GALLERY_HOST="127.0.0.1",
-                THINK_DISABLE_PAID="1",
+                THINK_DISABLE_CODEX="1",
                 THINK_DATABASE=str(self.folder / "platform.sqlite3"),
                 UPLOAD_DIR=str(self.folder / "collection"),
             )

@@ -6,6 +6,7 @@ import secrets
 import time
 from copy import copy
 
+import materials
 from catalog import clean, integer, strings
 from revision import RATIOS, proof
 from runtime import ACTIVE, Busy
@@ -78,8 +79,10 @@ class Studio:
         self.library = catalog
         self.rt = catalog.rt
         self.db = catalog.db
+        self.rt.assignments.catalog = catalog
+        self.rt.on_done = self._fulfill
         with self.db.mutex:
-            self.db.conn.executescript(SCHEMA)
+            self.db.conn.executescript(SCHEMA + materials.SCHEMA)
 
     def in_space(self, space):
         """每个请求有自己的范围，不能把访问者写在共用的服务对象上。"""
@@ -89,6 +92,8 @@ class Studio:
 
     def _body(self, body):
         data = {k: clean(body.get(k, ""), n, required=k == "topic") for k, n in FIELDS.items()}
+        data["intro"] = clean(body.get("intro", ""), 6000)
+        data["products"] = materials.validate(self.db, self.space, body.get("products", []))
         if data["ratio"] not in RATIOS:
             raise ValueError("请选择有效的画幅")
         data["methods"] = strings(body.get("methods", []), 3)
@@ -103,7 +108,7 @@ class Studio:
     def preview(self, body):
         data = self._body(body)
         previous_line = self._get(body["id"])["line"] if body.get("id") else data["line"]
-        result = proof(data["topic"], as_idea(data), data["ratio"], previous_line)
+        result = proof(data["topic"], as_idea(data), data["ratio"], previous_line, intro=data["intro"])
         prompt = result["prompt"]
         if not data["picture"]:
             prompt = "需求\n" + data["topic"]
@@ -140,6 +145,8 @@ class Studio:
         if not row:
             raise KeyError("没有找到这个方案")
         return {
+            "intro": "",
+            "products": [],
             **json.loads(row["body"]),
             "id": key,
             "revision": row["revision"],
@@ -162,6 +169,10 @@ class Studio:
                           json_extract(s.body,'$.topic') AS topic,
                           json_extract(s.body,'$.ratio') AS ratio,
                           json_extract(s.body,'$.focus') AS focus,
+                          json_extract(r.original,'$.draw') AS draw,
+                          json_extract(r.original,'$.intro') AS intro,
+                          json_extract(r.original,'$.products') AS products,
+                          json_extract(r.original,'$.images') AS images,
                           json_array_length(s.body,'$.paths') AS count
                           FROM project_runs r JOIN jobs j USING(token) JOIN sessions s ON j.sid=s.sid
                           WHERE r.project=? ORDER BY j.created DESC,j.rowid DESC""",
@@ -170,8 +181,17 @@ class Studio:
             link = self.db.first("SELECT key,revision FROM shared_plans WHERE project=?", (key,))
             return {
                 **self._public(data),
-                "runs": [{**dict(r), "focus": json.loads(r["focus"] or "[]")} for r in runs],
+                "runs": [
+                    {
+                        **dict(r),
+                        **{k: json.loads(r[k] or "[]") for k in ("focus", "products", "images")},
+                        "intro": r["intro"] or "",
+                        "draw": bool(r["draw"]),
+                    }
+                    for r in runs
+                ],
                 "share": dict(link) if link else None,
+                "art": self.rt.illustrations.list(key, self.space),
             }
 
     def share(self, body):
@@ -222,6 +242,10 @@ class Studio:
         }
         rows = self.db.rows(
             """SELECT p.*, x.revision AS shared,
+                  (SELECT token FROM illustrations a WHERE a.project=p.id AND a.content IS NOT NULL
+                    ORDER BY a.rowid DESC LIMIT 1) AS art,
+                  (SELECT state FROM illustrations a WHERE a.project=p.id
+                    ORDER BY a.rowid DESC LIMIT 1) AS painting,
                   (SELECT j.state FROM jobs j JOIN project_runs r ON j.token=r.token WHERE r.project=p.id
                     ORDER BY j.created DESC,j.rowid DESC LIMIT 1) AS state
                 FROM projects p JOIN project_spaces s USING(id)
@@ -229,7 +253,8 @@ class Studio:
                 WHERE s.space=? AND archived=? AND
                 instr(lower(json_extract(p.body,'$.title')||char(10)||json_extract(p.body,'$.topic')||
                     char(10)||json_extract(p.body,'$.picture')||char(10)||json_extract(p.body,'$.line')||
-                    char(10)||json_extract(p.body,'$.design')||char(10)||json_extract(p.body,'$.confirm')),lower(?))
+                    char(10)||json_extract(p.body,'$.design')||char(10)||json_extract(p.body,'$.confirm')||
+                    char(10)||coalesce(json_extract(p.body,'$.intro'),'')),lower(?))
                 ORDER BY p.updated DESC,p.rowid DESC LIMIT 25 OFFSET ?""",
             (self.space, archived, query, offset),
         )
@@ -243,12 +268,15 @@ class Studio:
                     "revision": row["revision"],
                     "updated": row["updated"],
                     "state": row["state"],
+                    "painting": row["painting"],
+                    "art": row["art"],
                     "shared": row["shared"],
                     "archived": bool(row["archived"]),
                     "title": data["title"],
                     "topic": data["topic"],
                     "picture": data["picture"][:140],
                     "images": len(images),
+                    "product": next(iter(data.get("products", [])), None),
                     "methods": len(data["methods"]),
                     "cover": self.library.rows.get(images[0]) if images else None,
                 }
@@ -269,7 +297,7 @@ class Studio:
         return r
 
     def _write(self, data):
-        row = {k: data[k] for k in (*FIELDS, "methods", "images")}
+        row = {k: data[k] for k in (*FIELDS, "methods", "images", "intro", "products")}
         if data.get("adoption"):
             row["adoption"] = data["adoption"]
         self.db.rows(
@@ -304,6 +332,8 @@ class Studio:
                 raise ValueError("请选择归档或恢复")
             if body["archived"] and any(r["state"] in ACTIVE for r in self._runs(record["id"])):
                 raise Busy("请先结束正在进行的写作")
+            if body["archived"] and self.rt.illustrations.active(record["id"]):
+                raise Busy("请先结束正在进行的生图")
             if body["archived"]:
                 if "shared" in body:
                     link = self.db.first(
@@ -333,14 +363,20 @@ class Studio:
         return row
 
     def generate(self, body):
-        if body.get("paid") is not True:
-            raise ValueError("需要明确确认本次付费写作")
+        if body.get("confirmed") is not True:
+            raise ValueError("请确认使用 Codex 生成图片思路")
         token = identifier(body.get("token"))
         n = integer(body.get("n", 3), 1, 3)
+        draw = body.get("draw", False)
+        if type(draw) is not bool:
+            raise ValueError("请选择是否同时生成推荐稿图片")
         with self.db.transaction():
             record = self._check(body)
-            existing = self.db.first("SELECT project FROM project_runs WHERE token=?", (token,))
-            if existing and existing["project"] != record["id"]:
+            existing = self.db.first("SELECT project,original FROM project_runs WHERE token=?", (token,))
+            if existing and (
+                existing["project"] != record["id"]
+                or json.loads(existing["original"]).get("draw", False) != draw
+            ):
                 raise Busy("任务编号已被其他方案使用")
             if not existing and self.db.first("SELECT 1 FROM jobs WHERE token=?", (token,)):
                 raise Busy("这个编号已经被其他任务使用")
@@ -352,6 +388,8 @@ class Studio:
                 if body.get("previous") != (latest[0] if latest else None):
                     raise Busy("方案已有新的写作记录，请刷新查看交稿或进度")
             self._available(record["id"], token)
+            if not existing:
+                self._limit_workspace()
             job = self.rt.start(
                 record["topic"],
                 n,
@@ -359,12 +397,28 @@ class Studio:
                 profile=body.get("profile"),
                 focus=record["methods"],
                 ratio=record["ratio"],
+                materials={k: record[k] for k in ("intro", "products", "images")},
+                space=self.space,
             )
             if not existing:
-                self.db.rows(
-                    "INSERT INTO project_runs VALUES(?,?,?)", (token, record["id"], pack(record))
+                last = self.db.first(
+                    "SELECT token FROM illustrations WHERE project=? ORDER BY rowid DESC LIMIT 1",
+                    (record["id"],),
                 )
-            return job
+                original = {**record, "draw": draw, "lastImage": last[0] if last else None}
+                self.db.rows(
+                    "INSERT INTO project_runs VALUES(?,?,?)", (token, record["id"], pack(original))
+                )
+            return {**job, "draw": draw}
+
+    def _limit_workspace(self):
+        if self.db.first(
+            """SELECT r.token FROM project_runs r JOIN jobs j USING(token)
+                            JOIN project_spaces ps ON r.project=ps.id
+                            WHERE ps.space=? AND j.state IN ('queued','running','stopping')""",
+            (self.space,),
+        ):
+            raise Busy("你的另一个方案正在生成，请等它完成或先停止")
 
     def _available(self, project, token):
         if any(r["state"] in ACTIVE and r["token"] != token for r in self._runs(project)):
@@ -377,24 +431,30 @@ class Studio:
             original["topic"].split() != record["topic"].split()
             or original["methods"] != record["methods"]
             or original["ratio"] != record["ratio"]
+            or original.get("intro", "") != record["intro"]
+            or original.get("products", []) != record["products"]
+            or original["images"] != record["images"]
         ):
-            raise Busy("需求、方法或画幅已变化，请先核对原稿，或按新内容写作")
+            raise Busy("需求、素材、方法或画幅已变化，请先核对原稿，或按新内容写作")
 
     def control(self, body):
         token = body.get("token")
         row = self._run(body.get("id"), token)
         op = body.get("action")
+        draw = json.loads(row["original"]).get("draw", False)
         if op == "status":
-            return self.rt.status(token)
+            return {**self.rt.status(token), "draw": draw}
         if op == "stop":
-            return self.rt.stop(token)
-        if op == "retry" and body.get("paid") is True:
+            return {**self.rt.stop(token), "draw": draw}
+        if op == "retry" and body.get("confirmed") is True:
             with self.db.transaction():
                 current = self._check(body)
                 self._check_brief(current, row)
                 self._available(current["id"], token)
-                return self.rt.retry(token)
-        raise ValueError("请检查任务操作和付费确认")
+                if row["state"] in ("failed", "stopped"):
+                    self._limit_workspace()
+                return {**self.rt.retry(token), "draw": draw}
+        raise ValueError("请检查任务操作并确认使用 Codex")
 
     def adopt(self, body):
         token = body.get("token")
@@ -415,3 +475,93 @@ class Studio:
             selected = self.rt.select(run["sid"], number)
             self._write(record)
         return {"project": self.get(record["id"]), "choice": selected}
+
+    def _fulfill(self, token):
+        """仅在用户本次明确选择时，把实际优选的第一稿交给生图。刷新或恢复服务不会另发请求。"""
+        run = self.db.first(
+            """SELECT ps.space,r.original,j.sid FROM project_runs r JOIN jobs j USING(token)
+                             JOIN project_spaces ps ON ps.id=r.project WHERE r.token=?""",
+            (token,),
+        )
+        if not run:
+            return
+        original = json.loads(run["original"])
+        if not original.get("draw"):
+            return
+        session = self.db.session(run["sid"])
+        delivered = {p["no"] for p in session["paths"]}
+        best = next((item["no"] for item in session["order"] if item["no"] in delivered), None)
+        if best:
+            self.in_space(run["space"]).paint(
+                {
+                    "id": original["id"],
+                    "revision": original["revision"],
+                    "token": token,
+                    "source": token,
+                    "number": best,
+                    "confirmed": True,
+                    "previous": original["lastImage"],
+                }
+            )
+
+    def paint(self, body):
+        """生图输入只能来自当前版本的手稿或同方案已交付的一条路线。"""
+        if body.get("confirmed") is not True:
+            raise ValueError("请确认使用 Codex 生成图片")
+        token = identifier(body.get("token"))
+        source = identifier(body["source"]) if body.get("source") else ""
+        parent = identifier(body["parent"]) if body.get("parent") else ""
+        number = integer(body.get("number", 0), 0, 3)
+        note = clean(body.get("note", ""), 600)
+        if bool(number) != bool(source):
+            raise ValueError("请从已交付的方向中选择一稿，或用当前手稿生图")
+        with self.db.transaction():
+            record = self._check(body)
+            if source:
+                run = self._run(record["id"], source)
+                if run["state"] != "done":
+                    raise Busy("请等待方案交付后再生图")
+                self._check_brief(record, run)
+                result = self.rt.step(run["sid"])
+                idea = next((i for i in result["ideas"] if i["编号"] == f"{run['sid']}-{number}"), None)
+                if not idea:
+                    raise ValueError("请选择一个已交付的方向")
+                instructions = idea["制作说明"]
+            else:
+                if not record["picture"]:
+                    raise ValueError("请先写下主画面，或从创作结果选择一稿")
+                instructions = proof(
+                    record["topic"],
+                    as_idea(record),
+                    record["ratio"],
+                    record["line"],
+                    intro=record["intro"],
+                )["prompt"]
+            spec = {
+                "instructions": instructions,
+                "ratio": record["ratio"],
+                "products": record["products"],
+                "note": note,
+            }
+            return self.rt.illustrations.start(
+                record,
+                self.space,
+                token,
+                source,
+                number,
+                spec,
+                parent=parent,
+                previous=body.get("previous"),
+            )
+
+    def painting(self, body):
+        token = identifier(body.get("token"))
+        info = self.rt.illustrations.status(token, self.space)
+        if info["project"] != identifier(body.get("id")):
+            raise KeyError("这张图不属于本方案")
+        op = body.get("action")
+        if op == "status":
+            return info
+        if op == "stop":
+            return self.rt.illustrations.stop(token, self.space)
+        raise ValueError("请检查生图操作")

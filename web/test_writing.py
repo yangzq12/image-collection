@@ -15,11 +15,12 @@ import uvicorn
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "think"))
 
-import llm
+import codex_client
 from agent import current_studio
 from platform_server import create_app
 from runtime import Runtime
-from test_flow import fixture
+from test_platform import sample
+from test_team import REVIEW, example
 
 WEB = Path(__file__).resolve().parent
 
@@ -30,34 +31,37 @@ class Example(Runtime):
     def __init__(self, database):
         self.release = threading.Event()
         self.written = []
-        super().__init__(database, writer=self.writer_sample)
+        super().__init__(database)
 
-    def writer_sample(self, tasks):
+    def writer_sample(self, task, name, check, photos):
         if not self.release.wait(15):
             raise ValueError("验收步骤未按时停止任务")
-        self.written.extend(tasks)
-        return fixture(tasks)
+        check()
+        self.written.append((task, name, photos))
+        return example(task)
 
     def stop(self, token):
         response = super().stop(token)
         self.release.set()
         return response
 
-    def health(self):
-        return {**super().health(), "ready": True, "model": "offline-writing-example"}
-
 
 def main():
     with (
         tempfile.TemporaryDirectory() as folder,
-        patch.dict(
-            os.environ, {"THINK_DISABLE_PAID": "1", "API97_EXPERT_KEY": "", "UPLOAD_DIR": folder}
-        ),
-        patch.object(llm, "post", side_effect=AssertionError("外部接口不应收到请求")) as provider,
-        patch.object(llm, "LEDGER", Path(folder) / "empty.jsonl"),
+        patch.dict(os.environ, {"THINK_DISABLE_CODEX": "1", "UPLOAD_DIR": folder}),
+        patch.object(codex_client, "health", return_value=(True, "offline-writing-example")),
+        patch.object(codex_client, "config", return_value="never-run"),
+        patch.object(codex_client, "draw", return_value=sample(43)) as paint,
+        patch.object(codex_client, "ask", return_value=REVIEW) as review,
+        patch.object(
+            codex_client, "connect", side_effect=AssertionError("外部接口不应收到请求")
+        ) as provider,
     ):
         rt = Example(Path(folder) / "test.sqlite3")
-        with socket.socket() as listener:
+        (Path(folder) / "sample.png").write_bytes(sample(25))
+        (Path(folder) / "sample2.png").write_bytes(sample(62))
+        with socket.socket() as listener, patch("worklog.perform", side_effect=rt.writer_sample):
             listener.bind(("127.0.0.1", 0))
             addr = listener.getsockname()
             app = create_app(current_studio(rt))
@@ -75,18 +79,25 @@ def main():
                         raise RuntimeError("临时站点没有启动")
                     time.sleep(0.05)
                 subprocess.run(
-                    ["node", str(WEB / "test-writing.cjs"), str(addr[1])],
+                    ["node", str(WEB / "test-writing.cjs"), str(addr[1]), folder],
                     cwd=WEB,
                     check=True,
-                    timeout=80,
+                    timeout=105,
                 )
                 provider.assert_not_called()
-                if not rt.written or llm.LEDGER.exists() and llm.LEDGER.stat().st_size:
-                    raise AssertionError("样本或费用记录不符")
-                for task in rt.written:
+                if not rt.written:
+                    raise AssertionError("样本记录不符")
+                assert paint.call_count == 3 and review.call_count == 3
+                assert any(photos for task, _, photos in rt.written if task["stage"] == "资料")
+                for task, _, photos in rt.written:
                     text = task["input"]
                     if task["stage"] == "盲读":
-                        assert "3:4" not in text and "写作检查" not in text
+                        assert (
+                            not photos
+                            and "3:4" not in text
+                            and "写作检查" not in text
+                            and "个人介绍" not in text
+                        )
                     elif task["stage"] in {"审题", "创意", "元素", "表现"}:
                         assert "3:4" in text, task["stage"]
                     assert "只留在我的手稿" not in text

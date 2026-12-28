@@ -12,6 +12,7 @@ import {
   installViewer,
   retryOriginal,
 } from './viewer.js'
+import { startPage, leaveStart, startSubmit, startAction, editInput } from './create.js'
 import { combine } from './picker.js'
 import { methodField } from './methods.js'
 import {
@@ -45,7 +46,7 @@ import {
 } from './ui.js'
 
 // 只有打开方案或调用创作动作时才载入编辑、写作和交付模块。
-let studio
+let studio, journey
 async function loadStudio() {
   if (studio) return studio
   try {
@@ -725,6 +726,8 @@ async function runAction(btn) {
     close()
     return
   }
+  if (act.startsWith('start-')) return startAction(btn)
+  if (act.startsWith('journey-')) return journey?.action(btn)
   if (act === 'copy-link') return copy(location.origin + location.pathname + '#' + key, btn)
   if (act === 'pick-saved') {
     selection = selection ? null : { images: [], methods: [] }
@@ -794,12 +797,10 @@ async function runAction(btn) {
       s.attach({ [act === 'use-image' ? 'images' : 'methods']: [key] }, isGallery() ? current.query : ''),
     )
   if (act === 'tag') {
-    goTo('home', { current: { ...filters, query: key } })
-    return route()
+    return navigate('home', { current: { ...filters, query: key } })
   }
   if (act === 'related') {
-    goTo('home', { current: { ...filters, method: key } })
-    return route()
+    return navigate('home', { current: { ...filters, method: key } })
   }
   if (act === 'way' || act === 'layer') {
     btn.scrollIntoView({ block: 'nearest', inline: 'center' })
@@ -834,7 +835,12 @@ async function runAction(btn) {
   }
   if (act === 'retry-page') return init()
   if (act === 'retry-studio') return location.reload()
-  return studio?.planAction(btn)
+  return studio?.planAction(btn, navigate)
+}
+function navigate(path, options) {
+  remember()
+  goTo(path, options)
+  return route()
 }
 function report(error) {
   if (error.name !== 'AbortError') toast(error.message || '操作未完成，请重试')
@@ -842,14 +848,30 @@ function report(error) {
 document.addEventListener('click', (ev) => {
   const link = ev.target.closest('a')
   if (link && !ev.metaKey && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && ev.button === 0) {
-    if (state.view === 'plans' && link.closest('#scratch, .plan-card') && link.hash.startsWith('#plan/')) {
+    if (state.view === 'create' && link.matches('.manual-link')) {
       ev.preventDefault()
-      remember()
-      goTo(link.hash.slice(1), { fromPlans: true })
-      route().catch(report)
+      try {
+        editInput()
+      } catch (err) {
+        report(err)
+      }
       return
     }
-    if (state.view === 'plan' && link.closest('.plan-toolbar') && here().browse?.fromPlans) {
+    if (
+      state.view === 'plans' &&
+      link.closest('#scratch, .plan-card') &&
+      /^#(plan|journey)\//.test(link.hash)
+    ) {
+      ev.preventDefault()
+      navigate(link.hash.slice(1), { fromPlans: true }).catch(report)
+      return
+    }
+    if (
+      ['plan', 'journey'].includes(state.view) &&
+      link.hash === '#plans' &&
+      link.closest('.plan-toolbar,.journey-toolbar') &&
+      here().browse?.fromPlans
+    ) {
       ev.preventDefault()
       history.back()
       return
@@ -881,7 +903,11 @@ document.addEventListener('submit', async (ev) => {
   const submit = ev.submitter || $('[type=submit]', form)
   if (submit) submit.disabled = true
   try {
-    if (form.id === 'filters') {
+    if (form.id === 'start-form') {
+      await startSubmit(form)
+    } else if (state.view === 'journey' && form.id === 'generate-form') {
+      await journey?.submit(form)
+    } else if (form.id === 'filters') {
       Object.assign(current, Object.fromEntries(new FormData(form)))
       if (current.order === 'shuffle') current.seed = Math.floor(Math.random() * 2147483646)
       close()
@@ -950,6 +976,9 @@ $('.skip').addEventListener('click', (e) => {
 let activePage,
   routing = 0
 const titles = {
+  create: '开始创作',
+  example: '创作示例',
+  journey: '创作过程',
   home: '灵感图库',
   methods: '设计方法',
   plans: '创作空间',
@@ -961,7 +990,7 @@ async function route(firstPage) {
   const seq = ++routing
   const entry = here()
   const target = entry.trail.at(-1)
-  let [view, id] = entry.base.split('/')
+  let [view, id, token] = entry.base.split('/')
   if (!Object.hasOwn(titles, view)) view = 'home'
   document.title = titles[view] + ' · 图片知识库'
   // 从详情回到同一页不重建列表，也不打断正在编辑的表单。
@@ -974,6 +1003,8 @@ async function route(firstPage) {
     if (panel.open) close()
     resetQuery()
     studio?.leaveWorkspace()
+    leaveStart()
+    journey?.leave()
     state.view = view
     savedDirty = false
     listedFavorites = null
@@ -982,11 +1013,31 @@ async function route(firstPage) {
     syncSelection()
     document.body.dataset.view = view
     $$('.bar [data-tab]').forEach((el) => {
-      if (el.dataset.tab === (['plan', 'share'].includes(view) ? 'plans' : view))
+      if (
+        el.dataset.tab ===
+        (['plan', 'share', 'journey'].includes(view) ? 'plans' : view === 'example' ? 'create' : view)
+      )
         el.setAttribute('aria-current', 'page')
       else el.removeAttribute('aria-current')
     })
-    if (isGallery()) {
+    if (view === 'create') {
+      await startPage(firstPage)
+    } else if (view === 'journey' || view === 'example') {
+      main.innerHTML = '<div class="loading">正在打开创作过程…</div>'
+      try {
+        journey = await import('./journey.js')
+        if (seq !== routing) return
+        await journey.open(view, id, token)
+      } catch (error) {
+        if (seq !== routing) return
+        main.innerHTML = empty(
+          'plan',
+          '无法打开创作过程',
+          error.message,
+          '<a href="#plans" class="btn plain">我的方案</a><a href="#create" class="btn accent">开始创作</a>',
+        )
+      }
+    } else if (isGallery()) {
       const saved = entry.browse
       current = { ...filters, ...saved?.current }
       layer = saved?.layer || ''
@@ -1026,7 +1077,7 @@ async function init() {
       'photo',
       '未能打开页面',
       err.message,
-      '<button data-act="retry-page" class="btn plain">重新加载</button><a class="text-link" href="#home">返回首页</a>',
+      '<button data-act="retry-page" class="btn plain">重新加载</button><a class="text-link" href="#create">返回首页</a>',
     )
   }
 }

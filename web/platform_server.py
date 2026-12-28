@@ -7,12 +7,15 @@ import os
 import re
 import secrets
 import sys
+import threading
 from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "think"))
 
+import codex_client
+import materials
 import uvicorn
 from agent import ERRORS, MAX_BODY, agent, current_studio, database, describe
 from catalog import MAX_FILE
@@ -36,6 +39,17 @@ CSP = (
     "img-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'"
 )
 UPLOAD_LIMIT = MAX_FILE + 48 * 1024
+# 只公开人工安装的虚构产品演示。不能用这个入口读取会话、项目或任意本机文件。
+EXAMPLE_FILES = {
+    "case.json",
+    "product.webp",
+    "product-full.webp",
+    "poster.webp",
+    "poster.png",
+    "revision.webp",
+    "revision.png",
+}
+BOOK_FILES = {"book.json", "book.webp", "book.png"}
 
 
 def workspace(request):
@@ -126,7 +140,7 @@ class Gateway:
             size = headers.get("content-length", "")
             if not size.isascii() or not size.isdecimal() or len(size) > 10:
                 return await error("需要有效的内容长度", 411)(scope, receive, secure)
-            if int(size) > (UPLOAD_LIMIT if path == "/api/upload" else MAX_BODY):
+            if int(size) > (UPLOAD_LIMIT if path in ("/api/upload", "/api/material") else MAX_BODY):
                 return await error("提交内容过大", 413)(scope, receive, secure)
         return await self.app(scope, receive, secure)
 
@@ -138,14 +152,22 @@ def create_app(studio):
         host="127.0.0.1", max_request_body_size=MAX_BODY, max_sessions=64
     )
 
+    sample = library.root / "data/think/showcase"
+
+    def example_available(files):
+        return all(
+            (sample / name).is_file() and (sample / name).resolve() == sample / name for name in files
+        )
+
     def info(space):
         health = rt.health()
         return {
             **library.summary(space),
             "platform": "image-collection",
             "model": health["model"],
-            "paid": health["ready"],
-            "budget": health["budget"],
+            "codex": health["ready"],
+            "example": example_available(EXAMPLE_FILES),
+            "bookExample": example_available(BOOK_FILES),
             "ratios": RATIOS,
             "active": health["active"],
         }
@@ -171,8 +193,33 @@ def create_app(studio):
             if request.query_params.get("start") == "1":
                 data["firstPage"] = library.search()
             return remember(request, JSONResponse(data))
+        if path.startswith("/api/example/"):
+            name = request.path_params["asset"]
+            group = BOOK_FILES if name in BOOK_FILES else EXAMPLE_FILES
+            if name not in group or not example_available(group):
+                raise KeyError("没有安装演示素材")
+            return FileResponse(sample / name, headers={"Cache-Control": "no-cache"})
         if path.startswith("/api/share/"):
             return JSONResponse(studio.shared(request.path_params["key"]))
+        if path.startswith("/api/art/"):
+            key = request.path_params["key"]
+            download = request.query_params.get("download") == "1"
+            small = not download and request.query_params.get("full") != "1"
+            data = rt.illustrations.file(key, workspace(request), small)
+            headers = {"Cache-Control": "private, no-store"}
+            if download:
+                headers["Content-Disposition"] = f'attachment; filename="design-{key[:10]}.png"'
+            return Response(data, media_type="image/webp" if small else "image/png", headers=headers)
+        if path.startswith("/api/material/"):
+            data = materials.image(
+                studio.db,
+                workspace(request),
+                request.path_params["key"],
+                small=request.query_params.get("full") != "1",
+            )
+            return Response(
+                data, media_type="image/webp", headers={"Cache-Control": "private, no-store"}
+            )
         if path.startswith("/api/plan/"):
             personal = studio.in_space(workspace(request))
             return JSONResponse(personal.get(request.path_params["key"]))
@@ -244,6 +291,8 @@ def create_app(studio):
         "plans": "list_plans",
         "archive": "archive",
         "generate": "generate",
+        "paint": "paint",
+        "painting": "painting",
         "job": "control",
         "adopt": "adopt",
         "share": "share",
@@ -253,7 +302,9 @@ def create_app(studio):
         action = request.path_params["action"]
         kind = request.headers.get("content-type", "").split(";")[0].lower().strip()
         # 浏览器先从 info 建立匿名空间。若站点 Cookie 被屏蔽，写入后无法找回或撤销。
-        controlled = action in contributions or action in personal_actions or action == "upload"
+        controlled = (
+            action in contributions or action in personal_actions or action in ("upload", "material")
+        )
         if (
             controlled
             and action not in {"plans", "preview"}
@@ -261,15 +312,22 @@ def create_app(studio):
             and not SPACE.fullmatch(request.cookies.get("ic_space", ""))
         ):
             return error("请允许此站点保存 Cookie 后刷新，再试一次。仍可浏览、检索和导出文字。", 403)
-        if action == "upload":
+        if action in ("upload", "material"):
             if kind != "multipart/form-data":
                 return error("请提交一张图片和基本信息", 415)
             async with request.form(max_files=1, max_fields=2, max_part_size=32000) as fields:
                 image = fields.get("image")
-                metadata = fields.get("note")
-                if not isinstance(image, UploadFile) or not isinstance(metadata, str):
-                    raise ValueError("请选择图片并填写标题")
+                if not isinstance(image, UploadFile):
+                    raise ValueError("请选择一张图片")
                 raw = await image.read(MAX_FILE + 1)
+                if action == "material":
+                    result = await asyncio.to_thread(
+                        materials.upload, studio.db, workspace(request), raw
+                    )
+                    return remember(request, JSONResponse(result))
+                metadata = fields.get("note")
+                if not isinstance(metadata, str):
+                    raise ValueError("请选择图片并填写标题")
                 body = json.loads(metadata)
                 if not isinstance(body, dict):
                     raise ValueError("请填写有效的图片信息")
@@ -314,6 +372,9 @@ def create_app(studio):
             "/api/photo/{key:path}",
             "/api/method/{key}",
             "/api/plan/{key}",
+            "/api/material/{key}",
+            "/api/art/{key}",
+            "/api/example/{asset}",
             "/api/share/{key}",
         )
     ]
@@ -333,6 +394,8 @@ def main():
     port = int(os.environ.get("PORT", "3395"))
     if host not in ("127.0.0.1", "0.0.0.0"):
         raise ValueError("请配置本机监听地址")
+    # 在图库索引启动期间预检登录，不创建模型任务。
+    threading.Thread(target=codex_client.health, name="codex-start", daemon=True).start()
     runtime = Runtime(database())
     try:
         studio = current_studio(runtime)

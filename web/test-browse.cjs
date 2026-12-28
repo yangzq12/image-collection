@@ -11,7 +11,7 @@ module.exports = async function browse(browser, host) {
   const visible = (sel) => find(sel).first().waitFor()
   const act = (k) => click('[data-act=' + k + ']')
   try {
-    await page.goto(host)
+    await page.goto(host + '/#home')
     await page.fill('#query', 'absent778812xy')
     await page.press('#query', 'Enter')
     await visible('#listing .empty')

@@ -15,9 +15,8 @@ from net import DATA, ROOT
 from picture_search import match_methods, rank, split_query
 from PIL import Image, ImageOps, UnidentifiedImageError
 from review import action
-from runtime import Busy
 from search_text import TextIndex, normalize
-from storage import pack
+from storage import Busy, pack
 
 WAYS = ("巧思", "讲解", "展示", "感染", "证明", "素材")
 SOURCES = {

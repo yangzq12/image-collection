@@ -15,7 +15,7 @@ module.exports = async function favorites(browser, host) {
   const write = (keys) =>
     second.evaluate((keys) => localStorage.setItem('ic.saved.image', JSON.stringify(keys)), keys)
   try {
-    await list.goto(host)
+    await list.goto(host + '/#home')
     await count(36)
     await click('[data-act=more]')
     await count(72)
@@ -23,7 +23,7 @@ module.exports = async function favorites(browser, host) {
     const y = await list.evaluate(() => scrollY)
     assert.ok(y > 0)
     const keys = await photos.evaluateAll((items) => items.map((button) => button.dataset.key))
-    await second.goto(host)
+    await second.goto(host + '/#home')
     let refreshed = 0
     list.on('request', (req) => {
       if (req.url().endsWith('/api/search')) refreshed++

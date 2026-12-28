@@ -23,11 +23,26 @@ MEDIA = re.compile(
     r"|library/[a-z][a-z-]*/[0-9a-f]{2}/[0-9a-f]{8,64})\.jpg"
 )
 LOCAL = re.compile(r"data/(?:think/cache/[0-9a-f]{64}\.json|collection/[0-9a-f]{64}(?:\.small)?\.webp)")
+EXAMPLE = {
+    "data/think/showcase/" + k
+    for k in (
+        "case.json",
+        "product.webp",
+        "product-full.webp",
+        "poster.webp",
+        "poster.png",
+        "revision.webp",
+        "revision.png",
+        "book.json",
+        "book.webp",
+        "book.png",
+    )
+}
 MANIFEST = "manifest.json"
 
 
 def allowed(name):
-    return name in TEXT | {DB, LEDGER} or LOCAL.fullmatch(name) or MEDIA.fullmatch(name)
+    return name in TEXT | EXAMPLE | {DB, LEDGER} or LOCAL.fullmatch(name) or MEDIA.fullmatch(name)
 
 
 def uploads(db):
@@ -38,6 +53,13 @@ def uploads(db):
         raise ValueError("数据库校验未通过")
     if db.execute("SELECT 1 FROM jobs WHERE state IN ('queued','running','stopping')").fetchone():
         raise ValueError("请等进行中的写作结束后备份")
+    if db.execute(
+        "SELECT name FROM sqlite_master WHERE name='illustrations' AND type='table'"
+    ).fetchone():
+        if db.execute(
+            "SELECT 1 FROM illustrations WHERE state IN ('queued','running','stopping')"
+        ).fetchone():
+            raise ValueError("请等待生图与校对结束后备份")
     for (key,) in db.execute("SELECT id FROM uploads"):
         if not re.fullmatch(r"upload/[0-9a-f]{64}", key):
             raise ValueError("上传记录不完整")
@@ -90,6 +112,7 @@ def create(root=ROOT, *, include_media=False, directory=None):
                 files[LEDGER].write_bytes(private_path(root, LEDGER).read_bytes())
         keys = [k for k in TEXT if (root / k).is_file()] + local
         keys.extend(str(p.relative_to(root)) for p in (root / "data/think/cache").glob("*.json"))
+        keys.extend(k for k in EXAMPLE if (root / k).is_file())
         if include_media:
             keys.extend(media(root))
         for key in keys:

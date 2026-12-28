@@ -72,7 +72,7 @@ module.exports = async function creator(browser, host) {
       [],
     )
     assert.deepEqual(errors, [])
-    console.log('方法搜索与键盘操作、查看和采用推荐、刷新后恢复、手写不触发保存或付费通过')
+    console.log('方法搜索与键盘操作、查看和采用推荐、刷新后恢复、手写不触发保存或生成通过')
   } finally {
     await p.close()
   }

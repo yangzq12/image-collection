@@ -34,8 +34,7 @@ def isolated(directory):
     return {
         "PATH": os.environ["PATH"],
         "THINK_DATABASE": str(Path(directory) / "isolated.sqlite3"),
-        "THINK_DISABLE_PAID": "1",
-        "API97_EXPERT_KEY": "",
+        "THINK_DISABLE_CODEX": "1",
         "PYTHONUTF8": "1",
     }
 
@@ -67,7 +66,7 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
             method = await call(client, "open_reference", key="C02")
             self.assertTrue(method["cases"])
             self.assertIn("error", await call(client, "open_reference", key="../.env"))
-            self.assertIn("error", await call(client, "think", topic="禁止付费", paid=True))
+            self.assertIn("error", await call(client, "think", topic="禁用客户端", codex=True))
             task = await call(client, "think", topic="找钥匙的社区海报", token="a" * 32, ratio="3:4")
             self.assertEqual(
                 task, await call(client, "think", topic="找钥匙的社区海报", token="a" * 32, ratio="3:4")

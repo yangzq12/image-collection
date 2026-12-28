@@ -1,5 +1,6 @@
 """方案创作的执行与恢复。一个主题同一时间只有一个自动任务。"""
 
+import hashlib
 import logging
 import os
 import re
@@ -8,12 +9,15 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import llm
+import codex_client
 import lookup_rank
-from flow import LIMITS, STAGES, Flow, complete, form_templates, validate
+from flow import STAGES, complete, form_templates, validate
+from illustrations import Illustrations
 from net import Net, family, preference, topic_key
 from preflight import with_checks
-from storage import Store, pack
+from storage import Busy, Store, pack
+from team import TeamFlow
+from worklog import Assignments, perform
 
 LOG = logging.getLogger("image-collection")
 TABLE = """
@@ -30,10 +34,6 @@ CREATE TABLE IF NOT EXISTS guided (
 """
 ACTIVE = ("queued", "running", "stopping")
 TOKEN = re.compile(r"[A-Za-z0-9_-]{16,64}")
-
-
-class Busy(RuntimeError):
-    pass
 
 
 class Cancelled(RuntimeError):
@@ -53,28 +53,9 @@ def process(pid):
             return ""
 
 
-def ready():
-    try:
-        llm.config()
-        return True
-    except (llm.ProviderError, OSError):
-        return False
-
-
 def provide(tasks, check=lambda: None):
-    """每个盲读任务都发独立无上下文请求。共用既有额度、进程锁及请求缓存。"""
-    result = {}
-    for t in tasks:
-        check()
-        result[t["id"]] = llm.ask(
-            "方案·" + t["stage"],
-            t["rules"],
-            t["input"],
-            t["schema"],
-            limit=LIMITS[t["stage"]],
-            scope="studio/" + t["stage"],
-        )
-    return result
+    """给已经保存的旧会话保留分步执行入口。每份盲读只提供一张稿。"""
+    return {t["id"]: perform(t, t["stage"], check) for t in tasks}
 
 
 class Runtime:
@@ -82,21 +63,27 @@ class Runtime:
     runner = staticmethod(complete)
 
     def __init__(self, file=None, writer=None):
-        self.flow = Flow(Net(store=Store(file)))
+        self.flow = TeamFlow(Net(store=Store(file)))
         self.store = self.flow.store
         self.writer = writer
+        self.on_done = None
         self.workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="think")
         self.owner = process(os.getpid())
+        self.roles = ThreadPoolExecutor(max_workers=3, thread_name_prefix="codex-role")
+        self.assignments = Assignments(self.flow, self.roles)
         with self.store.mutex:
             self.store.conn.executescript(TABLE)
+        self.illustrations = Illustrations(self.store, self.owner, process)
         self.recover()
 
     def close(self):
         self.workers.shutdown(wait=True)
+        self.roles.shutdown(wait=True)
+        self.illustrations.close()
         self.store.close()
 
     def recover(self):
-        """重启后提供续写选择。不能在无明确请求的情况下自动重发付费调用。"""
+        """重启后提供续写选择。未经确认不得重发模型请求。"""
         with self.store.transaction():
             for job in self.active():
                 if job["owner"] != process(job["owner"].split("/")[0]):
@@ -127,7 +114,7 @@ class Runtime:
 
     def _capacity(self, key):
         if self.writer is None:
-            llm.config()
+            codex_client.config()
         jobs = self.active()
         if any(row["topic_key"] == key for row in jobs):
             raise Busy("这道题正在写作，请从最近记录打开")
@@ -144,16 +131,36 @@ class Runtime:
             raise ValueError("请选择至多三种方法")
         return {"profile": preference(profile), "focus": list(dict.fromkeys(focus)), "ratio": ratio}
 
-    def start(self, topic, n=3, token=None, *, wait=False, profile=None, focus=(), ratio=""):
+    def start(
+        self,
+        topic,
+        n=3,
+        token=None,
+        *,
+        wait=False,
+        profile=None,
+        focus=(),
+        ratio="",
+        materials=None,
+        space="local",
+    ):
         options = self.options(profile, focus, ratio)
         topic = validate(topic, n)
         token = secrets.token_hex(16) if token is None else token
+        inputs = materials or {"intro": "", "products": [], "images": []}
+        key = topic_key(topic)
+        if space != "local" or any(inputs.values()):
+            # 同一个简短题目可能来自完全不同的用户和产品。旧稿不能在空间之间流动。
+            key = hashlib.sha256(pack([space, key, inputs]).encode()).hexdigest()[:32]
+        if self.writer is None:
+            options["materials"] = inputs
         with self.store.transaction():
             existing = self._check(token)
             if existing:
                 s = self.store.session(existing["sid"])
                 if (
-                    s["topic"] != topic
+                    s["key"] != key
+                    or s["topic"] != topic
                     or s["n"] != n
                     or any(s.get(k, "") != v for k, v in options.items())
                 ):
@@ -161,9 +168,8 @@ class Runtime:
                 return self.status(token)
             if self.store.first("SELECT 1 FROM guided WHERE token=?", (token,)):
                 raise Busy("这个任务标识已经用于分步写作")
-            key = topic_key(topic)
             self._capacity(key)
-            r = self.flow.open(topic, n, kind="auto", **options)
+            r = self.flow.open(topic, n, key, kind="auto", **options)
             now = int(time.time())
             self.store.rows(
                 "INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?)",
@@ -205,7 +211,7 @@ class Runtime:
             return result
 
     def finished(self, s, result):
-        return with_checks(result, s.get("previous", ()))
+        return with_checks(result, s.get("previous", ()), intro=s.get("materials", {}).get("intro", ""))
 
     def guide(self, topic, n, token, *, profile=None, focus=(), ratio=""):
         """同一次点击或断线重发始终对应同一份分步稿，不启动自动写手。"""
@@ -285,9 +291,11 @@ class Runtime:
             task.result()
         return self.status(token)
 
-    def auto_answer(self, tasks, check):
+    def auto_answer(self, sid, tasks, check):
         check()
-        return self.writer(tasks) if self.writer else provide(tasks, check)
+        if self.writer:
+            return self.writer(tasks)
+        return self.assignments.answer(sid, tasks, check)
 
     def _execute(self, token):
         try:
@@ -303,12 +311,25 @@ class Runtime:
                 if row["state"] == "stopping":
                     raise Cancelled()
 
-            self.runner(self.flow, r, lambda tasks: self.auto_answer(tasks, check))
-            self._set(token, "done")
+            self.runner(self.flow, r, lambda tasks: self.auto_answer(job["sid"], tasks, check))
+            with self.store.transaction():
+                stopped = self._job(token)["state"] == "stopping"
+                self._set(token, "done")
+                if self.on_done and not stopped:
+                    try:
+                        self.on_done(token)
+                    except Exception as exc:
+                        LOG.warning("推荐稿未自动出图 %s", type(exc).__name__)
+                        self._set(
+                            token, "done", "方案已完成。未能自动生图，请确认当前方案后选择一稿生图。"
+                        )
         except Cancelled:
             self._set(token, "stopped")
-        except (llm.ProviderError, ValueError) as exc:
-            self._set(token, "failed", str(exc)[:350])
+        except codex_client.ProviderError as exc:
+            self._set(token, "failed", str(exc))
+        except ValueError:
+            self.assignments.invalidate(self._job(token)["sid"])
+            self._set(token, "failed", "本步的交稿未通过核对。已保留前面的结果，可以继续。")
         except Exception as exc:
             LOG.error("终止写作任务 %s", type(exc).__name__)
             self._set(token, "failed", "本步未能完成。已经写好的部分会保留，可稍后继续。")
@@ -332,6 +353,8 @@ class Runtime:
                 "completed": self.stages.index(s["stage"]),
                 "read": s.get("read"),
                 "posts": [p["post"] for p in s["paths"]],
+                "network": self.assignments.trace(s, job["state"]),
+                "materials": s.get("materials", {}),
             }
             if job["state"] == "done":
                 result["result"] = self.finished(s, self.flow.output(s))
@@ -348,20 +371,14 @@ class Runtime:
         if self.active():
             self.recover()
         n = self.flow.net
-        info = {
+        ready, model = codex_client.health()
+        return {
             "ok": True,
-            "model": llm.TEXT,
-            "ready": ready(),
-            "active": len(self.active()),
+            "model": model,
+            "ready": ready,
+            "active": len(self.active()) + self.illustrations.recover(),
             "guided": True,
             "posts": len(n.posts),
             "items": len(n.items),
             "links": len(n.links),
         }
-        try:
-            info["budget"] = llm.budget()
-            s = info["budget"]
-            info["ready"] &= s["reserved"] + s["spent"] < s["limit"]
-        except llm.OverBudget:
-            info.update(ready=False, budget=None)
-        return info

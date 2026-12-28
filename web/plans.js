@@ -14,6 +14,7 @@ import {
   close,
   panelClose,
 } from './ui.js'
+import { active } from './writing.js'
 import { here, remember } from './navigation.js'
 import { nameOf, readDraft, localDrafts, forgetDraft, entry } from './drafts.js'
 
@@ -181,13 +182,24 @@ function card(p) {
   const text = current || p
   const subject = nameOf(text)
   const note = text.title ? text.picture || text.topic : text.picture && text.topic ? text.picture : ''
-  const status = local ? '有本机修改' : labels[p.state] || (p.picture ? '已写画面' : '待完善')
+  const status = local
+    ? '有本机修改'
+    : active(p)
+      ? '创作中'
+      : active({ state: p.painting })
+        ? '生图中'
+        : p.art
+          ? '已出图'
+          : labels[p.state] || (p.picture ? '已写画面' : '待完善')
+  const route = !p.archived && !current && (p.state || p.painting) ? 'journey' : 'plan'
+  const product = current ? current.products?.[0] : p.product
+  const photo = p.art ? '/api/art/' + p.art : product ? '/api/material/' + product : null
   const shared = p.shared
     ? `<span class="share-state">${icon('link', 14)}${p.shared === p.revision && !local ? '已分享' : '已分享旧版'}</span>`
     : ''
   return `<article class="plan-card">
-    <a href="#plan/${p.id}">
-      <div class="plan-cover">${cover ? media(cover) : icon('plan', 32)}</div>
+    <a href="#${route}/${p.id}">
+      <div class="plan-cover">${photo ? `<img loading="lazy" src="${e(photo)}" alt="">` : cover ? media(cover) : icon('plan', 32)}</div>
       <div class="plan-line"><span>${status}</span>${shared}<small>${stamp(current?.touched || p.updated)}</small></div>
       <h3>${e(subject)}</h3>${note ? `<p>${e(note)}</p>` : ''}</a>
     <footer><span>${current?.images.length ?? p.images} 张参考 · ${current?.methods.length ?? p.methods} 种方法</span>
@@ -198,8 +210,8 @@ function initialView() {
   return empty(
     'plan',
     '开始第一份方案',
-    '写下需求，选几张参考图，整理成可分享的制作说明。',
-    `<div class="first-actions"><button class="btn accent" data-act="first-plan">${icon('plus', 16)} 新建方案</button>
+    '写下需求或放张照片，看图片思路如何变成成图。',
+    `<div class="first-actions"><a href="#create" class="btn accent">${icon('spark', 16)} 开始创作</a><button class="btn plain" data-act="first-plan">手动编写</button>
    ${favorites ? '<a class="btn plain" href="#saved">从收藏选用</a>' : ''}</div>`,
   )
 }

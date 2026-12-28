@@ -24,7 +24,7 @@ module.exports = async function drafts(browser, host) {
   try {
     await a.goto(host + '/#plans')
     await a.locator('#plan-list .empty').waitFor()
-    assert.equal(await a.getByRole('button', { name: '新建方案' }).count(), 1)
+    assert.equal(await a.getByRole('button', { name: '手动编写' }).count(), 1)
     assert.equal(await a.locator('#plans-query:visible').count(), 0)
     await a.evaluate(() =>
       localStorage.setItem('ic.draft.new', JSON.stringify({ topic: '蓝天旧草稿', images: [], methods: [] })),

@@ -12,7 +12,7 @@ module.exports = async function viewer(browser, host) {
     p.waitForFunction((v) => document.querySelector('.image-arrows span')?.innerText.startsWith(v + ' / '), i)
   const loaded = () => p.waitForFunction(() => document.querySelector('.photo-main img')?.naturalWidth > 0)
   try {
-    await p.goto(host)
+    await p.goto(host + '/#home')
     await open('.photo-open')
     // 浏览器会把水平划动后的首次点击当成停止惯性滚动，需要真实触摸序列验证。
     if (p.context().browser().browserType().name() === 'chromium') {

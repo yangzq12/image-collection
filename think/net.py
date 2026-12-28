@@ -201,7 +201,7 @@ class Net:
         count = self.stats["links"].get(key, {}).get("judged", 0)
         return round((prior * 8 + self.record("links", key) * count) / (8 + count), 3)
 
-    def ranking(self, query, items, skip=()):
+    def ranking(self, query, items, skip=(), *, suggested=()):
         pool = [i["id"] for i in items if i["id"] not in skip]
         near = relative(self.index.scores(query), pool)
         out = []
@@ -215,6 +215,8 @@ class Net:
                 "探索": self.explore("items", key),
                 "评价": self.record("items", key),
             }
+            if key in suggested:
+                scores["案例匹配"] = 0.8
             out.append(
                 {
                     "id": key,
@@ -231,7 +233,7 @@ class Net:
     def past(self, key):
         return self.store.past(key)
 
-    def _candidates(self, read, n, key, focus):
+    def _candidates(self, read, n, key, focus, suggested):
         past = self.past(key)
         if read.get("plain"):
             used = {p.get("focus") for p in past if p["post"] == "X"}
@@ -250,7 +252,7 @@ class Net:
             if f.get("score", 0) < 1:
                 continue
             skip = {h.get("item") for h in past if h["post"] == pid}
-            ranks = self.ranking(query, self.of(pid), skip)
+            ranks = self.ranking(query, self.of(pid), skip, suggested=suggested)
             if not ranks:
                 continue
             factors = {
@@ -288,12 +290,12 @@ class Net:
             )
         return [{**row, "items": [m["id"] for m in row["candidates"]]} for row in cands]
 
-    def choices(self, read, n, key, counts, focus=()):
+    def choices(self, read, n, key, counts, focus=(), suggested=()):
         if read["plain"]:
-            return self._candidates(read, n, key, focus), []
+            return self._candidates(read, n, key, focus, suggested), []
         # 对口只筛除零分。取各岗的第一组知识，不让同岗补位占去其他角度。
 
-        candidates = self._candidates(read, n, key, focus)
+        candidates = self._candidates(read, n, key, focus, suggested)
         uses = Counter(p["post"] for p in self.past(key))
         query = " ".join(read[k] for k in ("subject", "message", "hard"))
         pool = [i for p in candidates for i in self.of(p["post"]) if i["id"] in p["items"]]
@@ -341,7 +343,7 @@ class Net:
                 return product
         return next((r for r in available if family(r["post"]) == need), available[0])
 
-    def lower(self, layer, upstream, needs, query, key, creative, focus=()):
+    def lower(self, layer, upstream, needs, query, key, creative, focus=(), suggested=()):
         """只响应点名。已使用的知识排后，配合分记录在案，不用它补足未点名的席位。"""
         past = [p for p in self.past(key) if p["post"] == creative]
         used = {v for p in past for v in p.get("used_items", [])}
@@ -356,7 +358,7 @@ class Net:
                 "探索": self.explore("posts", pid),
                 "评价": self.record("posts", pid),
             }
-            ranks = self.ranking(query, self.of(pid))
+            ranks = self.ranking(query, self.of(pid), suggested=suggested)
             ranks.sort(key=lambda v: (v["id"] in used, v["id"] not in focus))
             rows = ranks[: SHORT[layer]]
             out.append(

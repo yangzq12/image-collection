@@ -12,8 +12,6 @@ import {
   api,
   refresh,
   state,
-  read,
-  persist,
   toast,
   empty,
   options,
@@ -22,7 +20,9 @@ import {
   unique,
 } from './ui.js'
 import { renamePage } from './navigation.js'
-import { sameBrief, payment, preference, showResults } from './writing.js'
+import { active, sameBrief, confirmCreation, preference } from './writing.js'
+import { materialFields, bindMaterials } from './materials.js'
+import { paintForm, artThumb, phases } from './artwork.js'
 import { methodField } from './methods.js'
 import { pickImages, combine, limits } from './picker.js'
 import {
@@ -56,7 +56,6 @@ import { labels, stamp, plansView, leavePlans, listAction, archive, choosePlan }
 migrateDraft()
 let record = null,
   draft = null,
-  activeRun = null,
   revision = 0
 let pollTimer, recomputeTimer
 let preview = null,
@@ -69,7 +68,6 @@ let dirty = false,
   slot = null,
   edit = null,
   safe = true
-const active = (job) => ['running', 'queued', 'stopping'].includes(job?.state)
 function saveState() {
   const status = $('#save-state')
   if (!status) return
@@ -310,7 +308,7 @@ function positionSidebar() {
 window.addEventListener('resize', positionSidebar)
 function editor() {
   const locked = !!record?.archived
-  main.innerHTML = `<div class="plan-wrap"><div class="plan-toolbar">
+  main.innerHTML = `<div class="plan-wrap"><h1 class="sr-only">${locked ? '已归档方案' : record ? '编辑方案' : '手动编写方案'}</h1><div class="plan-toolbar">
       <a class="subtle" href="#plans">${icon('back', 17)} 创作空间</a>
       <span id="save-state" role="status"></span>
       ${
@@ -331,13 +329,14 @@ function editor() {
             )}</select></label>
           </div>
           <div class="brief-box"><label>设计需求
-            <textarea name="topic" required maxlength="800" rows="3" placeholder="想做什么图，给谁看，希望他们记住什么？">${e(draft.topic)}</textarea>
+            <textarea name="topic" required maxlength="800" rows="3" placeholder="例如，给这款咖啡做张海报">${e(draft.topic)}</textarea>
           </label>
+          ${materialFields(draft)}
           ${
             locked
               ? ''
-              : `<div class="brief-foot"><small>仅填需求即可保存</small>
-            <button type="button" class="btn light" data-act="generate">${icon('spark')} AI 写方案 · 付费</button></div>`
+              : `<div class="brief-foot"><small>素材不会加入图库</small>
+            <button type="button" class="btn accent" data-act="generate">${icon('spark')} 生成图片思路</button></div>`
           }
           </div>
           <div id="progress"></div><div id="mobile-references"></div>
@@ -348,6 +347,8 @@ function editor() {
             <label>构图与表现<textarea name="design" maxlength="1800" rows="3" placeholder="视角、位置、色彩、字形与阅读顺序">${e(draft.design)}</textarea></label>
             <label>制作前核对<textarea name="confirm" maxlength="800" rows="2" placeholder="需要确认的产品数据、场地或素材">${e(draft.confirm)}</textarea></label>
           </details>
+          ${locked ? '' : `<button type="button" class="btn light from-manual" data-act="paint-draft">${icon('photo', 17)} 用当前画面生图</button>`}
+          <div id="saved-images"></div>
         </section>
         <aside id="sidebar"></aside>
       </fieldset>
@@ -360,6 +361,10 @@ function editor() {
   positionSidebar()
   saveState()
   const form = $('#editor')
+  bindMaterials(form, draft, (products) => {
+    draft.products = products
+    markDirty()
+  })
   form.addEventListener('methodchange', (ev) => {
     draft.methods = ev.detail
     markDirty()
@@ -390,7 +395,6 @@ export function leaveWorkspace() {
   recommendations = []
   suggestions = []
   autoSearch?.abort()
-  activeRun = null
   preview = null
   picked = null
   pendingWrite = false
@@ -451,6 +455,12 @@ export async function workspace(view, id) {
   }
 }
 function validateDraft() {
+  if ($('#editor')?.dataset.attaching) throw new Error('请等素材处理完成')
+  if (!draft?.topic.trim() && (draft?.products.length || draft?.intro.trim())) {
+    draft.topic = draft.products.length ? '请为素材中的主体设计一张海报' : '请根据提供的介绍设计一张海报'
+    $('#editor [name=topic]').value = draft.topic
+    markDirty()
+  }
   if (!draft?.topic.trim()) {
     if (panel.open) close()
     $('#editor [name=topic]')?.focus()
@@ -578,128 +588,101 @@ function renderProgress() {
   clearTimeout(pollTimer)
   const el = $('#progress')
   if (!el) return
-  const runs = record?.runs || []
+  const runs = record?.runs || [],
+    art = record?.art || []
+  const images = $('#saved-images')
   el.hidden = !runs.length
-  if (!runs.length) return
   el.innerHTML = runs
     .map((job) => {
-      const use = record.adoption?.token === job.token
-      const clickable = job.state === 'done'
+      const used = record.adoption?.token === job.token
       const outdated = !sameBrief(record, job)
+      const info = active(job) ? job.phase : job.state === 'done' ? job.count + ' 稿' : ''
       return `<div class="run" data-token="${job.token}">
-       <div><b>${e(labels[job.state] || job.state)}${active(job) ? ' · ' + e(job.phase) : clickable ? ' · ' + job.count + ' 稿' : ''}</b>
-         <small>${use ? '已采用 · ' : ''}${outdated ? '旧需求 · ' : ''}${stamp(job.created * 1000)}</small>
-         ${job.error ? `<small class="error">${e(job.error)}</small>` : ''}</div>
-       ${
-         clickable
-           ? `<button type="button" class="text-link" data-act="read-run" data-key="${job.token}">查看方案 ${icon('right', 15)}</button>`
-           : active(job)
-             ? `<button class="subtle" type="button" data-act="stop" data-key="${job.token}" ${job.state === 'stopping' ? 'disabled' : ''}>停止写作</button>`
-             : outdated
-               ? '<small>原任务已停</small>'
-               : `<button class="text-link" type="button" data-act="retry" data-key="${job.token}">继续写作</button>`
-       }
+       <div><b>${e(labels[job.state] || job.state)}${info ? ' · ' + e(info) : ''}</b>
+       <small>${used ? '已采用 · ' : ''}${outdated ? '旧需求 · ' : ''}${stamp(job.created * 1000)}</small>
+       ${job.error ? `<small class="error">${e(job.error)}</small>` : ''}</div>
+       <button type="button" class="text-link" data-act="read-run" data-key="${job.token}">${active(job) ? '查看进度' : '查看过程'} ${icon('right', 15)}</button>
      </div>`
     })
     .join('')
-  const job = runs.find(active)
-  if (job) {
+  images.hidden = !art.length
+  images.innerHTML = art.length
+    ? `<h3>方案图片</h3><div class="saved-art">${art
+        .map(
+          (a) =>
+            `<button type="button" data-act="open-art" data-key="${a.token}">${a.ready ? artThumb(a) : icon('photo', 22)}
+       <span>${a.ready ? (a.number ? '方向 ' + a.number : '手稿') : e(phases[a.phase])}</span></button>`,
+        )
+        .join('')}</div>`
+    : ''
+  const generate = $('[data-act=generate]', main)
+  if (generate) generate.disabled = runs.some(active)
+  const paint = $('[data-act=paint-draft]', main)
+  if (paint) paint.disabled = art.some(active)
+  if (runs.some(active) || art.some(active)) {
     const key = record.id
     const update = async () => {
-      if (!record || record.id !== key) return
+      if (record?.id !== key) return
       try {
         const saved = await api('plan/' + key)
         if (record?.id !== key) return
         record.runs = saved.runs
+        record.art = saved.art
         renderProgress()
-        if (!saved.runs.some(active)) toast('写作任务已结束，请在方案中查看')
       } catch {
         pollTimer = setTimeout(update, 4500)
       }
     }
-    pollTimer = setTimeout(update, 2200)
+    pollTimer = setTimeout(update, 2400)
   }
 }
-async function confirmPaid(token) {
+async function confirmRun() {
   validateDraft()
   const page = revision
   await refresh()
   if (page !== revision || panel.open) return
   if (record?.runs?.some(active)) throw new Error('这份方案正在写作，请先查看进度')
-  if (
-    token &&
-    !sameBrief(
-      draft,
-      record?.runs.find((job) => job.token === token),
-    )
-  )
-    throw new Error('需求、方法或画幅已变化，不能继续原任务')
   const inactive = draft.methods.find((k) => state.named.get(k)?.status !== '在用')
   if (inactive) {
     refreshSidebar()
     $('.chosen-method')?.focus()
     throw new Error('请先移除已暂停的方法「' + (state.named.get(inactive)?.name || inactive) + '」')
   }
-  payment(draft, token)
+  confirmCreation(draft)
 }
-async function sendPaid(form) {
+async function sendRun(form) {
   const page = revision
   const data = new FormData(form)
   const p = dirty || !record ? await saveDraft() : record
   if (!p || !form.isConnected || !panel.open || page !== revision) return
-  const retry = data.get('token')
   if (!form.dataset.token) form.dataset.token = unique()
-  const task = await api(retry ? 'job' : 'generate', {
+  const task = await api('generate', {
     ...entry(p),
-    paid: true,
-    token: retry || form.dataset.token,
-    ...(retry
-      ? { action: 'retry' }
-      : { n: Number(data.get('n')), profile: preference(form), previous: p.runs[0]?.token }),
+    confirmed: true,
+    token: form.dataset.token,
+    n: Number(data.get('n')),
+    draw: data.has('draw'),
+    profile: preference(form),
+    previous: p.runs[0]?.token,
   })
   if (record?.id !== p.id || page !== revision) return
-  const existing = record.runs.find((r) => r.token === task.token)
-  if (existing) Object.assign(existing, { phase: task.stage, state: task.state, error: task.error })
-  else record.runs.unshift({ ...task, phase: task.stage })
-  renderProgress()
   if (form.isConnected) close()
-  toast('写作已开始，可离开后在创作空间查看')
+  location.hash = 'journey/' + p.id + '/' + task.token
 }
-async function adopt(number) {
-  const p = record,
-    page = revision,
-    token = activeRun.token
-  if (dirty || !p || (number && !sameBrief(draft, activeRun))) throw new Error('内容已变化，请先保存再查看交稿')
-  const result = await api('adopt', { ...entry(p), token, number })
-  const pref = read('choices', {})
-  if (result.choice.preference) pref[token] = result.choice.preference
-  else delete pref[token]
-  persist('choices', pref)
-  if (record?.id !== p.id || page !== revision || dirty) return
-  record = result.project
-  draft = { ...record }
-  dirty = false
-  forgetDraft(slot, edit)
-  edit = null
-  close()
-  editor()
-  toast(number ? '已保存采用的方案' : '已撤销采用，保留编辑内容')
-}
-async function readRun(key) {
-  if (dirty) throw new Error('请先保存编辑内容，再查看交稿')
-  const page = revision,
-    current = record
-  const job = await api('job', { id: record.id, token: key, action: 'status' })
-  if (page !== revision || current !== record || dirty || panel.open) return
-  activeRun = job
-  showResults(draft, job)
+function showRun(navigate, token, art = null) {
+  if (dirty) throw new Error('请先保存编辑内容，再查看创作过程')
+  if (!record) return
+  return navigate(
+    'journey/' + record.id + '/' + token,
+    art ? { image: art.token, selected: art.number } : undefined,
+  )
 }
 export async function planSubmit(form) {
-  if (form.id === 'paid-form') return sendPaid(form)
+  if (form.id === 'generate-form') return sendRun(form)
   if (form.id === 'editor' && (await saveDraft())) toast('已保存')
 }
 
-export async function planAction(btn) {
+export async function planAction(btn, navigate) {
   const { act, key } = btn.dataset
   switch (act) {
     case 'first-plan':
@@ -802,36 +785,22 @@ export async function planAction(btn) {
       }
       break
     case 'generate':
-      return confirmPaid()
-    case 'retry':
-      return confirmPaid(key)
-    case 'stop': {
-      const page = revision
-      const r = await api('job', { id: record.id, token: key, action: 'stop' })
-      if (page !== revision || !record) return
-      const j = record.runs.find((v) => v.token === key)
-      if (j) {
-        j.state = r.state
-        renderProgress()
-      }
-      break
-    }
+      return confirmRun()
     case 'read-run':
-      return readRun(key)
-    case 'copy-idea':
-      return copy(activeRun.result.ideas.find((idea) => idea['编号'].endsWith('-' + key))['制作说明'], btn)
-    case 'adopt':
-      if (key !== '0' && [draft.picture, draft.line, draft.design, draft.confirm].some(Boolean)) {
-        show(`<div class="dialog-bar"><h2 id="panel-name">使用这一稿？</h2>${panelClose}</div>
-          <div class="form-pad"><p class="prose">当前主画面、文案、设计和核对项将被替换并保存。请先导出需要保留的文字。</p>
-            <div class="dialog-foot"><button class="btn plain" data-act="back-results">返回</button><button class="btn accent" data-act="confirm-adopt" data-key="${e(key)}">确认采用</button></div></div>`)
-        return
+      return showRun(navigate, key)
+    case 'open-art': {
+      const art = record.art.find((a) => a.token === key)
+      return showRun(navigate, art.source || 'manual', art)
+    }
+    case 'paint-draft': {
+      if (!draft.picture.trim()) {
+        $('#editor [name=picture]').focus()
+        throw new Error('请先填写主画面，或选择生成图片思路')
       }
-      return adopt(Number(key))
-    case 'confirm-adopt':
-      return adopt(Number(key))
-    case 'back-results':
-      return showResults(draft, activeRun)
+      const p = await saveDraft()
+      if (p && record?.id === p.id && !dirty) paintForm(p)
+      return
+    }
     default:
       return listAction(btn.dataset)
   }

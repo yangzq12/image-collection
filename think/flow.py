@@ -14,18 +14,7 @@ from revision import RATIOS
 from storage import pack
 
 RULES = Path(__file__).parent / "rules"
-STAGES = ("审题", "创意", "信息", "盲读", "核对", "修改", "元素", "表现", "优选", "完成")
-LIMITS = {
-    "审题": 1600,
-    "创意": 3900,
-    "信息": 1800,
-    "盲读": 550,
-    "核对": 1550,
-    "修改": 3900,
-    "元素": 1400,
-    "表现": 1400,
-    "优选": 1600,
-}
+STAGES = ("资料", "审题", "创意", "信息", "盲读", "核对", "修改", "元素", "表现", "优选", "完成")
 NUM = {"type": "integer", "enum": [1, 2, 3]}
 BLIND = (
     "你是第一次见到这张图的普通读者。只按给出的画面和图上文字回答。"
@@ -155,10 +144,22 @@ def normalize_item(row):
     return {**row, "item": raw}
 
 
+def evidence(s):
+    """以文字原件为准。照片中的数字、看图推测与库里的案例不能为产品声明背书。"""
+    return "\n".join([s["topic"], s.get("materials", {}).get("intro", "")]).strip()
+
+
 def brief(s):
     topic = "题目　" + s["topic"]
     if s.get("ratio"):
         topic += "\n成图画幅　" + s["ratio"] + "（宽比高，仅用于构图，不印在画面上）"
+    if intake := s.get("intake"):
+        topic += "\n用户给出的资料　" + (" / ".join(intake["facts"]) or "无附加信息")
+        if intake["visible"]:
+            topic += "\n从素材图辨认的外观（以原图为准）　" + " / ".join(intake["visible"])
+        if intake["unknown"]:
+            topic += "\n未知，不得自行编造　" + " / ".join(intake["unknown"])
+        # 整理岗给用户的建议不传给后续创意岗，以免不同方向都锚定在同一张画面上。
     return topic
 
 
@@ -331,7 +332,9 @@ class Flow:
             out.append(task(tid, stage, rules, "\n".join(parts), schema))
         return out
 
-    def open(self, topic, n=3, key=None, *, kind="step", profile=None, focus=(), ratio=""):
+    def open(
+        self, topic, n=3, key=None, *, kind="step", profile=None, focus=(), ratio="", materials=None
+    ):
         topic = validate(topic, n, key)
         if ratio not in RATIOS:
             raise ValueError("请选择有效的画幅")
@@ -368,6 +371,8 @@ class Flow:
                 order=[],
                 assignment=[],
             )
+            if materials is not None:
+                s.update(stage="资料", materials=materials)
             self.store.save(s)
             return self.output(s)
 
@@ -436,11 +441,13 @@ class Flow:
             return ["主角、受众、用途、要点和难处不可留空，未知可写未说明"]
         if not all(f["why"].strip() for f in r["fit"]) or not all(v.strip() for v in r["facts"]):
             return ["请写清对口依据，去掉空白事实"]
-        extra = added_claims(s["topic"], r["message"], *r["facts"])
+        extra = added_claims(evidence(s), r["message"], *r["facts"])
         if extra:
             return ["审题增加了未给出的数字或承诺　" + "、".join(extra)]
         s["read"] = r
-        paths, s["assignment"] = self.net.choices(r, s["n"], s["key"], s["profile"], s["focus"])
+        paths, s["assignment"] = self.net.choices(
+            r, s["n"], s["key"], s["profile"], s["focus"], s.get("suggested", ())
+        )
         s["paths"] = [{"no": n, **p} for n, p in enumerate(paths, 1)]
         s["previous"] = [p["picture"] for p in self.net.past(s["key"]) if p.get("picture")][-9:]
         s["stage"] = "创意" if paths else "完成"
@@ -464,6 +471,7 @@ class Flow:
                     s["key"],
                     "X",
                     s["focus"],
+                    s.get("suggested", ()),
                 )
                 p["why"] = ["只需说清已有信息，跳过创意写作。", p["focus"]]
             s["stage"] = "信息"
@@ -499,7 +507,7 @@ class Flow:
                 too_close(i["picture"], old.get("picture", "")) for old in past
             ):
                 errors.append(f"{name}　与同题画面过于相似，请更换核心动作或画面关系")
-            if extra := added_claims(s["topic"], i["truth"], i["picture"], i["line"]):
+            if extra := added_claims(evidence(s), i["truth"], i["picture"], i["line"]):
                 errors.append(f"{name}　题目没给出这些数字或承诺　" + "、".join(extra))
             pictures.append(i["picture"])
             pairs.add(pair)
@@ -543,7 +551,7 @@ class Flow:
                     errors.append(f"{tag}　请写完整原因 why 和适用判断 basis")
                 if x["item"] and x["item"] not in a["items"]:
                     errors.append(f"{tag}　知识编号必须来自该岗位的候选")
-                if layer == "元素" and (extra := added_claims(s["topic"], x["design"])):
+                if layer == "元素" and (extra := added_claims(evidence(s), x["design"])):
                     errors.append(f"{tag}　题目没给出这些数字或承诺　" + "、".join(extra))
                 a["slot"] = {k: x[k] for k in ("item", "basis", "design", "why")}
         if errors:
@@ -561,7 +569,9 @@ class Flow:
             needs = {v["post"]: v["why"] for v in i["needs"]}
             up = [p["post"]] + [a["post"] for a in p.get("元素", [])]
             query = " ".join([i["picture"], i["truth"], s["read"]["message"]])
-            p[layer] = self.net.lower(layer, up, needs, query, s["key"], p["post"], s["focus"])
+            p[layer] = self.net.lower(
+                layer, up, needs, query, s["key"], p["post"], s["focus"], s.get("suggested", ())
+            )
             taken.extend(a["post"] for a in p[layer])
         if taken:
             s["stage"] = layer
@@ -883,7 +893,7 @@ class Flow:
                 row = answers["I-" + str(p["no"])]
                 if not row["picture"].strip():
                     return [f"I-{p['no']}　信息设计需要完整的可见画面"]
-                if extra := added_claims(s["topic"], row["picture"], row["line"]):
+                if extra := added_claims(evidence(s), row["picture"], row["line"]):
                     return [f"I-{p['no']}　题目未给出　" + "、".join(extra)]
                 if any(too_close(row["picture"], old) for old in pictures):
                     return [f"I-{p['no']}　请改变信息查找方式，避免重复同一画面"]
@@ -1026,8 +1036,14 @@ def corrections(tasks, answers, errors):
     """同阶段只重问有问题的任务。不能归属的跨任务错误只给通用提示。"""
     mapping = {t["id"]: [] for t in tasks}
     paths = {}
-    for key in mapping:
-        if key in ("idea", "product"):
+    slot_ids = {}
+    for t in tasks:
+        key = t["id"]
+        if t.get("path") and t["stage"] == "创意":
+            paths[str(t["path"])] = key
+        elif t.get("post") and t["stage"] in ("元素", "表现"):
+            slot_ids[(key.rsplit("-", 1)[0], t["post"])] = key
+        elif key in ("idea", "product"):
             packet = answers.get(key)
             if isinstance(packet, dict) and isinstance(packet.get("ideas"), list):
                 for row in packet["ideas"]:
@@ -1039,6 +1055,8 @@ def corrections(tasks, answers, errors):
         key = error.split(maxsplit=1)[0] if error.strip() else ""
         if path := re.match(r"^路径 ([123])\s", error):
             key = paths.get(path[1], "")
+        if key not in mapping and len(error.split()) > 1:
+            key = slot_ids.get((key, error.split()[1]), key)
         if key in mapping:
             mapping[key].append(error)
         elif len(mapping) == 1:
@@ -1064,8 +1082,8 @@ def corrections(tasks, answers, errors):
 
 
 def complete(flow, value, do):
-    """阶段最多十次转换。格式修正只重交原阶段一次，盲读不附其他稿件或题目。"""
-    for _ in range(12):
+    """包含读资料、初审和最多一轮修改。格式修正只重交原阶段一次，盲读不附其他稿件或题目。"""
+    for _ in range(14):
         if value["done"]:
             return value
         tasks = value["tasks"]

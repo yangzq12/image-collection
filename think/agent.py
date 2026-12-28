@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from catalog import Catalog
-from llm import ProviderError
+from codex_client import ProviderError
 from mcp.server import MCPServer
 from net import DATA
 from pydantic import StrictBool
@@ -72,15 +72,15 @@ def agent(studio):
     async def think(
         topic: str,
         n: int = 3,
-        paid: StrictBool = False,
+        codex: StrictBool = False,
         methods: list[str] | None = None,
         steady: int = 0,
         fresh: int = 0,
         token: str = "",
         ratio: str = "",
     ) -> str:
-        """在同一套流程中按需求写 1–3 稿。默认免费返回当前步骤，后续使用 think_step。
-        只有用户明确确认 paid=true 才能通过 97API gpt-6.1-sol 付费自动写作。只发送文字。
+        """在同一套流程中按需求写 1–3 稿。默认返回当前步骤，后续使用 think_step。
+        仅在用户同意后传 codex=true，以服务器已登录的 ChatGPT 运行独立岗位，使用其额度。此工具只发文字。
         ratio 为宽高比，可留空，也可填 1:1、3:4、16:9 等站点画幅。
         methods 最多指定三种优先方法。可提供两类采纳次数。token 为 32 位小写十六进制幂等编号。"""
         try:
@@ -90,7 +90,7 @@ def agent(studio):
                 "ratio": ratio,
             }
             token = identifier(token) if token else secrets.token_hex(16)
-            if not paid:
+            if not codex:
                 return pack(rt.guide(topic, n, token, **opts))
             job = await asyncio.to_thread(rt.start, topic, n, token, wait=True, **opts)
             return pack(job["result"] if job["state"] == "done" else job)

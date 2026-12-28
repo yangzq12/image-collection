@@ -2,7 +2,7 @@
 import { encode, unique } from './ui.js'
 
 history.scrollRestoration = 'manual'
-const path = () => location.hash.slice(1) || 'home'
+const path = () => location.hash.slice(1) || 'create'
 const detail = /^(photo|method)\/([A-Za-z0-9-]+(?:\/[a-f0-9]{8,64})?)$/
 const fresh = (base, browse) => ({ base, page: unique(), current: base, trail: [], browse, top: 0 })
 const valid = () => history.state?.page && history.state.current === path()

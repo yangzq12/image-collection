@@ -123,10 +123,10 @@ def _dimensions(ratio, topic, values):
     return []
 
 
-def proof(topic, idea, ratio, previous_line):
+def proof(topic, idea, ratio, previous_line, *, intro=""):
     """校对编辑器当前内容。标题沿用上次已保存的文字作为比较基准。"""
     values = fields(idea)
     notes = _titles(previous_line, values) + _dimensions(ratio, topic, values)
-    draft = with_checks({"topic": topic, "ideas": [idea]})["preflight"]["drafts"][0]
+    draft = with_checks({"topic": topic, "ideas": [idea]}, intro=intro)["preflight"]["drafts"][0]
     prompt = rendering(topic, idea, ratio)
     return {"prompt": prompt, "notes": notes + draft["notes"]}

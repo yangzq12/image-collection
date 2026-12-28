@@ -12,12 +12,12 @@ module.exports = async function returning(browser, host) {
   const wait = (s) => first(s).waitFor()
   const act = (k) => click('[data-act="' + k + '"]:visible')
   try {
-    await p.goto(host)
+    await p.goto(host + '/#home')
     await wait('.photo-open')
     const old = await p.evaluate(async () => {
       const headers = { 'X-Image-Library': '1', 'Content-Type': 'application/json', 'X-Image-Browser': '1' }
       const info = await (await fetch('/api/info')).json()
-      if (info.paid !== false || location.port !== '13395') throw new Error('需隔离站点')
+      if (info.codex !== false || location.port !== '13395') throw new Error('需隔离站点')
       let first
       for (let j = 0; j < 26; j++) {
         const response = await fetch('/api/save', {

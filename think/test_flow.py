@@ -261,7 +261,7 @@ class FlowTest(unittest.TestCase):
         self.assertNotIn("topic", step)
         self.assertNotIn("内部委托", pack(step))
         self.assertNotIn("岗位", pack(step["tasks"]))
-        with patch("llm.ask", return_value={}) as ask:
+        with patch("codex_client.ask", return_value={}) as ask:
             provide(step["tasks"])
             self.assertEqual(ask.call_count, 3)
             for i, call in enumerate(ask.call_args_list):
