@@ -726,6 +726,8 @@ async function runAction(btn) {
     close()
     return
   }
+  if (act.startsWith('role-')) return (await import('./roles.js')).roleAction(btn)
+  if (act.startsWith('wire-')) return (await import('./exchange.js')).wireAction(btn)
   if (act.startsWith('start-')) return startAction(btn)
   if (act.startsWith('journey-')) return journey?.action(btn, navigate)
   if (act === 'copy-link') return copy(location.origin + location.pathname + '#' + key, btn)
@@ -977,6 +979,7 @@ let activePage,
   routing = 0
 const titles = {
   create: '开始创作',
+  roles: '岗位总览',
   example: '创作示例',
   journey: '创作过程',
   home: '灵感图库',
@@ -1022,6 +1025,10 @@ async function route(firstPage) {
     })
     if (view === 'create') {
       await startPage(firstPage)
+    } else if (view === 'roles') {
+      const team = await import('./roles.js')
+      if (seq !== routing) return
+      await team.rosterPage()
     } else if (view === 'journey' || view === 'example') {
       main.innerHTML = '<div class="loading">正在打开创作过程…</div>'
       try {

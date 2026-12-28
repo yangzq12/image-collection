@@ -49,7 +49,7 @@ function preview(book = false) {
         <path d="M86 180C85 240 140 264 199 255C245 248 214 191 266 184" stroke="#6679de" stroke-width="1.7" stroke-dasharray="5 4"/>
         <path d="m251 178 14 6-11 11" stroke="#6679de" stroke-width="1.9"/>
       </svg>
-      <div class="case-pill">${icon('spark', 15)}<span>${book ? '用旧书拼箭头' : '从瓶盖找创意'}</span></div>
+      <div class="case-pill">${icon('spark', 15)}<span>${book ? '让旧书选读者' : '把瓶标变成店门'}</span></div>
       <div class="case-print"><img src="/api/example/${book ? 'book' : 'poster'}.webp" alt=""></div>
     </div>
     <div class="case-foot"><span><b>${title}</b><small>看每个岗位怎样接力完成</small></span>

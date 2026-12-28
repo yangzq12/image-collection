@@ -108,11 +108,19 @@ export function inspectArtwork(target, sources, download) {
       v.el.setAttribute('aria-label', choice.label + '，可用方向键移动放大的图片')
       display(v, choice)
     }
+  let resizeFrame
+  function detach() {
+    cancelAnimationFrame(resizeFrame)
+    resize.disconnect()
+  }
   const resize = new ResizeObserver(() => {
-    if (!root.isConnected) return resize.disconnect()
-    for (const v of states) layout(v)
+    if (!root.isConnected) return detach()
+    cancelAnimationFrame(resizeFrame)
+    resizeFrame = requestAnimationFrame(() => {
+      if (root.isConnected) for (const v of states) layout(v)
+    })
   })
-  panel.addEventListener('close', () => resize.disconnect(), { once: true })
+  panel.addEventListener('close', detach, { once: true })
 
   function keys(ev) {
     if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.target.tagName === 'SELECT') return

@@ -17,6 +17,7 @@ export const unique = () =>
   [...crypto.getRandomValues(new Uint8Array(16))].map((c) => c.toString(16).padStart(2, '0')).join('')
 
 const paths = {
+  team: 'M12 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM5 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 9v3m0 0H5v3m7-3h7v3',
   search: 'M21 21l-5-5 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0',
   down: 'M6 9l6 6 6-6',
   right: 'M9 6l6 6-6 6',
@@ -162,6 +163,7 @@ export async function api(path, payload, signal) {
     if (err.name === 'AbortError') throw err
     throw new Error('连接中断，请稍后重试')
   }
+  if (response.ok && response.headers.get('content-type')?.startsWith('application/zip')) return response.blob()
   const result = await response.json().catch(() => null)
   if (!response.ok || !result) {
     const error = new Error(result?.error || '请求未完成，请刷新重试')

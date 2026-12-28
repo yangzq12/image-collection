@@ -1,4 +1,4 @@
-// 只画本次派工的连接。展示岗位对用户的交付与依据，输入提示和模型内部事件不上屏。
+// 只画本次派工的连接。节点先给出交付摘要，完整输入与输出按记录从服务器读取。
 import { $, $$, icon, state, escape as e, media, cut, api } from './ui.js'
 import { productUrl } from './materials.js'
 
@@ -250,6 +250,12 @@ function build(model) {
     status: net.order.length ? 'done' : finished ? 'idle' : call('优选')?.state,
     call: call('优选'),
   })
+  const compose = call('统稿', selected) || call('统稿')
+  if (compose || !finished)
+    add(5, 'compose', '制图统稿', delivered, {
+      status: compose?.state || 'pending',
+      call: compose,
+    })
   // 成图属于具体方向。切换到另一稿时仍显示真正生成过的方向，不给未出图的稿件标记进行中。
   const pictures = model.record.art.filter((a) => a.source === job.token)
   const work = art || pictures[0]
@@ -269,8 +275,9 @@ function build(model) {
   }
   link('intake', 'sources', model.selected)
   link('sources', 'read', model.selected)
+  if (compose) link('rank', 'compose', selected)
   if (work) {
-    link('rank', 'paint', work.number)
+    link(compose ? 'compose' : 'rank', 'paint', work.number)
     if (work.ready) link('paint', 'proof', work.number)
   }
   for (const a of assigned) {
@@ -385,6 +392,16 @@ function detail(model, data, node, supplement) {
       ? word('专业处理', rank.craft) + word('吸引力', rank.interest) + word('与常见做法的差别', rank.difference)
       : word('这一步', '隐藏岗位和方法名称，只看每稿的画面决定，比较完成度、吸引力和区别。')
   }
+  if (node.id === 'compose') {
+    const sheet = job.result?.ideas.find((v) => v['编号'].endsWith('-' + no))?.['制图']
+    if (!sheet) return word('这一步', '把入选的画面、文字和素材整理成可以直接交给生图模型的输入。')
+    return (
+      word('画幅与媒介', sheet.sections.find((v) => v.key === 'medium')?.text) +
+      word('主体与标记', sheet.sections.find((v) => v.key === 'subject')?.text) +
+      list('参考图与用途', sheet.references) +
+      `<button class="text-link" type="button" data-act="journey-input" data-key="base">查看本稿生图输入 ${icon('next', 15)}</button>`
+    )
+  }
   if (node.id === 'paint')
     return (
       word(
@@ -482,6 +499,29 @@ function walkthrough(model, data, node) {
   </div>`
 }
 
+function roleAccess(item, route, model) {
+  const roles =
+    item.col === 2
+      ? [
+          ['blind', '独立读者'],
+          ['gate', '事实核对'],
+        ].concat(
+          model.job.network.calls.some((c) => c.path === route && c.stage === '修改')
+            ? [[model.job.read?.plain ? 'E5' : 'fix', '修改']]
+            : [],
+        )
+      : [[item.id, '']]
+  return `<div class="node-records">${roles
+    .map(
+      ([id, name]) => `<div>
+      ${name ? `<b>${e(name)}</b>` : ''}
+      ${item.status === 'idle' || item.status === 'pending' ? '' : `<button type="button" data-act="journey-log" data-key="${id}" data-route="${route || 0}">${icon('plan', 15)}输入输出</button>`}
+      <button type="button" data-act="journey-design" data-key="${id}">岗位设计</button>
+      </div>`,
+    )
+    .join('')}</div>`
+}
+
 export function network(model, supplement = '') {
   const data = build(model)
   const selected =
@@ -493,7 +533,6 @@ export function network(model, supplement = '') {
       .filter((t) => t.routes.length && post(t.id))
       .map((t) => t.id),
   ).size
-  const count = state.info.posts.length
   const renderColumn = (i) => {
     const column = data.columns[i]
     let shown = column
@@ -530,10 +569,11 @@ export function network(model, supplement = '') {
     data.paths.get(route)?.idea
   const tour = finished && data.byId.get('intake')?.status === 'done'
   return `<section class="process" aria-labelledby="process-title">
-    <div class="process-head"><div><h2 id="process-title">创作过程</h2><p>${data.plain ? '这题只需讲清信息，直接从图形标注开始。' : (used ? '已分配 ' + used + ' 个设计岗位。' : '') + '点选岗位看交付和依据。'}</p></div>
+    <div class="process-head"><div><h2 id="process-title">创作过程</h2><p>${data.plain ? '这题只需讲清信息，直接从图形标注开始。' : (used ? '已分配 ' + used + ' 个设计岗位。' : '') + '点选岗位查看交付。'} <button type="button" class="text-link expand-unused" aria-pressed="${detailed}" data-act="journey-all">${detailed ? '收起未分配岗位' : '显示未分配岗位'}</button></p></div>
       <div class="process-tools">
       ${tour ? `<button type="button" class="net-switch from-start" data-act="journey-step" data-key="intake">从头看 ${icon('next', 15)}</button>` : ''}
-      <button type="button" class="net-switch" aria-pressed="${detailed}" data-act="journey-all">${icon('grid', 15)}${detailed ? '只看已分配' : '全部 ' + count + ' 岗'}</button>
+      <button type="button" class="net-switch" data-act="journey-team">${icon('team', 15)}岗位总览</button>
+      <button type="button" class="net-switch" data-act="journey-logs">${icon('clock', 15)}本次记录</button>
       </div>
     </div>
     <div class="diagram" aria-label="从整理资料到交付的岗位协作图">
@@ -545,18 +585,20 @@ export function network(model, supplement = '') {
         ${route && selected.routes.length && [1, 2, 3, 4, 5].includes(selected.col) ? `<span>方向 ${route}</span>` : ''}
         <span>${e(labels[selected.status] || '等待中')}${elapsed ? ' · ' + elapsed + ' 秒' : ''}</span>
         ${model.focus && model.job.state === 'running' ? '<button type="button" class="text-link" data-act="journey-follow">跟随进度</button>' : ''}
+        ${!peek ? roleAccess(selected, route, model) : ''}
       </div>
       ${
         peek
-          ? `<p>${e(peek.truth)}</p>${data.plain ? method(data.paths.get(route)?.['元素']?.[0]?.slot?.item) : peek.item ? method(peek.item) : ''}<button type="button" class="text-link" data-act="journey-node" data-key="${e(selected.id)}">看交付依据 ${icon('down', 15)}</button>`
+          ? `<p>${e(peek.truth)}</p>${data.plain ? method(data.paths.get(route)?.['元素']?.[0]?.slot?.item) : peek.item ? method(peek.item) : ''}<button type="button" class="text-link" data-act="journey-node" data-key="${e(selected.id)}">看交付依据 ${icon('down', 15)}</button>${roleAccess(selected, route, model)}`
           : `<div class="node-copy">${explanation || (remaining ? '正在等待这一层的制作决定。' : '等待前一步完成。')}</div>${walkthrough(model, data, selected)}`
       }
     </div>
   </section>`
 }
 
-let observe
+let observe, frame
 export function disconnect() {
+  cancelAnimationFrame(frame)
   observe?.disconnect()
   observe = null
 }
@@ -617,7 +659,10 @@ export function connect(model) {
       .join('')
   }
   plot()
-  observe = new ResizeObserver(plot)
+  observe = new ResizeObserver(() => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(plot)
+  })
   observe.observe(diagram)
   for (const node of $$('.net-posts', diagram)) observe.observe(node)
 }

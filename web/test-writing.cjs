@@ -482,7 +482,7 @@ async function main() {
     await click('.start-go')
     await open('.result-sheet')
     const paths = () => p.locator('.diagram [data-node]').evaluateAll((n) => n.map((b) => b.dataset.node))
-    assert.deepEqual(await paths(), ['intake', 'sources', 'read', 'E5', 'blind-1', 'P1', 'rank'])
+    assert.deepEqual(await paths(), ['intake', 'sources', 'read', 'E5', 'blind-1', 'P1', 'rank', 'compose'])
     await act('journey-all')
     assert.equal(
       await p.locator('.net-column:is([data-layer="1"],[data-layer="3"],[data-layer="4"]) .net-post').count(),

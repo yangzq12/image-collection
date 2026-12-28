@@ -22,3 +22,7 @@ journey.js
 journey.css
 proposal.js
 proposal.css
+exchange.js
+roles.js
+records.css
+handoff.js

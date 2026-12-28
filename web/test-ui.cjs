@@ -477,6 +477,7 @@ async function run() {
     }
     assert.deepEqual(errors, [])
     await require('./test-journey.cjs')(browser, host, { uploads: full })
+    await require('./test-records.cjs')(browser, host)
     assert.deepEqual(generated, [])
     console.log('图、方法、收藏、创作、导出及刷新恢复通过', full ? '预发布写入通过' : '仅浏览，不写入服务端')
   } catch (err) {

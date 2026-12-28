@@ -10,7 +10,6 @@ import {
   close,
   escape as e,
   api,
-  copy,
   icon,
   toast,
   cut,
@@ -24,6 +23,7 @@ import { originalPhotos, position, network, connect, disconnect } from './networ
 import { inspectPhoto, focusIntroduction } from './materials.js'
 import { enlarge, findArt, paintForm, phases, pictureFrame, proofCard, productionNotes } from './artwork.js'
 import { useExample } from './create.js'
+import { promptCard, previewInput, inputAction } from './handoff.js'
 import { previewProposal, typesetCopy, productionSlots } from './proposal.js'
 
 let current
@@ -92,6 +92,7 @@ function header(m) {
   const missing = j?.network.intake?.unknown?.length
   return `<div class="journey-toolbar">
     <a class="subtle" href="${demo ? '#create' : '#plans'}">${icon('back', 16)}${demo ? '开始创作' : '我的方案'}</a>
+    ${!j ? '<button type="button" class="text-link" data-act="journey-logs">本次记录</button>' : ''}
     ${views.length > 1 ? `<select aria-label="切换创作记录" id="run-history">${options(views, run)}</select>` : ''}
     <div class="journey-tools">
     ${demo && state.info.example && state.info.bookExample ? `<a class="switch-link text-link" href="#example${m.book ? '' : '/book'}">${m.book ? '产品照示例' : '一句话示例'}</a>` : ''}
@@ -284,11 +285,11 @@ function outcome(m) {
        <p class="main-idea">${e(c ? c['画面'] : hand.picture)}</p>
        ${rank ? `<div class="ranking"><b>${j.network.order.length > 1 && j.network.order[0].no === no ? '推荐理由' : '画面看点'}</b><p>${e(rank.interest)}</p></div>` : ''}
       </div>
+      ${promptCard(m)}
       <div class="make-actions">
        ${canPaint ? `<button type="button" class="btn accent" data-act="journey-paint">${icon('spark', 17)}${primary}</button>` : ''}
        ${j && can ? `<button type="button" class="btn plain" data-act="journey-adopt" data-key="${adopted ? 0 : no}">${icon(adopted ? 'back' : 'check', 16)}${adopted ? '撤销采用' : '采用并编辑'}</button>` : ''}
        <button type="button" class="subtle" data-act="journey-export">${icon('download', 16)}导出提案</button>
-       ${j ? `<button type="button" class="subtle" data-act="journey-copy">${icon('copy', 16)}复制说明</button>` : ''}
       </div>
       ${
         idea
@@ -354,6 +355,7 @@ function present(m) {
     ${j && active(j) ? '<p class="privacy-tip">离开页面后创作会继续。回到「我的方案」即可查看最新进度。</p>' : ''}
     <div id="network-warning" hidden role="status"></div>`
   for (const node of $$('details', main)) if (expanded.has(node.className)) node.open = true
+  previewInput(m)
   const history = $('#run-history')
   if (history)
     history.onchange = () => {
@@ -570,6 +572,16 @@ export async function action(btn, navigate) {
   if (!m) return
   const { act, key } = btn.dataset
   const { record: p, job: j, art } = m
+  if (['journey-team', 'journey-logs', 'journey-log', 'journey-design'].includes(act)) {
+    const { openTeam } = await import('./roles.js')
+    if (m !== current || !btn.isConnected) return
+    return openTeam(
+      m,
+      { 'journey-team': 'all', 'journey-logs': 'logs', 'journey-log': 'run', 'journey-design': 'design' }[act],
+      key,
+      Number(btn.dataset.route) || m.selected,
+    )
+  }
   if (act === 'journey-original') return inspectPhoto(key)
   if (act === 'journey-compare-ideas') return compareIdeas(m)
   if (act === 'journey-choose') {
@@ -606,7 +618,7 @@ export async function action(btn, navigate) {
   if (act === 'journey-use' && m.demo) return useExample(m.book, () => current === m)
   if (act === 'journey-enlarge' || act === 'journey-compare') return enlarge(m, act === 'journey-compare')
   if (act === 'journey-export') return previewProposal(m, selectedIdea(m))
-  if (act === 'journey-copy') return copy(selectedIdea(m)['制作说明'], btn)
+  if (['journey-copy', 'journey-zip', 'journey-input'].includes(act)) return inputAction(m, btn)
   if (
     [
       'journey-direction',

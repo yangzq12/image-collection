@@ -4,6 +4,8 @@ import { entry, content } from './drafts.js'
 import { active, noClient } from './writing.js'
 import { inspectArtwork } from './inspection.js'
 import { productUrl } from './materials.js'
+import { connectPreview, paintPreview } from './handoff.js'
+import { outputPhoto } from './exchange.js'
 
 export const phases = {
   queued: '等候生图',
@@ -16,10 +18,7 @@ export const phases = {
   stopping: '正在停止生图',
   failed: '未能完成生图',
 }
-export const picture = (id, full = false) =>
-  ['poster', 'revision', 'book'].includes(id)
-    ? '/api/example/' + id + (full ? '.png' : '.webp')
-    : '/api/art/' + encodeURIComponent(id) + (full ? '?full=1' : '')
+export const picture = outputPhoto
 const download = (art, cls = 'btn plain') =>
   `<a class="${cls}" download="设计稿.png" href="${['poster', 'revision', 'book'].includes(art.token) ? picture(art.token, true) : picture(art.token) + '?download=1'}">${icon('download', 16)}下载原图</a>`
 export const artThumb = (item) => `<img src="${picture(item.token)}" loading="lazy" alt="生成的设计图">`
@@ -134,7 +133,7 @@ export function productionNotes(notes = []) {
     .join('')
 }
 
-function specifications(remarks, notes, instructions, unknown = []) {
+function specifications(remarks, notes, unknown = []) {
   return `${
     remarks || notes?.length
       ? `<div class="before-paint">
@@ -144,12 +143,11 @@ function specifications(remarks, notes, instructions, unknown = []) {
       : ''
   }
     ${!remarks && unknown.length ? `<details class="paint-details"><summary>资料中尚未确认的内容 · ${unknown.length} 项 ${icon('down', 15)}</summary><ul>${unknown.map((v) => `<li>${e(v)}</li>`).join('')}</ul></details>` : ''}
-    ${instructions ? `<details class="paint-details print-preview"><summary>查看制图说明 ${icon('down', 15)}</summary><pre>${e(instructions)}</pre></details>` : ''}`
+   `
 }
 
 export function paintForm(record, { job, selected = 0, parent, note = '', done } = {}) {
-  if (!state.info.codex) throw new Error(noClient)
-  const count = record.products?.length || 0
+  const online = state.info.codex
   const data = {
     ...entry(record),
     source: job?.token || '',
@@ -168,11 +166,11 @@ export function paintForm(record, { job, selected = 0, parent, note = '', done }
     ? specifications(
         idea['发布前核对'],
         job.result.preflight?.drafts?.[index]?.notes,
-        idea['制作说明'],
         job.network.intake?.unknown,
       )
     : '正在整理制图说明…'
-  show(`<div class="dialog-bar"><h2 id="panel-name">${parent ? '在这张图上修改' : '生成图片'}</h2>${panelClose}</div>
+  show(
+    `<div class="dialog-bar"><h2 id="panel-name">${parent ? '在这张图上修改' : '生成图片'}</h2>${panelClose}</div>
     <form class="form-pad" id="paint-form">
       <div class="paint-source">${parent ? artThumb(parent) : ''}<div>
       <b>${selected ? '方向 ' + selected : '已保存的主画面'}${record.ratio ? ' · ' + e(record.ratio) : ''}</b>
@@ -182,56 +180,61 @@ export function paintForm(record, { job, selected = 0, parent, note = '', done }
       <label>${parent ? '你想调整什么？' : '补充制图要求（选填）'}
         <textarea rows="3" name="note" maxlength="600" ${parent ? 'required autofocus' : ''} placeholder="例如，保留瓶身和标签，标题再小一些。">${e(note)}</textarea>
       </label>
-      <p class="muted">将用 Codex 原生生图并校对，使用本站的 ChatGPT 额度。本次发送制图说明${count ? '、' + count + ' 张素材照片' : ''}${parent ? '和这一版成图' : ''}。图片保存在本方案中。</p>
+      ${paintPreview()}
+      <p class="muted">${online ? '确认后把上述提示词和所列附件交给 Codex 生图并校对，使用本站的 ChatGPT 额度。图片保存在本方案中。' : e(noClient) + ' 仍可复制提示词或下载完整输入包。'}</p>
       <p class="paint-error" role="alert" hidden></p>
       <div class="dialog-foot"><button type="button" class="btn plain" data-act="close">取消</button>
-        <button type="submit" class="btn accent" ${job ? '' : 'disabled'}>${icon('spark', 16)}${parent ? '生成修改版' : '确认生图'}</button>
+        <button type="submit" class="btn accent" disabled ${online ? '' : 'hidden'}>${icon('spark', 16)}${parent ? '生成修改版' : '确认生图'}</button>
       </div>
-    </form>`)
+    </form>`,
+    'paint-window',
+  )
   const form = $('#paint-form')
   const button = $('[type=submit]', form)
+  const previewer = connectPreview(form, data)
   if (!job) {
     const section = $('.preflight', form)
     api('preview', { ...content(record), ...entry(record) })
       .then((result) => {
         if (!form.isConnected) return
-        section.innerHTML = specifications(record.confirm, result.notes, result.instructions)
-        button.disabled = false
+        section.innerHTML = specifications(record.confirm, result.notes)
       })
       .catch((err) => {
         if (!form.isConnected) return
-        section.innerHTML = specifications(record.confirm, [], null)
+        section.innerHTML = specifications(record.confirm, [])
         const notice = document.createElement('p')
         notice.textContent = '暂时无法预览完整说明。' + err.message
         section.appendChild(notice)
-        button.disabled = false
       })
   }
   form.onsubmit = async (event) => {
     event.preventDefault()
     event.stopPropagation()
-    if (form.dataset.busy || button.disabled) return
+    if (!online || form.dataset.busy || button.disabled) return
     const input = form.elements.note.value.trim()
     if (parent && !input) {
       form.elements.note.focus()
       toast('请写下想调整的地方')
       return
     }
+    const send = previewer.current()
+    if (!send) return
     const error = $('.paint-error', form)
     form.dataset.busy = '1'
-    button.disabled = true
+    previewer.sync()
     try {
-      const info = await api('paint', { ...data, note: input })
+      const info = await api('paint', send)
       if (!form.isConnected || !panel.open) return
       close()
       if (done) done(info)
       else location.hash = 'journey/' + record.id + '/manual'
     } catch (err) {
+      if (err.status === 409) previewer.refresh()
       error.textContent = err.message
       error.hidden = false
     } finally {
       delete form.dataset.busy
-      button.disabled = false
+      previewer.sync()
     }
   }
 }
