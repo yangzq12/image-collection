@@ -20,10 +20,10 @@ __pycache__/
 *.tmp
 
 # Local source images, mirrors and generated media
-/datasets/
-/images/
-/library/
-/thumbs/
+/datasets
+/images
+/library
+/thumbs
 /web/study-assets/
 *.[jJ][pP][gG]
 *.[jJ][pP][eE][gG]
@@ -59,40 +59,19 @@ __pycache__/
 *.tar
 *.zip
 
-# Research working notes from the separate session remain local.
+# Private research notes and generated files
 /docs/think-research/
 
-# Only curated and reproducible text inputs belong in data/.
+# Keep only inputs used by the platform.
 /data/*
 !/data/observe/
 /data/observe/*
 !/data/observe/library.json
-!/data/observe/cards.json
-!/data/observe/now.json
-!/data/observe/needs-*.json
-!/data/observe/form/
-/data/observe/form/*
-!/data/observe/form/README.md
-!/data/observe/form/*-rules.json
-!/data/observe/judge/
-/data/observe/judge/*
-!/data/observe/judge/README.md
-
 !/data/think/
 /data/think/*
 !/data/think/posts.json
 !/data/think/items.json
+!/data/think/featured.json
 !/data/think/links.json
-!/data/think/seed/
-!/data/think/lookup/
-!/data/think/learn/
-!/data/think/research/
-!/data/think/exam/
-/data/think/exam/*
-!/data/think/exam/holdout.json
-# Derived by think/build.py points. Rebuild them from the source batches.
-/data/think/learn/points.json
-/data/think/learn/in-*.json
-
-# Standalone web test tooling
+!/data/think/references.json
 node_modules

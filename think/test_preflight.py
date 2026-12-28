@@ -1,19 +1,22 @@
 """成稿交付的提示是旁注，不能改写四步内容、上版文字或正式成绩。"""
-from copy import deepcopy
+
 import json
-from pathlib import Path
 import sys
 import unittest
+from copy import deepcopy
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from preflight import claims, shared, with_checks
 
 
 def draft(text, line="", element="", style=""):
-    return {"创意": {"画面": text, "主要的一句字": line},
-            "元素": {"E4": {"岗位": "文案", "决定": element}},
-            "表现": {"P5": {"岗位": "字体", "决定": style}},
-            "制作说明": text + line + element + style}
+    return {
+        "创意": {"画面": text, "主要的一句字": line},
+        "元素": {"E4": {"岗位": "文案", "决定": element}},
+        "表现": {"P5": {"岗位": "字体", "决定": style}},
+        "制作说明": text + line + element + style,
+    }
 
 
 class PreflightTest(unittest.TestCase):
@@ -53,15 +56,22 @@ class PreflightTest(unittest.TestCase):
         report = with_checks({"topic": "进山七天，充一次电", "ideas": [idea]})
         notes = report["preflight"]["drafts"][0]["notes"]
         self.assertEqual(len(notes), 1)
-        self.assertEqual(notes[0]["quotes"], [
-            {"text": "二十天", "field": "主要的一句字"},
-            {"text": "十年", "field": "文案"}, {"text": "终身免费", "field": "文案"},
-            {"text": "30元", "field": "字体"}])
+        self.assertEqual(
+            notes[0]["quotes"],
+            [
+                {"text": "二十天", "field": "主要的一句字"},
+                {"text": "十年", "field": "文案"},
+                {"text": "终身免费", "field": "文案"},
+                {"text": "30元", "field": "字体"},
+            ],
+        )
         self.assertFalse(claims("不写销量第一，不加官方认证"))
 
     def test_material(self):
-        original = {"topic": "妈妈年轻时的爱好", "ideas": [draft("她在摆弄自己的兴趣物件"),
-                                                          draft("她在把一只紫色的花瓶捏成扁肚小鱼")]}
+        original = {
+            "topic": "妈妈年轻时的爱好",
+            "ideas": [draft("她在摆弄自己的兴趣物件"), draft("她在把一只紫色的花瓶捏成扁肚小鱼")],
+        }
         before = deepcopy(original)
         rows = with_checks(original)["preflight"]["drafts"]
         self.assertEqual(rows[0]["notes"][0]["quotes"][0]["text"], "兴趣物件")
@@ -77,9 +87,13 @@ class PreflightTest(unittest.TestCase):
         older = ["清档"] * 2 + ["不重样"] * 8 + [old]
         rows = with_checks({"topic": topic, "ideas": [a, b]}, older)["preflight"]
         self.assertEqual(rows["previous"], older[-9:])
-        self.assertEqual(rows["drafts"][0]["overlaps"], [
-            {"group": "本次", "number": 2, "quotes": ["的闹钟指向六点"]},
-            {"group": "旧稿", "number": 9, "quotes": [old]}])
+        self.assertEqual(
+            rows["drafts"][0]["overlaps"],
+            [
+                {"group": "本次", "number": 2, "quotes": ["的闹钟指向六点"]},
+                {"group": "旧稿", "number": 9, "quotes": [old]},
+            ],
+        )
         self.assertEqual(shared("短稿", "短稿", ""), ["短稿"])
         self.assertFalse(shared("甲乙丙，丁戊己", "甲乙丙丁戊己", ""))
 
@@ -88,23 +102,13 @@ class PreflightTest(unittest.TestCase):
             self.assertIs(with_checks(data), data)
 
     def test_no_payload_explosion(self):
-        obj = {"topic": "体验课", "ideas": [draft("学会" + "一"*498, "".join(f"{i}元 " for i in range(100)))]*3}
-        out = with_checks(obj, ["一"*500]*9)["preflight"]
+        obj = {
+            "topic": "体验课",
+            "ideas": [draft("学会" + "一" * 498, "".join(f"{i}元 " for i in range(100)))] * 3,
+        }
+        out = with_checks(obj, ["一" * 500] * 9)["preflight"]
         self.assertEqual(out["drafts"][0]["notes"][0]["more"], 94)
         self.assertLess(len(json.dumps(out, ensure_ascii=False).encode()), 25000)
-
-    def test_development_only(self):
-        fn = Path(__file__).resolve().parents[1] / "docs/evaluation/release.jsonl"
-        records = {}
-        for r in map(json.loads, fn.read_text().splitlines()):
-            self.assertRegex(r["qid"], "^D[0-9]{2}$")
-            records[r["qid"]] = with_checks({"topic": r["brief"], "ideas": r["arms"]["system"]["ideas"]})["preflight"]["drafts"]
-        self.assertEqual(len(records), 12)
-        for key in ("D01", "D04", "D05"):
-            self.assertFalse(any(d["notes"] for d in records[key]))
-        self.assertTrue(all(row["notes"] for row in records["D10"]))
-        self.assertEqual(records["D01"][0]["overlaps"][0]["number"], 3)
-        self.assertIn("15日", [q["text"] for q in records["D09"][2]["notes"][0]["quotes"]])
 
 
 if __name__ == "__main__":

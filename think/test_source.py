@@ -1,7 +1,8 @@
 """推送检查关注 Git 实际内容，覆盖扩展名伪装和本机资料。"""
-from pathlib import Path
+
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from check_source import verify
@@ -15,13 +16,23 @@ class SourceTest(unittest.TestCase):
 
     def test_block_media_and_private_inputs(self):
         for name, body in [
-            ("x.PnG", b"sample"), ("PHOTO.JPG", b""), ("old.zip", b""),
-            ("a.md", b"\xff\xd8"), ("x.txt", b"data:image/png;base64,"+b"Q"*80),
-            ("sample.json", b"metadata\0binary"), ("gallery.txt", b"v"*600),
+            ("x.PnG", b"sample"),
+            ("PHOTO.JPG", b""),
+            ("old.zip", b""),
+            ("a.md", b"\xff\xd8"),
+            ("x.txt", b"data:image/png;base64," + b"Q" * 80),
+            ("sample.json", b"metadata\0binary"),
+            ("gallery.txt", b"v" * 600),
             ("x.json", b"version https://git-lfs.github.com/spec/v1"),
-            (".env", b""), ("notes.md", b"sk-"+b"a"*30), ("data/think/cache/a.json", b"{}"),
+            (".env", b""),
+            ("notes.md", b"sk-" + b"a" * 30),
+            ("data/think/cache/a.json", b"{}"),
             ("data/observe/library.json", b'{"a":{"restore_prompt":"raw"}}'),
-            ("data/observe/restore-prompts.json", b"{}"), ("data/password.txt", b"")
+            ("data/observe/restore-prompts.json", b"{}"),
+            ("data/password.txt", b""),
+            ("data/collection/note.json", b"{}"),
+            ("data/marks.json", b"{}"),
+            ("data/think/dev/plan.txt", b""),
         ]:
             with self.subTest(name=name), self.assertRaises(ValueError):
-                verify(name,body)
+                verify(name, body)

@@ -1,0 +1,160 @@
+"""图片知识库的智能体接口。可由平台托管，也可由客户端按需以 stdio 运行。"""
+
+import asyncio
+import json
+import os
+import secrets
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from catalog import Catalog
+from llm import ProviderError
+from mcp.server import MCPServer
+from net import DATA
+from pydantic import StrictBool
+from runtime import Busy, Runtime
+from storage import pack
+from studio import Studio, identifier
+
+MAX_BODY = 256 * 1024
+ERRORS = (ValueError, KeyError, Busy, ProviderError)
+
+
+def database():
+    return Path(os.environ.get("THINK_DATABASE") or DATA / "platform.sqlite3")
+
+
+def current_studio(runtime):
+    uploads = Path(os.environ["UPLOAD_DIR"]) if os.environ.get("UPLOAD_DIR") else None
+    return Studio(Catalog(runtime, uploads=uploads))
+
+
+def describe(exc):
+    if isinstance(exc, KeyError):
+        return "没有找到对应记录", 404
+    if isinstance(exc, Busy):
+        return str(exc), 409
+    if isinstance(exc, ProviderError):
+        return str(exc), 503
+    return str(exc)[:300], 400
+
+
+def agent(studio):
+    library = studio.library
+    rt = studio.rt
+    app = MCPServer(
+        "图片知识库",
+        instructions="按画面需求找案例和设计方法，完成可交付的画面方案。默认不调用外部模型。",
+    )
+
+    @app.tool(structured_output=False)
+    def find_references(query: str, limit: int = 8, offset: int = 0, method: str = "") -> str:
+        """检索图片和方法，返回本机案例编号。可用方法编号筛选。不会把原图发给模型。"""
+        try:
+            results = library.search(query, limit=limit, offset=offset, method=method)
+            matches = library.find_methods(query)[:6]
+            return pack(
+                {**results, "methods": [{k: v for k, v in r.items() if k != "cover"} for r in matches]}
+            )
+        except ERRORS as exc:
+            return pack({"error": describe(exc)[0]})
+
+    @app.tool(structured_output=False)
+    def open_reference(key: str) -> str:
+        """按图片编号查看观察、可见证据与方法，或按方法编号查看原理、先问、做法和案例。"""
+        try:
+            return pack(library.detail(key) if "/" in key else library.method(key))
+        except ERRORS as exc:
+            return pack({"error": describe(exc)[0]})
+
+    @app.tool(structured_output=False)
+    async def think(
+        topic: str,
+        n: int = 3,
+        paid: StrictBool = False,
+        methods: list[str] | None = None,
+        steady: int = 0,
+        fresh: int = 0,
+        token: str = "",
+    ) -> str:
+        """在同一套流程中按需求写 1–3 稿。默认免费返回当前步骤，后续使用 think_step。
+        只有用户明确确认 paid=true 才能通过 97API gpt-6.1-sol 付费自动写作。只发送文字。
+        methods 最多指定三种优先方法。可提供两类采纳次数。token 为 32 位小写十六进制幂等编号。"""
+        try:
+            opts = {"profile": {"steady": steady, "fresh": fresh}, "focus": methods or []}
+            token = identifier(token) if token else secrets.token_hex(16)
+            if not paid:
+                return pack(rt.guide(topic, n, token, **opts))
+            job = await asyncio.to_thread(rt.start, topic, n, token, wait=True, **opts)
+            return pack(job["result"] if job["state"] == "done" else job)
+        except ERRORS as exc:
+            return pack({"error": describe(exc)[0]})
+
+    @app.tool(structured_output=False)
+    def think_step(session: str, answers: str = "", revision: str = "") -> str:
+        """免费读取或提交当前步骤。提交时填写任务 id 对应答案的 JSON 字符串，并原样传回 revision。
+        盲读只把每个任务自己的 rules、input 和 schema 单独交给没看过需求的独立读者。"""
+        try:
+            if not answers:
+                return pack(rt.sheet(session))
+            if len(answers.encode()) > MAX_BODY:
+                raise ValueError("本步文字过长")
+            data = json.loads(answers)
+            if not isinstance(data, dict) or not revision:
+                raise ValueError("请提供答案对象和本轮 revision")
+            return pack(rt.sheet(session, answers=data, revision=revision))
+        except RecursionError:
+            return pack({"error": "输入嵌套太深"})
+        except ERRORS as exc:
+            return pack({"error": describe(exc)[0]})
+
+    @app.tool(structured_output=False)
+    def think_select(session: str, number: int) -> str:
+        """记录实际采纳的原始路径编号。每次交付至多选一条，0 撤销。"""
+        try:
+            return pack(rt.select(session, number))
+        except ERRORS as exc:
+            return pack({"error": describe(exc)[0]})
+
+    @app.tool(structured_output=False)
+    def save_plan(
+        topic: str,
+        picture: str,
+        line: str = "",
+        design: str = "",
+        confirm: str = "",
+        title: str = "",
+        images: list[str] | None = None,
+        methods: list[str] | None = None,
+        ratio: str = "",
+    ) -> str:
+        """把已经完成的方案保存到网站的方案库。仅在用户要求保存时调用，所有获授权的使用者可见。"""
+        try:
+            plan = studio.save(
+                dict(
+                    topic=topic,
+                    picture=picture,
+                    title=title,
+                    line=line,
+                    design=design,
+                    confirm=confirm,
+                    methods=methods or [],
+                    images=images or [],
+                    ratio=ratio,
+                )
+            )
+            return pack({"id": plan["id"], "route": "/#plan/" + plan["id"]})
+        except ERRORS as exc:
+            return pack({"error": describe(exc)[0]})
+
+    return app
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    runtime = Runtime(database())
+    try:
+        agent(current_studio(runtime)).run()
+    finally:
+        runtime.close()

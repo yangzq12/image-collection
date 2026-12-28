@@ -1,0 +1,415 @@
+"""用临时数据验证网站、图库和创作。写手使用固定的手填答案。"""
+
+import base64
+import json
+import logging
+import os
+import sys
+import tempfile
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from io import BytesIO
+from pathlib import Path
+from threading import Event
+from unittest.mock import patch
+
+from PIL import Image
+from starlette.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import llm
+from catalog import MAX_FILE, Catalog, image_files
+from platform_server import MAX_BODY, UPLOAD_LIMIT, create_app
+from review import report
+from runtime import Busy, Runtime
+from studio import Studio
+from test_flow import fixture
+
+AUTH = {
+    "Authorization": "Basic " + base64.b64encode(b"gallery:testing").decode(),
+    "X-Image-Library": "1",
+}
+
+
+def sample():
+    raw = BytesIO()
+    im = Image.new("RGBA", (864, 384), (26, 82, 204, 80))
+    exif = Image.Exif()
+    exif[0x112] = 6
+    exif[0x10F] = "metadata-test"
+    im.save(raw, "PNG", exif=exif)
+    return raw.getvalue()
+
+
+class Application(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.addClassCleanup(logging.disable, logging.root.manager.disable)
+        logging.disable(logging.INFO)
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.root = Path(temp.name)
+        cls.file = cls.root / "test.sqlite3"
+        cls.rt = Runtime(cls.file, writer=fixture)
+        cls.addClassCleanup(cls.rt.close)
+        cls.lib = Catalog(cls.rt, root=cls.root)
+        cls.pic = next(iter(cls.lib.featured))
+        cls.lib.prompt_path.parent.mkdir(parents=True, exist_ok=True)
+        cls.lib.prompt_path.write_text(json.dumps({cls.pic: "privatepromptfixturez831"}))
+        cls.studio = Studio(cls.lib)
+        cls.client = cls.enterClassContext(TestClient(create_app(cls.studio, "testing")))
+        cls.enterClassContext(patch.dict(os.environ, THINK_DISABLE_PAID="1"))
+        cls.enterClassContext(patch.object(llm, "LEDGER", cls.root / "calls.jsonl"))
+        cls.enterClassContext(patch.object(llm, "post", side_effect=AssertionError("不能调用外部接口")))
+
+    def post(self, path, body, expected=200):
+        r = self.client.post("/api/" + path, json=body, headers=AUTH)
+        self.assertEqual(r.status_code, expected, r.text[:160])
+        return r.json()
+
+    def get(self, path, expected=200):
+        r = self.client.get(path, headers=AUTH, follow_redirects=False)
+        self.assertEqual(r.status_code, expected, path)
+        return r
+
+    def test_login_and_isolation(self):
+        for url in (
+            "/",
+            "/assets/app.js",
+            "/api/info",
+            "/media/" + self.pic,
+            "/api/prompt/" + self.pic,
+            "/.git/config",
+        ):
+            for bad in ("", "Basic ??", "Basic Og==", "Bearer token"):
+                r = self.client.get(url, headers={"authorization": bad})
+                self.assertEqual(r.status_code, 401)
+                self.assertIn("Basic", r.headers["www-authenticate"])
+        home = self.get("/")
+        self.assertIn("frame-ancestors 'none'", home.headers["content-security-policy"])
+        self.assertIn("/assets/app.js", home.text)
+        self.assertEqual(self.get("/api/info").headers["cache-control"], "no-store")
+        for path in ("/assets/app.js", "/assets/app.css", "/assets/studio.js", "/assets/ui.js"):
+            self.assertTrue(self.get(path).content)
+        for path in ("/think", "/think/", "/library", "/library/", "/upload"):
+            self.assertEqual(self.get(path, 303).headers["location"], "/#home")
+        for path in (
+            "/.env",
+            "/data/password.txt",
+            "/assets/platform_server.py",
+            "/media/unknown/ffffffff",
+            "/api/think/recent",
+            "/api/library",
+            "/api/find",
+            "/api/record",
+            "/think/old",
+            "/study-assets/a.jpg",
+        ):
+            self.assertIn(self.client.get(path, headers=AUTH).status_code, (404, 405))
+        self.get("/mcp", 403)
+        self.get("/api/plan/!invalid", 400)
+        self.get("/api/plan/" + "c" * 32, 404)
+
+    def test_origin_body_and_fields(self):
+        for extra in (
+            {"Origin": "null"},
+            {"Origin": "https://foreign.example"},
+            {"Sec-Fetch-Site": "same-site"},
+            {"X-Image-Library": ""},
+            {"Origin": "https://testserver/other"},
+        ):
+            r = self.client.post("/api/save", json={"topic": "拒绝写入"}, headers={**AUTH, **extra})
+            self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.client.post("/api/not-present", headers=AUTH, json={}).status_code, 404)
+        self.assertEqual(self.client.post("/api/upload", headers=AUTH, json={}).status_code, 415)
+        self.assertEqual(
+            self.client.post("/api/search", headers=AUTH, content=b"not json").status_code, 415
+        )
+        for path, size in (("save", MAX_BODY), ("upload", UPLOAD_LIMIT)):
+            over = self.client.post(
+                "/api/" + path, headers={**AUTH, "content-length": str(size + 1)}, content=b"{}"
+            )
+            self.assertEqual(over.status_code, 413)
+        for data in (
+            b"{",
+            b"[]",
+            b'{"query":"\xff"}',
+            b'{"query":"\\ud800"}',
+            b"[" * 1200 + b"]" * 1200,
+        ):
+            r = self.client.post(
+                "/api/search", headers={**AUTH, "content-type": "application/json"}, content=data
+            )
+            self.assertEqual(r.status_code, 400)
+        for body in (
+            {"limit": True},
+            {"way": False},
+            {"offset": -1},
+            {"method": [1]},
+            {"shape": "none"},
+            {"source": ["jd"]},
+            {"order": {}},
+            {"favorite": "xx"},
+            {"unrecognized": 0},
+        ):
+            self.post("search", body, 400)
+        for body in (
+            {"topic": "  "},
+            {"topic": "x", "images": ["../../etc/abc"]},
+            {"topic": "x", "methods": ["invalid"]},
+            {"topic": True},
+            {"topic": "x", "ratio": "5:6"},
+            {"topic": "x", "methods": ["a"] * 4},
+        ):
+            self.post("save", body, 400)
+        self.post("plans", {"archived": 0}, 400)
+        self.post("methods", {"query": []}, 400)
+
+    def test_catalog_integrity_and_private_prompt(self):
+        info = self.get("/api/info").json()
+        self.assertFalse(info["paid"])
+        self.assertGreaterEqual(info["pictures"], 2127)
+        self.assertEqual(len(info["methods"]), 96)
+        self.assertEqual(len(self.lib.net.posts), 16)
+        self.assertEqual(len(self.lib.net.links), 81)
+        self.assertEqual(set(self.lib.net.conditions.index), set(self.lib.methods))
+        self.assertEqual(len(self.lib.references), 1313)
+        for k, v in self.lib.methods.items():
+            self.assertTrue(v["examples"])
+            for ref in v["examples"] + v["additional"]:
+                self.assertIn(k, self.lib.references[ref["pic"]])
+            self.assertGreater(self.lib.method(k)["count"], 0)
+            self.assertEqual(self.lib.method(k)["count"], self.lib.search(query=k)["total"])
+        self.get("/media/" + self.pic, 404)
+        pic = self.get("/api/photo/" + self.pic)
+        self.assertNotIn("privatepromptfixturez831", pic.text)
+        self.assertTrue(pic.json()["hasPrompt"])
+        self.assertEqual(
+            self.get("/api/prompt/" + self.pic).json()["prompt"], "privatepromptfixturez831"
+        )
+        self.assertEqual(self.post("search", {"query": "privatepromptfixturez831"})["total"], 0)
+        self.get("/api/prompt/missing/x", 404)
+
+    def test_filters_and_order(self):
+        full = self.post("search", {"limit": 50})["pictures"]
+        self.assertEqual([r["id"] for r in full[:20]], list(self.lib.featured)[:20])
+        page = self.post("search", {"limit": 25, "offset": 25})["pictures"]
+        self.assertEqual(page, full[25:])
+        a = self.post("search", {"order": "shuffle", "seed": 2686})
+        self.assertEqual(a, self.post("search", {"order": "shuffle", "seed": 2686}))
+        self.assertNotEqual(a, self.post("search", {"order": "shuffle", "seed": 2687}))
+        self.assertEqual(self.post("search", {"favorite": []})["total"], 0)
+        self.assertEqual(self.post("search", {"favorite": [self.pic]})["total"], 1)
+        self.assertEqual(self.post("search", {"query": self.pic})["pictures"][0]["id"], self.pic)
+        self.assertEqual(self.post("methods", {"query": "P1-scan"})["methods"][0]["id"], "P1-scan")
+        for row in self.post("search", {"source": "jd", "way": "展示"})["pictures"]:
+            self.assertEqual((row["source"], row["way"]), ("jd", "展示"))
+
+    def test_image_validation(self):
+        for raw in (b"", b"invalid", b"<svg/>", b"x" * (MAX_FILE + 1)):
+            with self.assertRaises(ValueError):
+                image_files(raw)
+        with patch("catalog.MAX_PIXELS", 10), self.assertRaises(ValueError):
+            image_files(sample())
+        for content, width in zip(image_files(sample()), (864, 640), strict=True):
+            self.assertNotIn(b"metadata-test", content)
+            with Image.open(BytesIO(content)) as im:
+                self.assertEqual(im.format, "WEBP")
+                self.assertEqual(im.mode, "RGBA")
+                self.assertEqual(im.height, width)
+                self.assertFalse(im.getexif())
+
+    def test_upload_rollback(self):
+        folder = self.lib.upload_dir
+        before_rows = self.lib.db.first("SELECT count(*) FROM uploads")[0]
+        before = set(folder.glob("*"))
+        with self.assertRaises(ValueError):
+            self.lib.write_note({"title": "无效版本", "revision": 3}, sample() + b"x")
+        link = os.link
+
+        def create_once(src, dst):
+            if not str(dst).endswith(".small.webp"):
+                raise OSError("测试写入中断")
+            link(src, dst)
+
+        with patch("catalog.os.link", side_effect=create_once), self.assertRaises(OSError):
+            self.lib.write_note({"title": "rolledbackfixture03xx"}, sample() + b"x")
+        self.assertEqual(set(folder.glob("*")), before)
+        self.assertEqual(self.lib.db.first("SELECT count(*) FROM uploads")[0], before_rows)
+        self.assertFalse(
+            self.lib.db.first("SELECT 1 FROM notes WHERE instr(content,?)", ("rolledbackfixture03xx",))
+        )
+        self.assertFalse(self.lib.search(query="rolledbackfixture03xx")["pictures"])
+
+    def test_upload_edit_retrieve(self):
+        data = {"title": "透明轮廓", "methods": ["C02"], "insight": "特殊词组甲乙丙丁"}
+
+        def upload(raw):
+            return self.client.post(
+                "/api/upload",
+                headers=AUTH,
+                files={"image": ("../../sample.png", raw, "image/png")},
+                data={"note": json.dumps(data)},
+            )
+
+        self.assertEqual(upload(b"not a PNG").status_code, 400)
+        r = upload(sample())
+        self.assertEqual(r.status_code, 200)
+        pid = r.json()["id"]
+        self.assertTrue(pid.startswith("upload/"))
+        self.assertTrue(upload(sample()).json()["duplicate"])
+        for suffix in ("", "?full=1"):
+            self.assertEqual(self.get("/media/" + pid + suffix).headers["content-type"], "image/webp")
+        q = {"query": "特殊词组甲乙丙丁", "method": "C02", "source": "upload", "shape": "portrait"}
+        self.assertEqual(self.post("search", q)["pictures"][0]["id"], pid)
+        self.assertIn("C02", [r["id"] for r in self.post("methods", {"query": q["query"]})["methods"]])
+        self.assertIn(pid, [r["id"] for r in self.get("/api/method/C02").json()["cases"]])
+        edit = {**data, "title": "新的名字丙戊", "id": pid, "revision": 1, "methods": ["C05"]}
+        self.assertEqual(self.post("note", edit)["revision"], 2)
+        self.post("note", edit, 409)
+        self.assertEqual(self.post("search", q)["total"], 0)
+        self.assertEqual(self.get("/api/photo/" + pid).json()["title"], "新的名字丙戊")
+        self.assertFalse(self.get("/api/photo/" + pid).json()["hasPrompt"])
+
+    def test_two_clients_deduplicate_and_refresh(self):
+        with closing(Runtime(self.file, writer=fixture)) as rt:
+            other = Catalog(rt, root=self.root)
+            data = {"title": "并发合入", "way": "证明"}
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                writes = [
+                    pool.submit(c.write_note, data, sample() + b"unique") for c in (self.lib, other)
+                ]
+            result = [w.result() for w in writes]
+            self.assertEqual(sum(v["duplicate"] for v in result), 1)
+            pid = result[0]["id"]
+            self.assertEqual(result[1]["id"], pid)
+            self.assertEqual(other.detail(pid)["title"], "并发合入")
+            self.lib.write_note({**data, "id": pid, "revision": 1, "title": "来自另一个窗口"})
+            self.assertEqual(other.detail(pid)["title"], "来自另一个窗口")
+            with self.assertRaises(Busy):
+                other.write_note({**data, "id": pid, "revision": 1})
+
+    def test_edit_preview_and_archive(self):
+        fields = {
+            "topic": "竖版早餐海报",
+            "title": "前台测试",
+            "line": "取餐不用等",
+            "methods": ["C02", "C02"],
+            "images": [self.pic],
+            "ratio": "16:9",
+        }
+        brief = self.post("preview", fields)
+        self.assertFalse(brief["complete"])
+        self.assertIn(self.pic, brief["prompt"])
+        p = self.post("save", fields)
+        self.assertEqual(p["methods"], ["C02"])
+        self.assertEqual(p["references"][0]["id"], self.pic)
+        self.assertEqual(p, self.get("/api/plan/" + p["id"]).json())
+        edited = {
+            **p,
+            "picture": "赶路的人接过纸袋",
+            "design": "主标题「取餐不用等」，右侧印 10 元。",
+            "line": "路过就拿",
+        }
+        preview = self.post("preview", edited)
+        self.assertTrue(preview["complete"])
+        self.assertIn("路过就拿", preview["prompt"])
+        self.assertTrue(
+            {"标题改动后再看这里", "再核对画幅", "对照原始资料"}
+            <= {n["title"] for n in preview["notes"]}
+        )
+        saved = self.post("save", edited)
+        self.post("save", p, 409)
+        archived = self.post("archive", {**saved, "archived": True})
+        self.post("save", archived, 409)
+        for flag, count in ((False, 0), (True, 1)):
+            self.assertEqual(
+                len(self.post("plans", {"archived": flag, "query": fields["title"]})["projects"]), count
+            )
+        self.assertFalse(self.post("archive", {**archived, "archived": False})["archived"])
+
+    def wait_job(self, request):
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            row = self.post("job", {**request, "action": "status"})
+            if row["state"] in ("failed", "done", "stopped"):
+                return row
+            time.sleep(0.01)
+        self.fail("测试任务没有按时结束")
+
+    def test_generation_and_selection(self):
+        p = self.post("save", {"topic": "认领钥匙海报", "images": [self.pic], "methods": ["C02"]})
+        request = {"id": p["id"], "revision": 1, "token": "f" * 32}
+        for v in (True, 1, "yes", None):
+            bad = {**request, "paid": v}
+            if v is True:
+                bad["n"] = 0
+            self.post("generate", bad, 400)
+        with patch.object(self.rt, "writer", None):
+            self.post("generate", {**request, "paid": True}, 503)
+        self.assertFalse(self.get("/api/plan/" + p["id"]).json()["runs"])
+        self.post("generate", {**request, "paid": True})
+        done = self.wait_job(request)
+        self.assertEqual(done["state"], "done", done["error"])
+        self.assertEqual(done["result"]["focus"], ["C02"])
+        self.assertEqual(done, self.post("generate", {**request, "paid": True}))
+        self.post("generate", {**request, "token": "e" * 32, "paid": True}, 409)
+        self.post("generate", {**request, "n": 2, "paid": True}, 409)
+        other = self.post("save", {"topic": "另一个项目"})
+        self.post("job", {**request, "id": other["id"], "action": "status"}, 404)
+        self.post("generate", {**request, "paid": True, "id": other["id"]}, 409)
+        self.assertEqual(len(self.get("/api/plan/" + p["id"]).json()["runs"]), 1)
+        previous = ""
+        for n in (1, 2, 0):
+            decision = self.post("adopt", {**request, "number": n})
+            project = decision["project"]
+            self.assertEqual(len(decision["choice"]["ratings"]), int(bool(n)))
+            self.assertEqual(project["images"], p["images"])
+            self.assertEqual(project["methods"], p["methods"])
+            if n:
+                self.assertNotEqual(project["picture"], previous)
+                self.assertEqual(project["adoption"]["number"], n)
+            else:
+                self.assertNotIn("adoption", project)
+                self.assertEqual(project["picture"], previous)
+            previous = project["picture"]
+            request["revision"] = project["revision"]
+        self.assertEqual(report(self.lib.net, "verify")["votes"], 0)
+
+    def test_stopped_job_can_retry(self):
+        p = self.post("save", {"topic": "失物招领活动"})
+        request = {"id": p["id"], "revision": 1, "token": "b" * 32}
+        started = Event()
+        resume = Event()
+
+        def wait(tasks):
+            started.set()
+            resume.wait(3)
+            return fixture(tasks)
+
+        with patch.object(self.rt, "writer", wait):
+            self.post("generate", {**request, "paid": True})
+            try:
+                self.assertTrue(started.wait(3))
+                self.post("archive", {**p, "archived": True}, 409)
+                self.post(
+                    "generate",
+                    {**request, "token": "c" * 32, "paid": True, "previous": request["token"]},
+                    409,
+                )
+                self.assertEqual(self.post("job", {**request, "action": "stop"})["state"], "stopping")
+            finally:
+                resume.set()
+            self.assertEqual(self.wait_job(request)["state"], "stopped")
+        self.post("job", {**request, "action": "retry"}, 400)
+        self.post("job", {**request, "action": "retry", "paid": True})
+        self.assertEqual(self.wait_job(request)["state"], "done")
+        modified = self.post("save", {**p, "topic": "完全不同的需求"})
+        self.post("adopt", {**request, "revision": modified["revision"], "number": 1}, 409)
+
+
+if __name__ == "__main__":
+    unittest.main()

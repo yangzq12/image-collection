@@ -1,14 +1,15 @@
 """复查线上采纳、知识停用和岗位搭配。只有本机明确的管理命令可以调整状态。"""
+
 import argparse
-from collections import Counter, defaultdict
-from contextlib import closing
 import copy
 import json
 import os
-from pathlib import Path
 import sqlite3
 import sys
 import unicodedata
+from collections import Counter, defaultdict
+from contextlib import closing
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from net import DATA, Net, Store, participants
@@ -27,8 +28,14 @@ def links(net):
         old = net.links.get(key, {})
         if not old.get("prior") and not counts.get("used") and not counts.get("judged"):
             continue
-        rows[key] = {"prior": 0, "learn": 0, "labels": 0, **old, "score": net.link(a, b),
-                     **{k: counts.get(k, 0) for k in ("used", "judged", "won", "lost")}}
+        rows[key] = {
+            "prior": 0,
+            "learn": 0,
+            "labels": 0,
+            **old,
+            "score": net.link(a, b),
+            **{k: counts.get(k, 0) for k in ("used", "judged", "won", "lost")},
+        }
     return rows
 
 
@@ -40,8 +47,15 @@ def inventory(net):
     for key, item in net.items.items():
         counts = net.stats["items"].get(key, {})
         tally = {k: counts.get(k, 0) for k in ("checked", "used", "judged", "won", "lost")}
-        out[key] = {"id": key, "name": item["name"], "post": item["post"], **tally,
-                    "status": net.status(key), "automatic": automatic.status(key), "manual": key in net.overrides}
+        out[key] = {
+            "id": key,
+            "name": item["name"],
+            "post": item["post"],
+            **tally,
+            "status": net.status(key),
+            "automatic": automatic.status(key),
+            "manual": key in net.overrides,
+        }
     return out
 
 
@@ -58,8 +72,15 @@ def changes(store, key=None, limit=20, *, details=False):
         change = json.loads(row["change"])
         if not details:
             change = {k: change[k] for k in ("before", "after") if k in change}
-        out.append({"id": row["id"], "created": row["created"], "event": row["event"],
-                    "subject": row["subject"], "change": change})
+        out.append(
+            {
+                "id": row["id"],
+                "created": row["created"],
+                "event": row["event"],
+                "subject": row["subject"],
+                "change": change,
+            }
+        )
     return out
 
 
@@ -68,8 +89,11 @@ def action(net, op, key, reason):
         raise ValueError("请核对操作和知识编号")
     if net.items[key].get("status", "在用") != "在用":
         raise ValueError("原始资料尚未达到入库条件，不能用管理命令转为在用")
-    if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 300 or any(
-            unicodedata.category(c).startswith("C") for c in reason):
+    if (
+        not isinstance(reason, str)
+        or not 1 <= len(reason.strip()) <= 300
+        or any(unicodedata.category(c).startswith("C") for c in reason)
+    ):
         raise ValueError("调整依据应为一行 1–300 字的文字")
     with net.store.transaction():
         net.refresh()
@@ -93,8 +117,12 @@ def recount(net):
                         json_extract(s.body,'$.trail') AS trail,json_extract(s.body,'$.read.kind') AS kind
                         FROM history h LEFT JOIN sessions s ON h.sid=s.sid"""):
         paths = json.loads(h["paths"])
-        if (h["phase"] != "完成" or h["original"] != h["topic_key"] or not h["trail"]
-                or paths != json.loads(h["trail"])):
+        if (
+            h["phase"] != "完成"
+            or h["original"] != h["topic_key"]
+            or not h["trail"]
+            or paths != json.loads(h["trail"])
+        ):
             raise ValueError("交付记录和会话中的路径不一致")
         if len({p["no"] for p in paths}) != len(paths):
             raise ValueError("同次交付出现重复编号")
@@ -108,7 +136,11 @@ def recount(net):
                     recomputed[kind, key, result] += 1
                     recomputed[kind, key, "judged"] += 1
                     if kind == "items":
-                        group = h["kind"] if h["kind"] in ("电商商品图", "商业广告", "公益提醒", "通知说明") else "其他"
+                        group = (
+                            h["kind"]
+                            if h["kind"] in ("电商商品图", "商业广告", "公益提醒", "通知说明")
+                            else "其他"
+                        )
                         kinds[key][group][result] += 1
             for key in set(p.get("checked", [])):
                 recomputed["items", key, "checked"] += 1
@@ -118,12 +150,25 @@ def recount(net):
                            AND json_array_length(body,'$.trail') > 0""")[0]
     if db.first("SELECT count(*) FROM history")[0] != expected:
         raise ValueError("有完成的思路未写入历史")
-    stored = Counter({(kind, key, field): n for kind, values in net.stats.items()
-                      for key, counts in values.items() for field, n in counts.items()})
+    stored = Counter(
+        {
+            (kind, key, field): n
+            for kind, values in net.stats.items()
+            for key, counts in values.items()
+            for field, n in counts.items()
+        }
+    )
     if stored != recomputed:
-        raise ValueError(f"有 {len((stored - recomputed) + (recomputed - stored))} 项计数与原路径不一致，已保留原始记录")
-    return {"topics": db.history_size(), "ideas": count, "votes": voted, "fields": len(recomputed),
-            "by_kind": {k: {g: dict(v) for g, v in table.items()} for k, table in kinds.items()}}
+        raise ValueError(
+            f"有 {len((stored - recomputed) + (recomputed - stored))} 项计数与原路径不一致，已保留原始记录"
+        )
+    return {
+        "topics": db.history_size(),
+        "ideas": count,
+        "votes": voted,
+        "fields": len(recomputed),
+        "by_kind": {k: {g: dict(v) for g, v in table.items()} for k, table in kinds.items()},
+    }
 
 
 def contrasts(by_kind):
@@ -149,7 +194,9 @@ def snapshot(file):
     out = Store()
     if file.is_file():
         try:
-            with closing(sqlite3.connect(file.resolve().as_uri() + "?mode=ro", uri=True, timeout=10)) as source:
+            with closing(
+                sqlite3.connect(file.resolve().as_uri() + "?mode=ro", uri=True, timeout=10)
+            ) as source:
                 source.backup(out.conn)
         except BaseException:
             out.close()
@@ -169,66 +216,98 @@ def report(net, op="status", key=None):
     if op == "inspect":
         if key not in items:
             raise ValueError("知识编号不存在")
-        return {**items[key], "by_kind": kinds.get(key, {}), "changes": changes(net.store, key, details=True)}
+        return {
+            **items[key],
+            "by_kind": kinds.get(key, {}),
+            "changes": changes(net.store, key, details=True),
+        }
     if op == "links":
         return {k: v for k, v in links(net).items() if v["used"] or v["judged"]}
     focus = [i for i in items.values() if i["manual"] or i["status"] != "在用"]
-    return {**stats, "status": dict(Counter(i["status"] for i in items.values())),
-            "flagged": focus, "different_by_kind": contrasts(kinds),
-            "new_links": [k for k, v in links(net).items() if not v["prior"] and v["used"]],
-            "inactive_posts": [p for p in net.posts if not net.of(p)]}
+    return {
+        **stats,
+        "status": dict(Counter(i["status"] for i in items.values())),
+        "flagged": focus,
+        "different_by_kind": contrasts(kinds),
+        "new_links": [k for k, v in links(net).items() if not v["prior"] and v["used"]],
+        "inactive_posts": [p for p in net.posts if not net.of(p)],
+    }
 
 
 def outcomes(store):
-    """只汇总第六版已完成的交付。按协议和创意/说明分开，不返回原题、原稿或用户标识。"""
+    """只汇总创作已完成的交付。按创意和说明分开，不返回原题、原稿或用户标识。"""
     rows = {}
     for row in store.rows("SELECT sid,body FROM sessions WHERE phase='完成' ORDER BY rowid"):
         s = json.loads(row["body"])
         if "history" not in s or "assignment" not in s:
-            raise ValueError("试用记录格式不符，请核对数据库")
+            raise ValueError("创作记录格式不符，请核对数据库")
         branch = "说明" if s["read"]["plain"] else "创意"
-        key = s.get("protocol","8.10")+" · "+branch
-        info = rows.setdefault(key,Counter(dict.fromkeys([
-            "交稿会话","有成稿","初稿盲读","初次通过","退改","二次盲读","改后通过","退改未过",
-            "交付稿数","未交路径","采用会话","两类均交付","可比采用稳","可比采用奇"],0)))
+        key = branch
+        info = rows.setdefault(
+            key,
+            Counter(
+                dict.fromkeys(
+                    [
+                        "交稿会话",
+                        "有成稿",
+                        "初稿盲读",
+                        "初次通过",
+                        "退改",
+                        "二次盲读",
+                        "改后通过",
+                        "退改未过",
+                        "交付稿数",
+                        "未交路径",
+                        "采用会话",
+                        "两类均交付",
+                        "可比采用稳",
+                        "可比采用奇",
+                    ],
+                    0,
+                )
+            ),
+        )
         info["交稿会话"] += 1
-        trail = {v["no"]:v for v in s["trail"]}
+        trail = {v["no"]: v for v in s["trail"]}
         info["交付稿数"] += len(trail)
         info["有成稿"] += int(bool(trail))
         info["未交路径"] += len(s["dropped"])
         phases = {}
         for read in s["history"]:
-            no=read["no"]
-            previous=phases.get(no,[])
-            if bool(previous)!=read["revision"] or len(previous)>1 or any(previous):
+            no = read["no"]
+            previous = phases.get(no, [])
+            if bool(previous) != read["revision"] or len(previous) > 1 or any(previous):
                 raise ValueError("盲读轮次或重复记录有误")
-            phases.setdefault(no,[]).append(read["pass"])
+            phases.setdefault(no, []).append(read["pass"])
             info["二次盲读" if read["revision"] else "初稿盲读"] += 1
             if read["pass"]:
                 info["改后通过" if read["revision"] else "初次通过"] += 1
             elif not read["revision"]:
                 info["退改"] += 1
         if any(not phases.get(i) or not phases[i][-1] for i in trail):
-            raise ValueError("发现未通过盲读的试用稿")
+            raise ValueError("发现未通过盲读的创作稿")
         info["退改未过"] += sum(not path[-1] for path in phases.values())
-        adopted=store.ratings(row["sid"])
-        valid={row["sid"]+"-"+str(no):v["post"] for no,v in trail.items()}
-        if len(adopted)>1 or not all(k in valid and v is True for k,v in adopted.items()):
+        adopted = store.ratings(row["sid"])
+        valid = {row["sid"] + "-" + str(no): v["post"] for no, v in trail.items()}
+        if len(adopted) > 1 or not all(k in valid and v is True for k, v in adopted.items()):
             raise ValueError("采用记录应为至多一条有效交付")
         info["采用会话"] += int(bool(adopted))
-        posts=set(valid.values())
-        if posts.intersection(("D1","D2")) and posts.intersection(("D3","D4","D5")):
+        posts = set(valid.values())
+        if posts.intersection(("D1", "D2")) and posts.intersection(("D3", "D4", "D5")):
             info["两类均交付"] += 1
             if adopted:
-                post=valid[next(iter(adopted))]
-                info["可比采用稳" if post in ("D1","D2") else "可比采用奇"] += 1
-    return {k:dict(v) for k,v in sorted(rows.items())}
+                post = valid[next(iter(adopted))]
+                info["可比采用稳" if post in ("D1", "D2") else "可比采用奇"] += 1
+    return {k: dict(v) for k, v in sorted(rows.items())}
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--trial", action="store_true", help="只复核独立试用版，数据库从主库路径派生")
-    cli.add_argument("--database", type=Path, default=Path(os.environ.get("THINK_DATABASE") or DATA / "state.sqlite3"))
+    cli.add_argument(
+        "--database",
+        type=Path,
+        default=Path(os.environ.get("THINK_DATABASE") or DATA / "platform.sqlite3"),
+    )
     sub = cli.add_subparsers(dest="op", required=True)
     for name in ("status", "verify", "links", "inspect", "changes", *ACTIONS):
         p = sub.add_parser(name)
@@ -241,23 +320,17 @@ def main():
     opts = cli.parse_args()
     try:
         mutate = opts.op in ACTIONS
-        factory = Net
-        if opts.trial:
-            from trial import TrialNet, state_path
-            factory=TrialNet
-            if not opts.database.name.endswith(".trial.sqlite3"):
-                opts.database=state_path(opts.database)
         if mutate and not opts.database.is_file():
             raise ValueError("目标数据库不存在，拒绝创建空库")
         with closing(Store(opts.database) if mutate else snapshot(opts.database)) as store:
-            net = factory(store=store)
+            net = Net(store=store)
             if mutate:
                 changed = action(net, opts.op, opts.id, opts.reason)
                 result = {"changed": changed, "item": inventory(net)[opts.id]}
             else:
                 result = report(net, opts.op, getattr(opts, "id", None))
-                if opts.trial and opts.op in ("verify","status"):
-                    result["outcomes"]=outcomes(store)
+                if opts.op in ("verify", "status"):
+                    result["outcomes"] = outcomes(store)
             print(json.dumps(result, ensure_ascii=False, indent=2))
     except (ValueError, OSError, sqlite3.DatabaseError) as err:
         cli.error(str(err))

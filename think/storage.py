@@ -1,11 +1,12 @@
 """思路会话、使用记录和评价。网页、HTTP MCP 和标准输入输出 MCP 共用同一个事务库。"""
-from contextlib import contextmanager
+
 import json
 import os
-from pathlib import Path
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
+from pathlib import Path
 
 
 def pack(value):
@@ -29,6 +30,9 @@ CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY, created INTEGER NOT NULL, event TEXT NOT NULL, subject TEXT NOT NULL, change TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS kv (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS learned (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, body TEXT NOT NULL
+);
 """
 
 
@@ -39,7 +43,9 @@ class Store:
             self.file.parent.mkdir(parents=True, exist_ok=True)
             os.close(os.open(self.file, os.O_WRONLY | os.O_CREAT, 0o600))
         self.mutex = threading.RLock()
-        self.conn = sqlite3.connect(self.file or ":memory:", isolation_level=None, timeout=15, check_same_thread=False)
+        self.conn = sqlite3.connect(
+            self.file or ":memory:", isolation_level=None, timeout=15, check_same_thread=False
+        )
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         if self.file:
@@ -81,15 +87,26 @@ class Store:
         return json.loads(row[0]) if row is not None else default
 
     def set(self, name, value):
-        self.rows("INSERT INTO kv(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
-                  (name, pack(value)))
+        self.rows(
+            "INSERT INTO kv(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+            (name, pack(value)),
+        )
 
     def save(self, session):
         now = int(time.time())
-        self.rows("""INSERT INTO sessions VALUES(?,?,?,?,?,?,?)
+        self.rows(
+            """INSERT INTO sessions VALUES(?,?,?,?,?,?,?)
                      ON CONFLICT(sid) DO UPDATE SET phase=excluded.phase, updated=excluded.updated, body=excluded.body""",
-                  (session["id"], session["key"], session["stage"], session.get("kind", "step"),
-                   now, now, pack(session)))
+            (
+                session["id"],
+                session["key"],
+                session["stage"],
+                session.get("kind", "step"),
+                now,
+                now,
+                pack(session),
+            ),
+        )
 
     def session(self, sid):
         if not isinstance(sid, str) or len(sid) > 64:
@@ -99,17 +116,12 @@ class Store:
             raise KeyError("没有这个会话")
         return json.loads(row[0])
 
-    def recent(self, limit=24, offset=0):
-        rows = self.rows("""SELECT sid,kind,updated,json_extract(body,'$.topic') AS topic,
-                            json_array_length(body,'$.paths') AS count
-                            FROM sessions WHERE phase='完成' ORDER BY updated DESC, rowid DESC LIMIT ? OFFSET ?""",
-                         (limit, offset))
-        return [dict(row) for row in rows]
-
     def add_paths(self, sid, key, paths):
         with self.mutex:
-            result = self.conn.execute("INSERT OR IGNORE INTO history VALUES(?,?,?,?)",
-                                       (sid, key, int(time.time()), pack(paths)))
+            result = self.conn.execute(
+                "INSERT OR IGNORE INTO history VALUES(?,?,?,?)",
+                (sid, key, int(time.time()), pack(paths)),
+            )
             return result.rowcount > 0
 
     def past(self, key):
@@ -120,8 +132,12 @@ class Store:
         return self.first("SELECT count(DISTINCT topic_key) FROM history")[0]
 
     def ratings(self, sid):
-        return {row["idea"]: bool(row["good"]) for row in self.rows(
-            "SELECT idea,good FROM votes WHERE idea BETWEEN ? AND ?", (sid + "-1", sid + "-9"))}
+        return {
+            row["idea"]: bool(row["good"])
+            for row in self.rows(
+                "SELECT idea,good FROM votes WHERE idea BETWEEN ? AND ?", (sid + "-1", sid + "-9")
+            )
+        }
 
     def vote(self, idea):
         row = self.first("SELECT good FROM votes WHERE idea=?", (idea,))
@@ -134,9 +150,7 @@ class Store:
             self.rows("INSERT OR REPLACE INTO votes VALUES(?,?,?)", (idea, int(good), int(time.time())))
 
     def log(self, event, subject, **change):
-        self.rows("INSERT INTO audit(created,event,subject,change) VALUES(?,?,?,?)",
-                  (int(time.time()), event, subject, pack(change)))
-
-    def audit(self, limit=50):
-        return [{**dict(row), "change": json.loads(row["change"])}
-                for row in self.rows("SELECT * FROM audit ORDER BY id DESC LIMIT ?", (limit,))]
+        self.rows(
+            "INSERT INTO audit(created,event,subject,change) VALUES(?,?,?,?)",
+            (int(time.time()), event, subject, pack(change)),
+        )

@@ -1,12 +1,13 @@
 """模型接口离线测试。所有外发路径都被替换为测试响应。"""
+
 import json
 import os
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 import sys
-from tempfile import TemporaryDirectory
 import unittest
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -14,9 +15,15 @@ import llm
 
 
 def reply():
-    return {"model": llm.TEXT, "output": [{"type": "message", "content": [
-        {"type": "output_text", "text": '{"answer":"好"}'}]}],
-        "usage": {"input_tokens": 1000, "output_tokens": 200, "input_tokens_details": {"cached_tokens": 100}}}
+    return {
+        "model": llm.TEXT,
+        "output": [{"type": "message", "content": [{"type": "output_text", "text": '{"answer":"好"}'}]}],
+        "usage": {
+            "input_tokens": 1000,
+            "output_tokens": 200,
+            "input_tokens_details": {"cached_tokens": 100},
+        },
+    }
 
 
 class Gateway(unittest.TestCase):
@@ -24,10 +31,19 @@ class Gateway(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
-        for ctx in (patch.multiple(llm, LEDGER=root / "calls.jsonl", CACHE=root / "cache", ROOT=root),
-                    patch.dict(os.environ, {"API97_EXPERT_KEY": "fake-private", "API97_BASE_URL": llm.BASE,
-                                            "API97_EXPERT_MODEL": llm.TEXT}),
-                    patch.object(llm, "post", return_value=reply())):
+        for ctx in (
+            patch.multiple(llm, LEDGER=root / "calls.jsonl", CACHE=root / "cache", ROOT=root),
+            patch.dict(
+                os.environ,
+                {
+                    "API97_EXPERT_KEY": "fake-private",
+                    "API97_BASE_URL": llm.BASE,
+                    "API97_EXPERT_MODEL": llm.TEXT,
+                    "THINK_DISABLE_PAID": "0",
+                },
+            ),
+            patch.object(llm, "post", return_value=reply()),
+        ):
             ctx.start()
             self.addCleanup(ctx.stop)
 
@@ -65,8 +81,11 @@ class Gateway(unittest.TestCase):
             self.call()
 
     def test_bad_config_sends_nothing(self):
-        for k, v in (("API97_EXPERT_KEY", ""), ("API97_BASE_URL", "http://127.0.0.1/"),
-                     ("API97_EXPERT_MODEL", "other")):
+        for k, v in (
+            ("API97_EXPERT_KEY", ""),
+            ("API97_BASE_URL", "http://127.0.0.1/"),
+            ("API97_EXPERT_MODEL", "other"),
+        ):
             with patch.dict(os.environ, {k: v}), self.assertRaises(llm.ProviderError):
                 self.call()
         llm.post.assert_not_called()
@@ -99,9 +118,16 @@ class Gateway(unittest.TestCase):
         llm.post.assert_not_called()
 
     def test_damaged_ledger(self):
-        llm.LEDGER.write_text("{")
-        with self.assertRaises(llm.OverBudget):
-            self.call()
+        for invalid in (
+            "{",
+            '{"ok":true,"usd":NaN}',
+            '{"ref":"x","reserve":-5}',
+            '{"ok":true,"usd":true}',
+            "null",
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(llm.OverBudget):
+                llm.LEDGER.write_text(invalid)
+                self.call()
         llm.post.assert_not_called()
 
 

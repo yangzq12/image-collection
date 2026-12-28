@@ -1,11 +1,16 @@
 """只查能在程序里确证的问题。能否看懂、逻辑是否成立仍要靠盲选核验。"""
+
 import re
 import unicodedata
 
 MEASURES = re.compile(
     r"(?<![\d.])\d+(?:\.\d+)?(?:%|元|折|千克|公斤|克|毫升|升|厘米|毫米|公里|千米|分贝|"
-    r"小时|分钟|毫秒|瓦|寸|年质保|年保修|°c|mah|ml|kg|db|cm|mm|kw|w|g|l|gb|tb)(?![a-z])", re.I)
-AWARDS = re.compile(r"(?:国家级|欧盟|美国|权威|官方|国际|专业|有机|食品级)认证|销量第一|全网最低|百分之百|包治百病")
+    r"小时|分钟|毫秒|瓦|寸|年质保|年保修|°c|mah|ml|kg|db|cm|mm|kw|w|g|l|gb|tb)(?![a-z])",
+    re.I,
+)
+AWARDS = re.compile(
+    r"(?:国家级|欧盟|美国|权威|官方|国际|专业|有机|食品级)认证|销量第一|全网最低|百分之百|包治百病"
+)
 
 
 def compact(text):
@@ -39,7 +44,8 @@ def too_close(a, b):
         return False
 
     def fragments(s):
-        return {s[i:i+3] for i in range(len(s) - 2)}
+        return {s[i : i + 3] for i in range(len(s) - 2)}
+
     left, right = fragments(a), fragments(b)
     return len(left & right) / min(len(left), len(right)) >= 0.76
 
@@ -48,8 +54,10 @@ def publication_check(read, confirm):
     """在交稿和导出的制作说明中保留核对项，不把它混入广告文案。"""
     notes = [confirm.strip()] if confirm.strip() else []
     if read["kind"] == "公益提醒":
-        notes.append("请发布方核对画中每一个行为。若单看画面会把禁止行为或未经核实的替代处置读成建议，"
-                     "请先改画面，再交付。")
+        notes.append(
+            "请发布方核对画中每一个行为。若单看画面会把禁止行为或未经核实的替代处置读成建议，"
+            "请先改画面，再交付。"
+        )
     if read["plain"] and not notes:
         notes.append("发布方需逐条核对原始资料中的适用条件、对应结果和例外。请试走一遍查找或操作过程。")
     return " ".join(notes)
@@ -58,8 +66,11 @@ def publication_check(read, confirm):
 def rendering(topic, idea):
     """将已确定的单条方案整理成可交付的文生图说明。只带题目和画面决定。"""
     core = idea["创意"]
-    parts = [f"原始需求（仅作背景，不作为画面文字）\n{topic}",
-             "只制作这一个画面，不拼入其他方案。", core["画面"]]
+    parts = [
+        f"原始需求（仅作背景，不作为画面文字）\n{topic}",
+        "只制作这一个画面，不拼入其他方案。",
+        core["画面"],
+    ]
     if idea.get("发布前核对"):
         parts.append("制作前需要核实（不印在画面上）　" + idea["发布前核对"])
         parts.append("资料未齐时预留对应空间，不自行填数，也不印占位字。")

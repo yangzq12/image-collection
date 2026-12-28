@@ -1,0 +1,113 @@
+"""私有快照的恢复与拒绝覆盖测试。"""
+
+import json
+import sqlite3
+import sys
+import unittest
+from contextlib import closing
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from catalog import ASSETS
+from runtime import TABLE
+from snapshot import DB, LEDGER, MANIFEST, create, verify
+from storage import Store
+from studio import SCHEMA
+
+
+class Snapshot(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.out = self.root / "restore"
+        self.key = "1" * 64
+        with closing(Store(self.root / DB)) as store:
+            store.conn.executescript(TABLE + ASSETS + SCHEMA)
+            store.rows("INSERT INTO uploads VALUES(?,0)", ("upload/" + self.key,))
+            store.rows("INSERT INTO projects VALUES('plan',1,0,0,'{}')")
+        self.local = ["data/collection/" + self.key + suffix for suffix in (".webp", ".small.webp")]
+        self.private = [
+            *self.local,
+            LEDGER,
+            "data/think/cache/" + self.key + ".json",
+            "data/observe/restore-prompts.json",
+        ]
+        self.media = ["library/test/aa/aabbccdd.jpg", "data/observe/thumbs/test/aabbccdd.jpg"]
+        for name in [
+            *self.private,
+            *self.media,
+            "data/password.txt",
+            ".env",
+            "data/think/dev/confidential.txt",
+        ]:
+            src = self.root / name
+            src.parent.mkdir(exist_ok=True, parents=True)
+            src.write_text(name)
+        (self.root / "data/observe/library.json").write_text('{"test/aabbccdd":{}}')
+
+    def test_roundtrip(self):
+        for media in (False, True):
+            file = create(self.root, include_media=media)
+            self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+            target = self.out / str(media)
+            self.out.mkdir(exist_ok=True)
+            names = self.private + (self.media if media else [])
+            self.assertEqual(verify(file, restore=target), len(names) + 1)
+            self.assertEqual(
+                {str(p.relative_to(target)) for p in target.rglob("*") if p.is_file()}, set(names) | {DB}
+            )
+            for key in names:
+                self.assertEqual((target / key).read_text(), key)
+            with closing(sqlite3.connect(target / DB)) as db:
+                self.assertEqual(db.execute("SELECT id FROM projects").fetchall(), [("plan",)])
+            with self.assertRaises(ValueError):
+                verify(file, restore=target)
+
+    def test_reject_malformed(self):
+        valid = create(self.root)
+        for broken in (
+            "../outside",
+            "data/password.txt",
+            "data/think/dev/private.json",
+            ".env",
+            "images/unauthorized.png",
+            LEDGER,
+            self.local[0],
+        ):
+            with self.subTest(broken=broken):
+                new = self.root / "malformed.zip"
+                with ZipFile(valid) as src, ZipFile(new, "w") as dst:
+                    table = json.loads(src.read(MANIFEST))
+                    if broken == self.local[0]:
+                        del table[broken]
+                    elif broken != LEDGER:
+                        table[broken] = sha256(b"abc").hexdigest()
+                    for key in table:
+                        dst.writestr(key, b"abc" if key == broken else src.read(key))
+                    dst.writestr(MANIFEST, json.dumps(table))
+                with self.assertRaises(ValueError):
+                    verify(new, restore=self.out)
+                self.assertFalse(self.out.exists())
+                self.assertFalse((self.root / "outside").exists())
+
+    def test_incomplete_or_linked_media(self):
+        missing = self.root / self.media[0]
+        missing.unlink()
+        with self.assertRaises(ValueError):
+            create(self.root, include_media=True)
+        missing.symlink_to(self.root / ".env")
+        with self.assertRaises(ValueError):
+            create(self.root, include_media=True)
+        (self.root / self.local[0]).unlink()
+        with self.assertRaises(ValueError):
+            create(self.root)
+
+
+if __name__ == "__main__":
+    unittest.main()

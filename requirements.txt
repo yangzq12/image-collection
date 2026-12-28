@@ -1,7 +1,9 @@
-# Knowledge construction, MCP, HTTP services and read-only checks of exported images
+# Unified application and MCP tools
 jsonschema==4.26.0
 mcp==2.4.1
+pydantic==2.14.4
 starlette==1.11.2
 uvicorn==0.58.0
 httpx2==2.18.2
 pillow==13.0.0
+python-multipart==0.0.37
