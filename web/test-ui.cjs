@@ -464,6 +464,7 @@ async function run() {
       await require('./test-browse.cjs')(browser, host)
       await require('./test-viewer.cjs')(browser, host)
       await require('./test-knowledge.cjs')(browser, host, tag)
+      await require('./test-notes.cjs')(browser, host, tag)
       await require('./test-drafts.cjs')(browser, host)
       await require('./test-creator.cjs')(browser, host)
       await require('./test-returning.cjs')(browser, host)

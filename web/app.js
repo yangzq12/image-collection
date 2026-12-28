@@ -1,14 +1,5 @@
-import {
-  wayLabel,
-  noteLabel,
-  observations,
-  editNote,
-  submitNote,
-  clearUpload,
-  learnMethod,
-  learningLabel,
-  submitMethod,
-} from './knowledge.js'
+import { wayLabel, noteLabel, observations, editNote, submitNote, oldNote, clearUpload } from './notes.js'
+import { learnMethod, learningLabel, submitMethod } from './knowledge.js'
 import { here, goTo, remember, visit, leaveDetails } from './navigation.js'
 import {
   frame,
@@ -632,7 +623,29 @@ async function stepPhoto(delta) {
 installViewer((delta) => stepPhoto(delta).catch(report))
 
 async function writeNote(form, remove) {
-  const result = await submitNote(form, remove)
+  let result
+  try {
+    result = await submitNote(form, remove)
+  } catch (err) {
+    if (err.status !== 409 || !form.dataset.image || !form.isConnected) throw err
+    const current = await api('photo/' + encode(form.dataset.image))
+    if (!form.isConnected) return
+    editing = current
+    editNote(current, null, oldNote(form))
+    return
+  }
+  if (result.duplicate) {
+    const current = await api('photo/' + encode(result.id))
+    if (!form.isConnected) return
+    clearUpload()
+    stack = visit('photo', result.id).trail
+    photoPointer = siblings().indexOf(current.id)
+    editing = current
+    document.title = current.title + ' · 图片知识库'
+    if (result.addition) return editNote(current, result.addition)
+    photoDetail(current)
+    return toast('图片已在库中，已打开原记录')
+  }
   if (form.isConnected) clearUpload()
   await refresh()
   if (!form.isConnected) return
@@ -645,16 +658,8 @@ async function writeNote(form, remove) {
     } else await loadPage()
   }
   if (!form.isConnected) return
-  await openDetail('photo', result.id)
-  toast(
-    result.duplicate
-      ? '图片已在库中，已打开原记录'
-      : result.removed
-        ? '已删除自己的观察'
-        : form.dataset.edit === 'upload'
-          ? '已收录'
-          : '已保存',
-  )
+  await openDetail('photo', result.id, false, null, form.dataset.edit === 'upload' ? null : stack.at(-1)?.group)
+  toast(result.removed ? '已删除自己的观察' : form.dataset.edit === 'upload' ? '已收录' : '已保存')
 }
 
 async function runAction(btn) {

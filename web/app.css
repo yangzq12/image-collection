@@ -3579,6 +3579,23 @@ body.first-plan .bar-actions {
   border-radius: 10px;
   overflow: hidden;
 }
+.note-state {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+.note-state .text-link {
+  font-size: 13px;
+  flex: none;
+}
+.stale-note p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.stale-note summary {
+  cursor: pointer;
+}
 .note-more {
   min-width: 0;
 }
