@@ -165,6 +165,7 @@ export async function api(path, payload, signal) {
   if (!response.ok || !result) {
     const error = new Error(result?.error || '请求未完成，请刷新重试')
     error.status = response.status
+    error.code = result?.code
     throw error
   }
   return result

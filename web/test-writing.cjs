@@ -244,7 +244,13 @@ async function main() {
     })
     await p.waitForFunction(() => document.querySelector('#description').value.includes('个人介绍'))
     await p.selectOption('[name=ratio]', '3:4')
+    await p.route('**/api/material/' + id, (r) => r.abort(), { times: 1 })
     await p.reload()
+    await open('.material-recovery')
+    await click('.inspect-product')
+    await open('.inspect-product img')
+    await p.waitForFunction(() => document.querySelector('.inspect-product img')?.naturalWidth > 0)
+    assert(!(await p.locator('.material-recovery').isVisible()))
     await open('.inspect-product')
     assert.equal(await p.getAttribute('.inspect-product', 'data-product'), id)
     assert.match(await p.inputValue('#description'), /个人介绍/)
@@ -252,6 +258,7 @@ async function main() {
     await click('.start-go')
     await open('.proof-card')
     await layout()
+    assert.match(await p.innerText('.journey-title h1'), /钥匙/)
     assert.equal(generation().length, 3)
     assert.equal(generation()[2][1].draw, true)
     assert.equal(count('paint'), 1)
@@ -280,10 +287,57 @@ async function main() {
     await click('.art-caption [download]')
     assert.match((await download).suggestedFilename(), /\.png$/i)
     await click('[data-tab=plans]')
+    await open('.plan-card:first-child a')
+    assert.match(await p.innerText('.plan-card:first-child h3'), /钥匙/)
     await click('.plan-card:first-child a')
     await open('.painting')
     assert.equal(generation().length, 3)
     assert.equal(count('paint'), 2)
+    // 保存尚未返回时仍允许改题，旧需求不能被擅自提交给岗位。
+    await click('[data-tab=create]')
+    await p.fill('#request', '这条先保存')
+    let allowSave
+    const slow = new Promise((resolve) => {
+      allowSave = resolve
+    })
+    await p.route(
+      '**/api/save',
+      async (r) => {
+        await slow
+        await r.continue()
+      },
+      { times: 1 },
+    )
+    const pending = p.waitForRequest('**/api/save')
+    await click('.start-go')
+    await pending
+    await p.fill('#request', '还没写完的下一条需求')
+    await p.locator('#request').press('Control+Enter')
+    allowSave()
+    await open('.start-error')
+    assert.match(await p.innerText('.start-error'), /输入有变化/)
+    assert.equal(await p.inputValue('#request'), '还没写完的下一条需求')
+    assert.equal(generation().length, 3)
+
+    // 切换到新的匿名空间，已失效的照片可移除，文字能单独导出。
+    await p.goto(host + '/#plan/new')
+    await p.fill('#editor [name=topic]', '这份方案需要重新附上照片')
+    await p.setInputFiles('#editor .products-input', join(folder, 'sample.png'))
+    await open('.inspect-product')
+    await context.clearCookies()
+    await p.evaluate(() => fetch('/api/info'))
+    await act('save')
+    await open('.material-recovery')
+    assert.equal(await p.locator('[data-act=save-copy]').count(), 0)
+    await act('export')
+    await open('.export-body pre')
+    assert.match(await p.innerText('.export-body pre'), /重新附上照片/)
+    await act('close')
+    await click('.remove-photo')
+    await act('save')
+    await saved()
+    assert.match(await p.inputValue('[name=topic]'), /重新附上照片/)
+    assert.equal(generation().length, 3)
     assert.deepEqual(errors, [])
     console.log('从首页上传和调整主图、导入介绍、照片起稿、连同生图、校对、修改前后对比与下载原图通过。')
   } catch (error) {

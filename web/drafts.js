@@ -3,7 +3,16 @@ import { read, persist, storageKeys, unique, cut } from './ui.js'
 
 export const fields = ['title', 'topic', 'intro', 'picture', 'line', 'design', 'confirm', 'ratio']
 export const entry = (project) => ({ id: project.id, revision: project.revision })
-export const nameOf = (p) => p.title?.trim() || cut(p.topic?.trim() || p.picture?.trim() || '未命名方案', 32)
+const fromPhoto = '请为素材中的主体设计一张海报'
+const fromText = '请根据提供的介绍设计一张海报'
+export const implicitRequest = (p) => (p.products.length ? fromPhoto : fromText)
+export function displayTopic(topic, subject) {
+  if (subject?.trim() && (topic === fromPhoto || topic === fromText))
+    return subject.includes('海报') ? subject : subject + ' · 海报'
+  return topic
+}
+export const nameOf = (p) =>
+  p.title?.trim() || cut(displayTopic(p.topic?.trim(), p.subject) || p.picture?.trim() || '未命名方案', 32)
 export const localId = (key) => /^d-[a-f0-9]{32}$/.test(key)
 export const newId = () => 'd-' + unique()
 const prefix = 'draft.'

@@ -173,10 +173,9 @@ class Net:
         return [i for i in self.items.values() if i["post"] == post and self.status(i["id"]) == "在用"]
 
     def on(self, layer):
+        """暂停方法只移除方法候选，岗位仍可按职责完成具体任务。"""
         return [
-            p
-            for p in self.posts.values()
-            if p["layer"] == layer and p.get("state", "在岗") == "在岗" and self.of(p["id"])
+            p for p in self.posts.values() if p["layer"] == layer and p.get("state", "在岗") == "在岗"
         ]
 
     def used(self, kind, key):
@@ -252,8 +251,11 @@ class Net:
             if f.get("score", 0) < 1:
                 continue
             skip = {h.get("item") for h in past if h["post"] == pid}
-            ranks = self.ranking(query, self.of(pid), skip, suggested=suggested)
-            if not ranks:
+            methods = self.of(pid)
+            ranks = self.ranking(query, methods, skip, suggested=suggested)
+            # 岗位没有在用方法时，同一题只允许一次凭岗位判断交付。
+            # 已把所有在用方法逐项用过，仍执行原来的同题避重规则。
+            if not ranks and (methods or uses[pid]):
                 continue
             factors = {
                 "探索": self.explore("posts", pid),
@@ -261,6 +263,8 @@ class Net:
                 "同题": -0.5 * uses[pid],
             }
             why = [f["why"]]
+            if not methods:
+                why.append("本岗暂无在用方法，直接依据题目和素材来设计。")
             if uses[pid]:
                 why.append(f"同题已用过{uses[pid]}次，这次换一组知识。")
                 # 之前过不了「先问」的候选先让位。未采用不等于停用，其他题仍按原规则选。
@@ -304,7 +308,11 @@ class Net:
             pid = row["post"]
             row["score"] = round(sum(row["factors"].values()), 3)
             row["tiebreak"] = round(
-                max(ranked[i]["factors"]["字词"] + ranked[i]["factors"]["适用"] for i in row["items"]), 3
+                max(
+                    (ranked[i]["factors"]["字词"] + ranked[i]["factors"]["适用"] for i in row["items"]),
+                    default=0.0,
+                ),
+                3,
             )
             row["fresh"] = uses[pid] == 0
         candidates.sort(key=lambda r: (not r["fresh"], -r["score"], -r["tiebreak"], r["post"]))

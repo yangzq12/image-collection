@@ -17,7 +17,7 @@ import {
   options,
 } from './ui.js'
 import { active, sameBrief, rememberChoice, confirmCreation } from './writing.js'
-import { entry, nameOf, readDraft } from './drafts.js'
+import { entry, nameOf, readDraft, displayTopic } from './drafts.js'
 import { here, remember } from './navigation.js'
 import { originalPhotos, position, network, connect, disconnect } from './network.js'
 import { inspectPhoto } from './materials.js'
@@ -89,7 +89,7 @@ function header(m) {
   </div>
   <header class="journey-title">
     <div>${demo ? '<span class="demo-badge">真实示例 · 只读</span>' : ''}
-    <h1>${e(cut(j?.topic || m.art?.manual?.topic || nameOf(p), 95))}</h1></div>
+    <h1>${e(cut(displayTopic(j?.topic, j?.network.intake?.subject) || m.art?.manual?.topic || nameOf(p), 95))}</h1></div>
     <div class="brief-strip">${originalPhotos(materials.products)}
       ${[
         j ? j.ratio : materials.ratio,
@@ -299,7 +299,9 @@ function present(m) {
     if (!valid.includes(m.selected) || (!m.pinned && j.state === 'done')) m.selected = valid[0] || 1
   } else m.selected = 0
   findArt(m)
-  document.title = cut(j?.topic || m.art?.manual?.topic || nameOf(m.record), 35) + ' · 图片知识库'
+  document.title =
+    cut(displayTopic(j?.topic, j?.network.intake?.subject) || m.art?.manual?.topic || nameOf(m.record), 35) +
+    ' · 图片知识库'
   const holding = document.activeElement?.closest('[data-act]')
   const focused = holding && main.contains(holding) ? [holding.dataset.act, holding.dataset.key] : null
   const expanded = new Set($$('details[open]', main).map((el) => el.className))

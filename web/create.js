@@ -1,5 +1,5 @@
 import { $, main, state, api, icon, escape as e, options, number, unique, media, toast, refresh } from './ui.js'
-import { materialFields, bindMaterials } from './materials.js'
+import { materialFields, bindMaterials, reloadProducts } from './materials.js'
 import {
   preference,
   quantities,
@@ -9,7 +9,7 @@ import {
   projectStatus,
   followProgress,
 } from './writing.js'
-import { content, entry, nameOf, newId, writeDraft } from './drafts.js'
+import { content, entry, nameOf, implicitRequest, newId, writeDraft } from './drafts.js'
 
 let desk = null
 let samples
@@ -201,7 +201,7 @@ export async function startSubmit(form) {
     form.elements.topic.focus()
     return
   }
-  data.topic = text || (data.products.length ? '请为素材中的主体设计一张海报' : '请根据提供的介绍设计一张海报')
+  data.topic = text || implicitRequest(data)
   if (!state.info.codex) {
     await refresh()
     if (desk !== page) return
@@ -251,7 +251,10 @@ export async function startSubmit(form) {
     cache(null)
     location.hash = url
   } catch (err) {
-    if (desk === page) errorOn(form, err.message, page.saved?.p.id)
+    if (desk === page) {
+      if (err.code === 'material_missing') reloadProducts(form)
+      errorOn(form, err.message, page.saved?.sign === sign ? page.saved.p.id : null)
+    }
   } finally {
     busy.textContent =
       config.draw === form.elements.draw.checked

@@ -164,7 +164,7 @@ export function retryOriginal(p) {
 function failed(img) {
   const fallback = document.createElement('span')
   fallback.className = 'no-photo'
-  fallback.textContent = '图片未加载'
+  fallback.textContent = img.closest('.inspect-product') ? '重新加载' : '图片未加载'
   fallback.dataset.retry = img.getAttribute('src')
   fallback.dataset.alt = img.alt
   img.replaceWith(fallback)

@@ -23,6 +23,7 @@ export function materialFields(data) {
   const open = !!data.intro
   return `<div class="materials">
       <div class="product-strip" hidden></div>
+      <p class="material-recovery" role="status">有照片未加载，点照片重试。若已更换浏览器或清除网站数据，请移除失效的照片后重新添加。</p>
       <div class="material-buttons">
         <input type="file" class="products-input" accept="image/png,image/webp,image/jpeg" multiple hidden>
         <button type="button" class="attach-product" aria-label="添加照片" title="JPG、PNG 或 WebP，最多 3 张">${icon('photo', 18)}添加照片</button>
@@ -181,6 +182,16 @@ async function openPhotos(holder, ids, apply) {
   await load()
 }
 
+function retryPreview(button) {
+  const image = new Image()
+  image.alt = button.getAttribute('aria-label')
+  image.src = productUrl(button.dataset.product) + '?retry=' + Date.now()
+  button.replaceChildren(image)
+}
+export function reloadProducts(form) {
+  for (const btn of $$('.inspect-product', form)) retryPreview(btn)
+}
+
 export function bindMaterials(container, data, commit) {
   const holder = $('.materials', container),
     files = $('.products-input', holder),
@@ -283,7 +294,7 @@ export function bindMaterials(container, data, commit) {
     const btn = ev.target.closest('button')
     if (!btn) return
     const { remove, primary, product } = btn.dataset
-    if (product) return inspectPhoto(product)
+    if (product) return $('.no-photo', btn) ? retryPreview(btn) : inspectPhoto(product)
     ids = ids.filter((id) => id !== (remove || primary))
     if (primary) ids.unshift(primary)
     render(true)

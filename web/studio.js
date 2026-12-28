@@ -21,7 +21,7 @@ import {
 } from './ui.js'
 import { renamePage } from './navigation.js'
 import { active, sameBrief, confirmCreation, preference } from './writing.js'
-import { materialFields, bindMaterials } from './materials.js'
+import { materialFields, bindMaterials, reloadProducts } from './materials.js'
 import { paintForm, artThumb, phases } from './artwork.js'
 import { methodField } from './methods.js'
 import { pickImages, combine, limits } from './picker.js'
@@ -37,6 +37,7 @@ import {
 
 import {
   nameOf,
+  implicitRequest,
   fields,
   entry,
   blank,
@@ -457,7 +458,7 @@ export async function workspace(view, id) {
 function validateDraft() {
   if ($('#editor')?.dataset.attaching) throw new Error('请等素材处理完成')
   if (!draft?.topic.trim() && (draft?.products.length || draft?.intro.trim())) {
-    draft.topic = draft.products.length ? '请为素材中的主体设计一张海报' : '请根据提供的介绍设计一张海报'
+    draft.topic = implicitRequest(draft)
     $('#editor [name=topic]').value = draft.topic
     markDirty()
   }
@@ -502,7 +503,10 @@ async function saveDraft() {
     renderProgress()
     return record
   } catch (err) {
-    if ([404, 409].includes(err.status) && revision === page && slot === key) {
+    if (err.code === 'material_missing' && revision === page && slot === key) {
+      if (panel.open) close()
+      reloadProducts($('#editor'))
+    } else if ([404, 409].includes(err.status) && revision === page && slot === key) {
       picked = { tmp: payload(), slot, edit }
       show(`<div class="dialog-bar"><h2 id="panel-name">${err.status === 404 ? '无法访问原方案' : '方案已更新'}</h2>${panelClose}</div><div class="form-pad">
         <p>当前文字仍在这里。可以另存一份，原方案不会被更改。</p>
@@ -519,7 +523,8 @@ async function saveDraft() {
 async function exportDraft() {
   validateDraft()
   const mark = revision
-  const body = payload()
+  // 交付说明不含私有照片。即便照片访问已失效，仍能导出当前文字。
+  const body = { ...payload(), products: [] }
   show(`<div class="dialog-bar"><h2 id="panel-name">正在检查…</h2>${panelClose}</div>`)
   const loading = panel.firstElementChild
   try {

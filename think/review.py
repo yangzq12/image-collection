@@ -230,7 +230,8 @@ def report(net, op="status", key=None):
         "flagged": focus,
         "different_by_kind": contrasts(kinds),
         "new_links": [k for k, v in links(net).items() if not v["prior"] and v["used"]],
-        "inactive_posts": [p for p in net.posts if not net.of(p)],
+        "inactive_posts": [p for p, v in net.posts.items() if v.get("state", "在岗") != "在岗"],
+        "posts_without_methods": [p for p in net.posts if not net.of(p)],
     }
 
 

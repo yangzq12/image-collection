@@ -357,6 +357,15 @@ def create_app(studio):
         return remember(request, JSONResponse(result))
 
     async def failure(request, exc):
+        if isinstance(exc, materials.UnavailablePhoto):
+            return JSONResponse(
+                {
+                    "error": "有照片在当前浏览器中不可用，请移除后重新添加。已输入的文字会保留。",
+                    "code": "material_missing",
+                },
+                status_code=404,
+                headers={"Cache-Control": "no-store"},
+            )
         if isinstance(exc, (RecursionError, UnicodeError, json.JSONDecodeError)):
             return error("提交的数据格式不正确", 400)
         return error(*describe(exc))

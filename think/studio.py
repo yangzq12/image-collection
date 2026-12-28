@@ -265,14 +265,22 @@ class Studio:
             )
         }
         rows = self.db.rows(
-            """SELECT p.*, x.revision AS shared
+            """SELECT p.*, x.revision AS shared, json_extract(t.body,'$.intake.subject') AS subject
                 FROM projects p JOIN project_spaces s USING(id)
                 LEFT JOIN shared_plans x ON x.project=p.id
+                LEFT JOIN project_runs latest ON latest.rowid=(
+                    SELECT r.rowid FROM project_runs r WHERE r.project=p.id ORDER BY r.rowid DESC LIMIT 1)
+                    AND json_extract(latest.original,'$.topic')=json_extract(p.body,'$.topic')
+                    AND json_extract(latest.original,'$.products')=json_extract(p.body,'$.products')
+                    AND json_extract(latest.original,'$.intro')=json_extract(p.body,'$.intro')
+                LEFT JOIN jobs j ON j.token=latest.token
+                LEFT JOIN sessions t ON t.sid=j.sid
                 WHERE s.space=? AND archived=? AND
                 instr(lower(json_extract(p.body,'$.title')||char(10)||json_extract(p.body,'$.topic')||
                     char(10)||json_extract(p.body,'$.picture')||char(10)||json_extract(p.body,'$.line')||
                     char(10)||json_extract(p.body,'$.design')||char(10)||json_extract(p.body,'$.confirm')||
-                    char(10)||coalesce(json_extract(p.body,'$.intro'),'')),lower(?))
+                    char(10)||coalesce(json_extract(p.body,'$.intro'),'')||
+                    char(10)||coalesce(json_extract(t.body,'$.intake.subject'),'')),lower(?))
                 ORDER BY p.updated DESC,p.rowid DESC LIMIT 25 OFFSET ?""",
             (self.space, archived, query, offset),
         )
@@ -290,6 +298,7 @@ class Studio:
                     "shared": row["shared"],
                     "archived": bool(row["archived"]),
                     "title": data["title"],
+                    "subject": row["subject"] or "",
                     "topic": data["topic"],
                     "picture": data["picture"][:140],
                     "images": len(images),

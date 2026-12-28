@@ -85,10 +85,14 @@ def upload(db, space, raw):
         )
 
 
+class UnavailablePhoto(KeyError):
+    """访问空间已变化或未使用的素材已被删除。"""
+
+
 def validate(db, space, ids):
     keys = strings(ids, 3)
     if any(not db.first("SELECT 1 FROM materials WHERE space=? AND id=?", (space, key)) for key in keys):
-        raise KeyError("素材不在当前浏览器的空间内")
+        raise UnavailablePhoto("素材不在当前浏览器的空间内")
     return keys
 
 

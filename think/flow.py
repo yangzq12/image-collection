@@ -177,6 +177,8 @@ class Flow:
     def post_text(self, pid, items, *, brief=False):
         p = PLAIN if pid == "X" else self.net.posts[pid]
         out = [f"【岗位 {pid} {p['name']}（{p['job']}）】", f"定位　{p['owns']}", f"怎么想　{p['how']}"]
+        if not items and pid != "X":
+            out.append("暂无可选方法。依据本岗职责和题目资料做决定，item 填空字符串，不引用方法。")
         if brief:
             for key in items:
                 m = self.net.items[key]

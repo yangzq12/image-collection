@@ -203,6 +203,26 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(len(self.flow.net.of("E5")), 4)
         self.assertEqual(len(self.flow.net.of("P1")), 4)
 
+    def test_roles_can_work_without_attributing_inactive_methods(self):
+        net = self.flow.net
+        for key in list(net.items):
+            if net.items[key]["post"] in ("D2", "E3", "P1", "E5"):
+                net.override(key, "停用·人工", "测试岗位不依赖候选方法")
+        self.assertFalse(net.of("E3"))
+        self.assertIn("E3", {p["id"] for p in net.on("元素")})
+        result = self.play(n=1, needs=["E3", "P1"], scores={"D2": 2})
+        self.assertEqual(len(result["ideas"]), 1)
+        route = result["trail"][0]
+        self.assertEqual((route["post"], route["元素"], route["表现"]), ("D2", ["E3"], ["P1"]))
+        self.assertEqual(route["used_items"], [])
+        self.assertEqual(route["checked"], [])
+        self.assertEqual(self.play(n=1, needs=["E3", "P1"], scores={"D2": 2})["ideas"], [])
+        direct = complete(
+            self.flow, self.flow.open("钥匙保管提示牌", 1), lambda tasks: fixture(tasks, plain=True)
+        )
+        self.assertEqual(direct["trail"][0]["元素"], ["E5"])
+        self.assertFalse(direct["trail"][0]["used_items"])
+
     def test_requested_only(self):
         for need in [["P1"], ["E5"], ["E1", "P4"], ["E1", "P3", "E4"]]:
             self.flow = Flow(Net.isolated(), keep=False)

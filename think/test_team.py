@@ -160,7 +160,9 @@ class CreativeSpace(unittest.TestCase):
         with Image.open(BytesIO(r.content)) as picture:
             self.assertEqual(picture.size, (384, 864))
             self.assertFalse(picture.getexif())
-        self.post("save", {"topic": "新海报", "products": [key]}, 404, self.b)
+        missing = self.post("save", {"topic": "新海报", "products": [key]}, 404, self.b)
+        self.assertEqual(missing["code"], "material_missing")
+        self.assertNotIn(key, missing["error"])
         self.post("save", {"topic": "数量", "products": [key] * 4}, 400)
         self.post("save", {"topic": "资料", "intro": "长" * 6001}, 400)
         p = self.plan()
@@ -373,6 +375,21 @@ class CreativeSpace(unittest.TestCase):
         self.assertFalse(changed["runs"][0]["matches"])
         self.post("paint", self.request(changed, source=req["token"], number=1), 409)
         self.draw.assert_not_called()
+
+    def test_find_a_photograph_by_the_recognized_subject(self):
+        record = self.plan(topic="请为素材中的主体设计一张海报")
+        req = self.request(record)
+        self.post("generate", req)
+        self.wait(req)
+
+        def find(browser=None):
+            return self.post("plans", {"query": "钥匙"}, browser=browser)["projects"]
+
+        self.assertEqual(find()[0]["subject"], "钥匙")
+        self.assertEqual(find()[0]["topic"], record["topic"])
+        self.assertEqual(find(self.b), [])
+        self.post("save", {**record, "products": [], "intro": "换成了另一种商品"})
+        self.assertEqual(find(), [])
 
     def test_progress_is_private_and_never_resends_the_brief(self):
         record = self.plan(picture="钥匙")
