@@ -552,7 +552,7 @@ export async function action(btn, navigate) {
     return lookAt('.process')
   }
   if (act === 'journey-result') return lookAt('.result-sheet')
-  if (act === 'journey-use' && m.demo) return useExample(m.book)
+  if (act === 'journey-use' && m.demo) return useExample(m.book, () => current === m)
   if (act === 'journey-enlarge' || act === 'journey-compare') return enlarge(m, act === 'journey-compare')
   if (act === 'journey-copy') return copy(selectedIdea(m)['制作说明'], btn)
   if (

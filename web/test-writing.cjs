@@ -218,6 +218,34 @@ async function main() {
     await click('[data-tab=create]')
     await click('.start-go')
     await open('.start-error')
+    const paste = async (selector, value) =>
+      p.locator(selector).evaluate((el, text) => {
+        const dt = new DataTransfer()
+        dt.setData('text/plain', text)
+        const event = new Event('paste', { bubbles: true, cancelable: true })
+        Object.defineProperty(event, 'clipboardData', { value: dt })
+        return el.dispatchEvent(event)
+      }, value)
+    const long = '旧工坊的介绍。'.repeat(125) + '只在门店出售。'
+    await p.fill('#request', '一张宣传图')
+    assert.equal(await paste('#request', long), false)
+    assert.equal(await p.inputValue('#request'), '一张宣传图')
+    assert.equal(await p.inputValue('#description'), long)
+    assert.match(await p.innerText('.intro-hint'), /已全部放进介绍/)
+    await click('.add-intro')
+    assert.match(await p.innerText('.add-intro'), /已附介绍/)
+    await click('.add-intro')
+    assert.equal(await paste('#description', '长'.repeat(6001)), false)
+    assert.equal(await p.inputValue('#description'), long)
+    assert.match(await p.innerText('.intro-hint'), /没有插入/)
+    await p.reload()
+    await open('#description')
+    assert.equal(await p.inputValue('#description'), long)
+    assert.equal(await p.inputValue('#request'), '一张宣传图')
+    await p.fill('#request', '')
+    await p.fill('#description', '')
+    await click('.add-intro')
+    console.log('超长粘贴转入介绍、超限时不截断、关闭与刷新后保留通过。')
     await p.setInputFiles('#start-form .products-input', [
       join(folder, 'sample.png'),
       join(folder, 'sample2.png'),
@@ -425,6 +453,38 @@ async function main() {
     await open('.result-sheet')
     assert.equal(generation().length, 5)
     console.log('从已选方向换个思路、保留原稿、回看画面偏好通过。')
+    // 连接中断的首页先保存资料。恢复连接和切换页面都不会代替用户确认。
+    const infoPath = '**/api/info*'
+    let online = false
+    const goOffline = async (r) => {
+      const response = await r.fetch()
+      const value = await response.json()
+      await r.fulfill({ json: { ...value, codex: online } })
+    }
+    await p.route(infoPath, goOffline)
+    await p.goto(host + '/?offline=1')
+    await open('[data-act=start-connect]')
+    assert.match(await p.innerText('.start-go'), /保存为方案/)
+    assert(!(await p.locator('.start-toggle').isVisible()))
+    await p.fill('#request', '离线准备的春季展览海报')
+    await click('.add-intro')
+    await p.fill('#description', '纸本艺术联展，入场时间待确认。')
+    await click('.start-go')
+    await open('#editor')
+    assert.equal(await p.inputValue('#editor [name=topic]'), '离线准备的春季展览海报')
+    assert.equal(await p.inputValue('#description'), '纸本艺术联展，入场时间待确认。')
+    await click('[data-tab=create]')
+    await open('[data-act=start-connect]')
+    await p.fill('#request', '准备另一张海报')
+    online = true
+    await act('start-connect')
+    await open('.start-toggle')
+    assert.equal(await p.inputValue('#request'), '准备另一张海报')
+    assert.match(await p.innerText('.start-go'), /生成图片思路/)
+    assert.equal(generation().length, 5)
+    assert.equal(count('paint'), 2)
+    await p.unroute(infoPath, goOffline)
+    console.log('断开时先保存，重新连接后保留资料且不自动发起任务。')
     assert.deepEqual(errors, [])
     console.log('手稿历史、改题保护、素材失效恢复和说明题按真实分工回放通过。')
     console.log('从首页上传和调整主图、导入介绍、照片起稿、连同生图、校对、修改前后对比与下载原图通过。')

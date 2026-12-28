@@ -1,14 +1,6 @@
 import { $, main, state, api, icon, escape as e, options, number, unique, media, toast, refresh } from './ui.js'
 import { materialFields, bindMaterials, reloadProducts } from './materials.js'
-import {
-  preference,
-  quantities,
-  generationNotice,
-  noClient,
-  working,
-  projectStatus,
-  followProgress,
-} from './writing.js'
+import { preference, quantities, generationNotice, working, projectStatus, followProgress } from './writing.js'
 import { content, entry, nameOf, implicitRequest, newId, writeDraft } from './drafts.js'
 
 let desk = null
@@ -16,9 +8,10 @@ let samples
 const key = 'ic.composer'
 const seed = { topic: '', intro: '', products: [], ratio: '', n: '2' }
 const examples = ['给这款咖啡做一张海报', '给周末旧书交换会做张招募海报', '给新到的背包做一张商品主图']
+let localCopy
 const loadInput = () => {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(key))
+    const saved = JSON.parse(localCopy === undefined ? sessionStorage.getItem(key) : localCopy)
     if (saved && typeof saved === 'object')
       return { ...seed, ...content(saved), n: ['1', '2', '3'].includes(saved.n) ? saved.n : '2' }
   } catch {
@@ -30,8 +23,10 @@ function cache(input) {
   try {
     if (input) sessionStorage.setItem(key, JSON.stringify(input))
     else sessionStorage.removeItem(key)
+    localCopy = undefined
   } catch {
-    /* 不影响当前输入。 */
+    if (input && localCopy === undefined) toast('浏览器无法暂存。离开或刷新前请先保存。')
+    localCopy = JSON.stringify(input)
   }
 }
 
@@ -86,14 +81,28 @@ function createForm(input) {
         <label class="start-select"><select name="n" aria-label="方向数量">${quantities(input.n)}</select>${icon('down', 14)}</label>
         <label class="start-toggle"><input type="checkbox" name="draw">同时生成推荐图</label>
       </div>
-      <button class="btn accent start-go" type="submit">${icon('spark', 20)}<span>生成图片思路</span>${icon('next', 19)}</button>
-      <small class="notice">${state.info.codex ? generationNotice : noClient}</small>
+      <button class="btn accent start-go" type="submit"></button>
+      <small class="notice"></small>
       <div class="start-error" role="alert" hidden></div>
     </form>
     <div class="examples"><span>试一试</span>${['咖啡海报', '旧书交换会', '背包主图']
       .map((name, i) => `<button type="button" data-act="start-fill" data-key="${i}">${e(name)}</button>`)
       .join('')}</div>
   </div>`
+}
+
+function actionName(page) {
+  if (!page.ready) return '保存为方案'
+  return page.form.elements.draw.checked ? '生成思路和推荐图' : '生成图片思路'
+}
+function renderActions(page) {
+  const { ready, form } = page
+  for (const key of ['draw', 'n']) form.elements[key].closest('label').hidden = !ready
+  $('.start-go', form).innerHTML =
+    `${icon(ready ? 'spark' : 'save', 20)}<span>${actionName(page)}</span>${icon('next', 19)}`
+  $('.notice', form).innerHTML = ready
+    ? e(generationNotice)
+    : '本站暂未连接 Codex，可以先保存资料，稍后再生成。<button type="button" class="text-link" data-act="start-connect">重新检查</button>'
 }
 
 function rail(rows) {
@@ -137,17 +146,18 @@ function latest(rows) {
 export async function startPage(firstPage) {
   if (firstPage?.pictures) samples = firstPage.pictures
   const input = loadInput()
-  const page = (desk = { input, saved: null })
+  const page = (desk = { input, saved: null, ready: state.info.codex })
   main.innerHTML = `<div class="create-wrap">
     <section class="start-layout">${createForm(input)}${preview(input.topic === examples[1])}</section>
     <section id="recent-projects" aria-label="最近创作"></section>
     <section id="library-picks" aria-label="图片案例"></section>
   </div>`
   const form = (page.form = $('#start-form'))
+  renderActions(page)
   const take = () => {
     for (const field of ['topic', 'ratio', 'intro', 'n']) input[field] = form.elements[field].value
     $('.start-error', form).hidden = true
-    $('.start-go span', form).textContent = form.elements.draw.checked ? '生成思路和推荐图' : '生成图片思路'
+    if (!form.dataset.busy) $('.start-go span', form).textContent = actionName(page)
     cache(input)
   }
   bindMaterials(form, input, (products) => {
@@ -202,21 +212,10 @@ export async function startSubmit(form) {
     return
   }
   data.topic = text || implicitRequest(data)
-  if (!state.info.codex) {
-    await refresh()
-    if (desk !== page) return
-    if (!state.info.codex) {
-      errorOn(form, noClient)
-      return
-    }
-    $('.notice', form).textContent = generationNotice
-    errorOn(form, 'Codex 已连接，请再点一次开始生成。')
-    return
-  }
+  const saveOnly = !page.ready
   const config = { n: Number(input.n), draw: form.elements.draw.checked }
   const sign = JSON.stringify([data, config])
   const busy = $('.start-go span', form)
-  const old = busy.textContent
   busy.textContent = '正在保存需求…'
   form.setAttribute('aria-busy', 'true')
   try {
@@ -235,7 +234,13 @@ export async function startSubmit(form) {
       JSON.stringify(data.products) !== JSON.stringify(input.products) ||
       form.dataset.attaching
     if (changed()) {
-      errorOn(form, '刚才的内容已保存，输入有变化，请确认新内容后再生成。', p.id)
+      errorOn(form, '刚才的内容已保存，输入有变化，请确认后再提交。', p.id)
+      return
+    }
+    if (saveOnly) {
+      cache(null)
+      location.hash = 'plan/' + p.id
+      toast('方案已保存')
       return
     }
     busy.textContent = '正在分配岗位…'
@@ -256,12 +261,7 @@ export async function startSubmit(form) {
       errorOn(form, err.message, page.saved?.sign === sign ? page.saved.p.id : null)
     }
   } finally {
-    busy.textContent =
-      config.draw === form.elements.draw.checked
-        ? old
-        : form.elements.draw.checked
-          ? '生成思路和推荐图'
-          : '生成图片思路'
+    busy.textContent = actionName(page)
     form.removeAttribute('aria-busy')
   }
 }
@@ -283,7 +283,11 @@ export function editInput() {
 // 等候新示例的缩略图可见，避免慢连接下先出现一张空白卡片。
 async function switchPreview(page, book) {
   const wrap = $('.case-wrap')
-  if (!wrap || !!$('.book-case') === book) return
+  if (!wrap) return
+  if (!!$('.book-case') === book) {
+    page.preview = null
+    return
+  }
   const buffer = document.createElement('div')
   buffer.innerHTML = preview(book)
   const pending = (page.preview = buffer)
@@ -302,6 +306,25 @@ async function switchPreview(page, book) {
 export async function startAction(button) {
   const page = desk
   if (!page) return
+  if (button.dataset.act === 'start-connect') {
+    if (page.form.dataset.busy) return
+    button.textContent = '检查中…'
+    try {
+      await refresh()
+      if (desk !== page || page.form.dataset.busy) return
+      if (!state.info.codex) {
+        toast('暂时还未连接，可以先保存方案')
+        return
+      }
+      page.ready = true
+      renderActions(page)
+      $('.start-go', page.form).focus({ preventScroll: true })
+      toast('Codex 已连接，请确认后开始生成')
+    } finally {
+      button.textContent = '重新检查'
+    }
+    return
+  }
   if (button.dataset.act === 'start-switch') {
     return switchPreview(page, button.dataset.key === 'book')
   }
@@ -321,17 +344,20 @@ export async function startAction(button) {
   form.scrollIntoView({ block: 'nearest' })
 }
 
-export async function useExample(book = false) {
-  const data = loadInput()
+export async function useExample(book, isCurrent) {
   let fields = { topic: examples[1] }
   if (!book) {
     const image = await fetch('/api/example/product-full.webp')
     if (!image.ok) throw new Error('暂时无法读取示例照片')
+    if (!isCurrent()) return
     const upload = new FormData()
     upload.set('image', await image.blob(), 'NIVO.webp')
+    if (!isCurrent()) return
     const { id } = await api('material', upload)
     fields = { topic: examples[0], intro: 'NIVO 冷萃咖啡，门店有售。', products: [id] }
   }
+  if (!isCurrent()) return
+  const data = loadInput()
   if (data.topic || data.intro || data.products.length) {
     const draft = newId()
     if (!writeDraft(draft, data).safe) throw new Error('请先保存正在编辑的需求')

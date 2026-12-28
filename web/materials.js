@@ -27,16 +27,17 @@ export function materialFields(data) {
       <div class="material-buttons">
         <input type="file" class="products-input" accept="image/png,image/webp,image/jpeg" multiple hidden>
         <button type="button" class="attach-product" aria-label="添加照片" title="JPG、PNG 或 WebP，最多 3 张">${icon('photo', 18)}添加照片</button>
-        <button type="button" class="add-intro" aria-controls="intro" aria-expanded="${open}">${icon('plan', 17)}补充介绍</button>
+        <button type="button" class="add-intro" aria-controls="intro" aria-expanded="${open}">${icon('plan', 17)}<span>${open ? '收起介绍' : '补充介绍'}</span></button>
         <button class="my-materials" type="button" hidden>已有照片</button>
         <span class="material-state" role="status"></span>
       </div>
       <p class="material-privacy" hidden>照片保存在这个浏览器对应的方案空间，不加入共享图库。</p>
       <div id="intro" ${open ? '' : 'hidden'}>
-        <div class="intro-label"><label for="description">已有介绍</label>
+        <div class="intro-label"><label for="description">已有介绍 <small class="intro-count"></small></label>
         <input type="file" class="notes-input" accept=".txt,.md,text/plain,text/markdown" hidden>
         <button type="button" class="insert-notes text-link">导入文字</button></div>
         <textarea rows="3" id="description" name="intro" maxlength="6000" placeholder="粘贴已有介绍、包装上的字或需要保留的信息。">${e(data.intro || '')}</textarea>
+        <p class="intro-hint" role="status" hidden></p>
       </div>
     </div>`
 }
@@ -203,7 +204,9 @@ export function bindMaterials(container, data, commit) {
     privacy = $('.material-privacy', holder),
     expand = $('.add-intro', holder),
     message = $('.material-state', holder),
-    notes = $('.notes-input', holder)
+    notes = $('.notes-input', holder),
+    hint = $('.intro-hint', holder),
+    topic = container.elements.topic
   let pending = false
   let ids = (data.products || []).filter(safe).slice(0, max)
   function render(save = false) {
@@ -216,21 +219,44 @@ export function bindMaterials(container, data, commit) {
     add.title = ids.length === max ? '最多 3 张，移除后可更换' : 'JPG、PNG 或 WebP，支持拖放和粘贴'
     if (save) commit([...ids])
   }
+  function introState() {
+    const length = field.value.length
+    $('.intro-count', holder).textContent = length ? `${length} / ${field.maxLength}` : ''
+    $('span', expand).textContent = !intro.hidden ? '收起介绍' : field.value.trim() ? '已附介绍' : '补充介绍'
+  }
   function toggleIntro(open) {
     intro.hidden = !open
     expand.setAttribute('aria-expanded', String(open))
+    introState()
     if (open) field.focus({ preventScroll: true })
+  }
+  field.addEventListener('input', () => {
+    hint.hidden = true
+    introState()
+  })
+  introState()
+  function inform(message) {
+    hint.textContent = message
+    hint.hidden = false
+  }
+  function appendText(text, auto = false) {
+    if (!holder.isConnected) return
+    const newText = [field.value, text].filter(Boolean).join('\n')
+    if (newText.length > field.maxLength) throw new Error('介绍最多 6000 字。没有插入这段文字，请精简后再试。')
+    toggleIntro(true)
+    field.value = newText
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    field.setSelectionRange(newText.length, newText.length)
+    if (auto) {
+      inform('粘贴内容超过题目框上限，已全部放进介绍。原题目保留，也可以留空。')
+      field.scrollIntoView({ block: 'nearest' })
+    }
   }
   async function insert(file) {
     if (file.size > 64 * 1024) throw new Error('请导入不超过 64 KB 的 UTF-8 文字文件')
     const text = await file.text()
     if (text.includes('\ufffd') || text.includes('\0')) throw new Error('请将文字保存为 UTF-8，或直接粘贴介绍')
-    const newText = [field.value.trim(), text.trim()].filter(Boolean).join('\n')
-    if (newText.length > field.maxLength) throw new Error('介绍最多 6000 字，请精简后再试')
-    if (!holder.isConnected) return
-    toggleIntro(true)
-    field.value = newText
-    field.dispatchEvent(new Event('input', { bubbles: true }))
+    appendText(text.trim())
   }
   async function attach(list) {
     if (pending) throw new Error('请等上一张照片处理完成')
@@ -301,9 +327,28 @@ export function bindMaterials(container, data, commit) {
     ;(primary ? $('.inspect-product', strip) : add).focus({ preventScroll: true })
   }
   container.addEventListener('paste', (ev) => {
-    if (!ev.clipboardData?.files?.length) return
+    const data = ev.clipboardData
+    const el = ev.target
+    if (!data || files.matches(':disabled')) return
+    if (data.files?.length) {
+      ev.preventDefault()
+      input(data.files)
+      return
+    }
+    if (el !== topic && el !== field) return
+    // 原生 maxlength 会静默截断粘贴，不能丢掉末尾的配料、价格或活动条件。
+    const text = data.getData('text/plain').replace(/\r\n?/g, '\n')
+    if (!text || text.length + el.value.length - (el.selectionEnd - el.selectionStart) <= el.maxLength) return
     ev.preventDefault()
-    input(ev.clipboardData.files)
+    if (el === topic) {
+      try {
+        appendText(text, true)
+      } catch (err) {
+        toast(err.message)
+      }
+    } else {
+      inform('介绍最多 6000 字。没有插入这段文字，请精简后再试。')
+    }
   })
   container.addEventListener('dragover', (ev) => {
     if (!ev.dataTransfer?.types?.includes('Files')) return
