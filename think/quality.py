@@ -63,7 +63,7 @@ def publication_check(read, confirm):
     return " ".join(notes)
 
 
-def rendering(topic, idea, ratio=""):
+def rendering(topic, idea, ratio="", adjustment=""):
     """将已确定的单条方案整理成可交付的文生图说明。只带题目和画面决定。"""
     core = idea["创意"]
     parts = [
@@ -71,6 +71,8 @@ def rendering(topic, idea, ratio=""):
         "只制作这一个画面，不拼入其他方案。",
         core["画面"],
     ]
+    if adjustment:
+        parts.insert(1, "本轮画面偏好（仅用于设计，不是商品事实，不另加文字）\n" + adjustment)
     if idea.get("发布前核对"):
         parts.append("制作前需要核实（不印在画面上）　" + idea["发布前核对"])
         parts.append("资料未齐时预留对应空间，不自行填数，也不印占位字。")

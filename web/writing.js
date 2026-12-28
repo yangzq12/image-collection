@@ -1,5 +1,6 @@
 // 用户确认使用服务器上的 Codex。保存、检索、预览和回看不发送生成请求。
-import { escape as e, panelClose, show, state, read, persist, options, icon, api } from './ui.js'
+import { escape as e, panelClose, show, state, read, persist, options, icon, api, unique, cut } from './ui.js'
+import { entry, displayTopic } from './drafts.js'
 
 const normalized = (value) => (value || '').trim().replace(/\s+/g, ' ')
 const sameList = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || [])
@@ -137,7 +138,30 @@ export const quantities = (current = '2') =>
 export const generationNotice = '生成时将需求、介绍、素材照片与相关方法交给 Codex，使用本站的 ChatGPT 额度。'
 export const noClient = '本站暂未连接 Codex。你可以先整理资料、保存方案或浏览案例。'
 
-export function confirmCreation(draft, retry) {
+export function requestRun(form, record) {
+  const data = new FormData(form)
+  if (!form.dataset.token) form.dataset.token = unique()
+  const basedOn = form.dataset.source
+  const extra = basedOn
+    ? {
+        basedOn,
+        number: Number(form.dataset.number),
+        adjustment: data.get('adjustment').trim(),
+      }
+    : {}
+  return api('generate', {
+    ...entry(record),
+    confirmed: true,
+    token: form.dataset.token,
+    n: Number(data.get('n')),
+    draw: data.has('draw'),
+    profile: preference(form),
+    previous: record.runs[0]?.token,
+    ...extra,
+  })
+}
+
+export function confirmCreation(draft, retry, again) {
   const ready = state.info.codex
   const context = [
     draft.ratio,
@@ -146,12 +170,24 @@ export function confirmCreation(draft, retry) {
     ...(draft.methods || []).map((id) => state.named.get(id)?.name || id),
   ].filter(Boolean)
   const ask = !retry && Object.keys(read('choices', {})).length > 0
-  show(`<div class="dialog-bar"><h2 id="panel-name">${!ready ? 'Codex 暂不可用' : retry ? '继续生成' : '生成图片思路'}</h2>${panelClose}</div>
-    <form id="generate-form" class="form-pad">
-      <div class="writing-topic"><p>${e(draft.topic)}</p>${context.length ? `<small>${e(context.join(' · '))}</small>` : ''}</div>
+  const heading = !ready ? 'Codex 暂不可用' : retry ? '继续生成' : again ? '换个思路' : '生成图片思路'
+  const note = retry ? '从上次停止的步骤继续。' : again ? '沿用现有资料，原稿会保留。' : '将保存当前方案。'
+  const title = again ? displayTopic(draft.topic, again.job.network.intake?.subject) : draft.topic
+  const feedback =
+    again && ready
+      ? `<label>想保留或改变什么？<span class="muted">（选填）</span>
+    <textarea name="adjustment" rows="3" maxlength="400" placeholder="比如，保留主角，换个轻松的场景，不用口号">${e(again.job.materials.iteration?.adjustment || '')}</textarea>
+    <small>只影响这轮。留空也会尝试新画面。</small></label>`
+      : ''
+  const source = again ? `data-source="${e(again.job.token)}" data-number="${again.number}"` : ''
+  show(`<div class="dialog-bar"><h2 id="panel-name">${heading}</h2>${panelClose}</div>
+    <form id="generate-form" class="form-pad" ${source}>
+      <div class="writing-topic"><p>${e(cut(title, again ? 85 : 800))}</p>${context.length ? `<small>${e(context.join(' · '))}</small>` : ''}
+      ${again ? `<small>参考方向 ${again.number} · ${e(cut(again.picture, 72))}</small>` : ''}</div>
+      ${feedback}
       ${
         ready
-          ? `<p class="prose">${retry ? '从上次停止的步骤继续。' : '将保存当前方案。'}${generationNotice}图库参考仅使用文字观察。</p>
+          ? `<p class="prose">${note}${again ? '本轮要求和相关资料将交给 Codex，使用本站的 ChatGPT 额度。' : generationNotice + '图库参考仅使用文字观察。'}</p>
         ${
           retry
             ? retry.draw
@@ -165,6 +201,6 @@ export function confirmCreation(draft, retry) {
           : `<p class="prose">${noClient}</p>`
       }
       <div class="dialog-foot"><button type="button" data-act="close" class="btn plain">返回</button>
-      ${ready ? `<button class="btn accent" type="submit">${icon('spark', 16)}${retry ? '继续生成' : '开始创作'}</button>` : ''}</div>
+      ${ready ? `<button class="btn accent" type="submit">${icon('spark', 16)}${retry ? '继续生成' : again ? '生成新思路' : '开始创作'}</button>` : ''}</div>
     </form>`)
 }

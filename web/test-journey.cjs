@@ -99,7 +99,7 @@ module.exports = async function inspection(browser, host, { uploads = false } = 
       await click('.method-proof summary')
       await open('.method-evidence .evidence-photos button')
       assert.match(await p.innerText('.method-evidence'), /方法例证/)
-      await dimensions('方法例证',[320,390,560,768,1024])
+      await dimensions('方法例证', [320, 390, 560, 768, 1024])
       await click('.switch-link')
       await p.waitForFunction(
         () =>

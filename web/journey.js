@@ -16,7 +16,7 @@ import {
   cut,
   options,
 } from './ui.js'
-import { active, sameBrief, rememberChoice, confirmCreation } from './writing.js'
+import { active, sameBrief, rememberChoice, confirmCreation, requestRun } from './writing.js'
 import { entry, nameOf, readDraft, displayTopic } from './drafts.js'
 import { here, remember } from './navigation.js'
 import { originalPhotos, position, network, connect, disconnect } from './network.js'
@@ -72,7 +72,10 @@ const fmt = (t) =>
 function header(m) {
   const { job: j, record: p, demo } = m
   const run = j?.token || 'manual'
-  const views = (p.runs || []).map((r, i) => [r.token, `第 ${p.runs.length - i} 次 · ${fmt(r.created)}`])
+  const views = (p.runs || []).map((r, i) => [
+    r.token,
+    `第 ${p.runs.length - i} 次 · ${r.adjustment != null ? cut(r.adjustment || '换个思路', 16) : fmt(r.created)}`,
+  ])
   if (manual(m).length) views.unshift(['manual', '手稿成图'])
   const materials = j?.materials || m.art?.manual || p
   return `<div class="journey-toolbar">
@@ -102,7 +105,8 @@ function header(m) {
       ${j ? '<button type="button" class="text-link" data-act="journey-brief">查看需求</button>' : ''}
       ${j?.state === 'done' ? `<button type="button" class="text-link jump-process" data-act="journey-process">${demo ? '看方案与成图' : '看创作过程'} ${icon('down', 15)}</button>` : ''}
     </div>
-  </header>`
+  </header>
+  ${materials.iteration?.adjustment ? `<div class="round-note"><b>本轮偏好</b>${e(cut(materials.iteration.adjustment, 95))}</div>` : ''}`
 }
 
 function progress(m) {
@@ -169,6 +173,8 @@ function switches(m) {
   if (!j) return ''
   const order = choices(j).sort((a, b) => a - b)
   if (order.length === 0) return ''
+  const delivered = j.state === 'done' && j.result.ideas.length
+  const again = delivered && editable(m) && !waiting(m) && !readDraft(m.record.id)
   return `<div class="directions" aria-label="创意方向">${order
     .map((no) => {
       const p = j.network.paths.find((r) => r.no === no)
@@ -180,9 +186,10 @@ function switches(m) {
       ${m.record.art.some((a) => a.source === j.token && a.number === no && a.ready) ? icon('photo', 16) : ''}
     </button>`
     })
-    .join(
-      '',
-    )}${j.state === 'done' && order.length > 1 ? `<button type="button" class="compare-directions" data-act="journey-compare-ideas">${icon('columns', 16)}对比思路</button>` : ''}</div>`
+    .join('')}
+    ${delivered && order.length > 1 ? `<button type="button" class="compare-directions" data-act="journey-compare-ideas">${icon('columns', 16)}对比思路</button>` : ''}
+    ${again ? `<button type="button" class="compare-directions" data-act="journey-again">${icon('shuffle', 16)}换个思路</button>` : ''}
+    </div>`
 }
 
 function compareIdeas(m) {
@@ -485,6 +492,13 @@ function showBrief(m) {
   show(`<div class="dialog-bar"><h2 id="panel-name">这次的需求</h2>${panelClose}</div>
     <div class="form-pad brief-summary"><p>${e(j.topic)}</p>${originalPhotos(fields.products)}
     ${fields.intro ? `<p>${e(fields.intro)}</p>` : ''}
+    ${
+      fields.iteration
+        ? `<div><strong>本轮画面偏好</strong>
+    <p>${e(fields.iteration.adjustment || '尝试不同的画面')}</p>
+    <button type="button" data-act="journey-origin" class="text-link">查看当时选的方向 ${fields.iteration.number} ${icon('right', 15)}</button></div>`
+        : ''
+    }
     <p class="muted">${[j.ratio || '自动画幅', j.n + ' 个方向', focus.join('、')].filter(Boolean).map(e).join(' · ')}</p>
     ${
       m.demo
@@ -509,7 +523,7 @@ async function adopt(m, number) {
     toast('已撤销采用，保留编辑内容')
   }
 }
-export async function action(btn) {
+export async function action(btn, navigate) {
   const m = current
   if (!m) return
   const { act, key } = btn.dataset
@@ -545,6 +559,11 @@ export async function action(btn) {
   )
     return change(m, act, btn)
   if (m.demo) return
+  if (act === 'journey-origin') {
+    const { source, number } = j.materials.iteration
+    close()
+    return navigate('journey/' + p.id + '/' + source, { selected: number })
+  }
   if (act === 'journey-stop') {
     if (active(j)) m.job = await api('job', { id: p.id, token: j.token, action: 'stop' })
     else {
@@ -558,6 +577,11 @@ export async function action(btn) {
   }
   if (act === 'journey-retry') return confirmCreation(p, j)
   if (!editable(m)) return
+  if (act === 'journey-again') {
+    if (waiting(m) || j.state !== 'done') return
+    if (readDraft(p.id)) throw new Error('请先保存或放弃此方案的本机草稿')
+    return confirmCreation(p, null, { job: j, number: m.selected, picture: selectedIdea(m)['创意']['画面'] })
+  }
   if (act === 'journey-paint' || act === 'journey-revise-advice') {
     return paintForm(p, {
       job: j,
@@ -590,7 +614,17 @@ export async function action(btn) {
 }
 export async function submit(form) {
   const m = current
-  if (form.id !== 'generate-form' || !m || m.demo || form.elements.token.value !== m.job.token) return
+  if (form.id !== 'generate-form' || !m?.job || m.demo || !editable(m)) return
+  if (readDraft(m.record.id)) throw new Error('请先保存或放弃此方案的本机草稿')
+  if (form.dataset.source) {
+    if (form.dataset.source !== m.job.token || waiting(m) || m.job.state !== 'done') return
+    const job = await requestRun(form, m.record)
+    if (m !== current || !form.isConnected || !panel.open) return
+    close()
+    location.hash = 'journey/' + m.record.id + '/' + job.token
+    return
+  }
+  if (form.elements.token.value !== m.job.token) return
   m.job = await api('job', { ...entry(m.record), token: m.job.token, action: 'retry', confirmed: true })
   if (m !== current) return
   close()

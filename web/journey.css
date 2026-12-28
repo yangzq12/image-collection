@@ -37,6 +37,7 @@
 }
 .journey-toolbar select {
   width: auto;
+  max-width: 100%;
   padding: 6px 10px;
   color: var(--muted);
   font-size: 13px;
@@ -1220,12 +1221,12 @@
   .directions svg {
     display: none;
   }
-  .directions:has(button:nth-child(4)) > button {
+  .directions:has([data-act='journey-direction']:nth-child(3)) > [data-act='journey-direction'] {
     flex: 1;
     flex-wrap: wrap;
     justify-content: center;
   }
-  .directions:has(button:nth-child(4)) > button span {
+  .directions:has([data-act='journey-direction']:nth-child(3)) > [data-act='journey-direction'] span {
     width: 100%;
   }
   .result-sheet {
@@ -1559,6 +1560,16 @@
 .proposal h2 {
   text-wrap: balance;
 }
+.round-note {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--muted);
+  margin: -8px 0 20px;
+}
+.round-note b {
+  color: var(--accent-ink);
+  margin-right: 10px;
+}
 .directions .compare-directions {
   color: var(--accent-ink);
   border-color: transparent;
@@ -1659,8 +1670,8 @@
     padding-inline: 5px;
   }
   .directions:has(button:nth-child(4)) > .compare-directions {
-    flex-basis: 100%;
-    justify-content: flex-end;
+    flex: 1 1 43%;
+    justify-content: center;
     min-height: 31px;
   }
   .idea-comparison {

@@ -249,6 +249,72 @@ class CreativeSpace(unittest.TestCase):
             p = self.post("save", {**p, **changes})
             self.post("adopt", {**req, "number": 1, "revision": p["revision"]}, 409)
 
+    def test_new_directions_keep_originals_history_and_reader_independence(self):
+        p = self.plan()
+        first = self.request(p)
+        self.post("generate", first)
+        first_job = self.wait(first)
+        self.assertEqual(first_job["state"], "done")
+        chosen = next(i for i in first_job["result"]["ideas"] if i["编号"].endswith("-2"))
+        keep = "保留上稿色调，用更轻松的场景"
+        base = first["token"]
+        revised = self.request(p, previous=base, basedOn=base, number=2, adjustment=keep, n=1)
+        self.post("generate", {**revised, "confirmed": False}, 400)
+        self.post("generate", {**revised, "number": 3}, 400)
+        self.post("generate", {**revised, "previous": None}, 409)
+        self.post("generate", {**revised, "adjustment": "新" * 401}, 400)
+        self.post("generate", {**revised, "basedOn": secrets.token_hex(16)}, 404)
+        self.post("generate", {k: v for k, v in revised.items() if k != "basedOn"}, 400)
+        self.post("generate", revised, 404, self.b)
+        other = self.plan()
+        self.post("generate", {**revised, "id": other["id"], "previous": None}, 404)
+        self.calls.clear()
+
+        def change(task):
+            ans = example(task)
+            if task["stage"] == "创意":
+                ans["ideas"][0]["picture"] = "午后庭院里，铜钥匙挂在小树的枝头，下面是一把藤椅"
+            return ans
+
+        self.reply = change
+        self.post("generate", revised)
+        done = self.wait(revised)
+        self.assertEqual(done["state"], "done", done["error"])
+        self.assertEqual(self.post("generate", revised), done)
+        self.post("generate", {**revised, "adjustment": "另一种"}, 409)
+        self.assertEqual(done["materials"]["products"], p["products"])
+        self.assertEqual(done["materials"]["intro"], p["intro"])
+        pic = chosen["创意"]["画面"]
+        self.assertEqual(done["materials"]["iteration"]["reference"]["picture"], pic)
+        for task, _, photos in self.calls:
+            if task["stage"] == "盲读":
+                self.assertNotIn(keep, task["input"])
+                self.assertNotIn(pic, task["input"])
+                self.assertFalse(photos)
+            else:
+                self.assertIn(keep, task["input"], task["stage"])
+                self.assertIn(pic, task["input"], task["stage"])
+            if task["stage"] == "创意":
+                self.assertIn("旧稿只用于避重", task["input"])
+        self.assertIn(keep, done["result"]["ideas"][0]["制作说明"])
+        self.assertEqual(self.wait(first), first_job)
+        plan = self.a.get("/api/plan/" + p["id"]).json()
+        self.assertEqual([r["adjustment"] for r in plan["runs"]], [keep, None])
+        self.assertEqual(plan["picture"], p["picture"])
+        self.assertTrue(all(r["matches"] for r in plan["runs"]))
+        self.draw.assert_not_called()
+        current = self.post("save", {**p, "intro": "修改了资料"})
+        self.post(
+            "generate",
+            {
+                **revised,
+                "previous": revised["token"],
+                "token": secrets.token_hex(16),
+                "revision": current["revision"],
+            },
+            409,
+        )
+
     def test_identical_topic_different_spaces_no_past_or_private_material(self):
         for visitor in (self.a, self.b):
             p = self.plan(visitor, products=[], intro="")

@@ -1878,7 +1878,21 @@ label.ratio {
   max-height: 25vh;
   overflow: auto;
   overflow-wrap: anywhere;
+}
+.writing-topic p {
   white-space: pre-wrap;
+}
+#generate-form label small {
+  display: block;
+  margin-top: 8px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.writing-topic small {
+  display: block;
+  margin-top: 3px;
+  white-space: normal;
+  color: var(--muted);
 }
 .brief-data {
   display: block;

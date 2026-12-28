@@ -170,6 +170,7 @@ class Studio:
                           json_extract(s.body,'$.ratio') AS ratio,
                           json_extract(s.body,'$.focus') AS focus,
                           json_extract(r.original,'$.draw') AS draw,
+                          json_extract(s.body,'$.materials.iteration.adjustment') AS adjustment,
                           r.original,
                           json_array_length(s.body,'$.paths') AS count
                           FROM project_runs r JOIN jobs j USING(token) JOIN sessions s ON j.sid=s.sid
@@ -398,6 +399,29 @@ class Studio:
             raise KeyError("未找到本方案的任务")
         return row
 
+    def _materials(self, record, body):
+        inputs = {k: record[k] for k in ("intro", "products", "images")}
+        if "basedOn" not in body:
+            if "number" in body or "adjustment" in body:
+                raise ValueError("请指定要参考的创作记录和方向")
+            return inputs
+        source = identifier(body["basedOn"])
+        number = integer(body.get("number"), 1, 3)
+        adjustment = clean(body.get("adjustment", ""), 400)
+        prior = self._run(record["id"], source)
+        self._check_brief(record, prior)
+        if prior["state"] != "done":
+            raise Busy("请从已经交付的方向换个思路")
+        selected = proposal(self.rt.step(prior["sid"]), number)
+        # 只取实际交付的画面。没有补充时就自由发挥，避免上一稿预先限定方向。
+        inputs["iteration"] = {
+            "source": source,
+            "number": number,
+            "adjustment": adjustment,
+            "reference": {k: selected[k] for k in ("picture", "line", "design")} if adjustment else {},
+        }
+        return inputs
+
     def generate(self, body):
         if body.get("confirmed") is not True:
             raise ValueError("请确认使用 Codex 生成图片思路")
@@ -433,7 +457,7 @@ class Studio:
                 profile=body.get("profile"),
                 focus=record["methods"],
                 ratio=record["ratio"],
-                materials={k: record[k] for k in ("intro", "products", "images")},
+                materials=self._materials(record, body),
                 space=self.space,
             )
             if not existing:

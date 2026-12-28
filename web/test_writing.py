@@ -38,7 +38,10 @@ class Example(Runtime):
             raise ValueError("验收步骤未按时停止任务")
         check()
         self.written.append((task, name, photos))
-        return example(task,plain=task["stage"]=="审题" and "价目表" in task["input"])
+        answer = example(task, plain=task["stage"] == "审题" and "价目表" in task["input"])
+        if task["id"].startswith("I-") and "内容排成横向" in task["input"]:
+            answer["picture"] = "一张摊开的餐巾，饮料与小食分别放在横向的上下两栏，品名、价格依次对齐"
+        return answer
 
     def stop(self, token):
         response = super().stop(token)

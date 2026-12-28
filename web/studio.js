@@ -17,10 +17,10 @@ import {
   options,
   download,
   copy,
-  unique,
+  cut,
 } from './ui.js'
 import { renamePage } from './navigation.js'
-import { active, sameBrief, confirmCreation, preference } from './writing.js'
+import { active, sameBrief, confirmCreation, requestRun } from './writing.js'
 import { materialFields, bindMaterials, reloadProducts } from './materials.js'
 import { paintForm, artThumb, phases } from './artwork.js'
 import { methodField } from './methods.js'
@@ -605,6 +605,7 @@ function renderProgress() {
       return `<div class="run" data-token="${job.token}">
        <div><b>${e(labels[job.state] || job.state)}${info ? ' · ' + e(info) : ''}</b>
        <small>${used ? '已采用 · ' : ''}${outdated ? '旧需求 · ' : ''}${stamp(job.created * 1000)}</small>
+       ${job.adjustment != null ? `<small>${e(cut(job.adjustment || '换个思路', 24))}</small>` : ''}
        ${job.error ? `<small class="error">${e(job.error)}</small>` : ''}</div>
        <button type="button" class="text-link" data-act="read-run" data-key="${job.token}">${active(job) ? '查看进度' : '查看过程'} ${icon('right', 15)}</button>
      </div>`
@@ -657,19 +658,9 @@ async function confirmRun() {
 }
 async function sendRun(form) {
   const page = revision
-  const data = new FormData(form)
   const p = dirty || !record ? await saveDraft() : record
   if (!p || !form.isConnected || !panel.open || page !== revision) return
-  if (!form.dataset.token) form.dataset.token = unique()
-  const task = await api('generate', {
-    ...entry(p),
-    confirmed: true,
-    token: form.dataset.token,
-    n: Number(data.get('n')),
-    draw: data.has('draw'),
-    profile: preference(form),
-    previous: p.runs[0]?.token,
-  })
+  const task = await requestRun(form, p)
   if (record?.id !== p.id || page !== revision) return
   if (form.isConnected) close()
   location.hash = 'journey/' + p.id + '/' + task.token

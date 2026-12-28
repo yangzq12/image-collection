@@ -149,9 +149,10 @@ class Runtime:
         token = secrets.token_hex(16) if token is None else token
         inputs = materials or {"intro": "", "products": [], "images": []}
         key = topic_key(topic)
-        if space != "local" or any(inputs.values()):
-            # 同一个简短题目可能来自完全不同的用户和产品。旧稿不能在空间之间流动。
-            key = hashlib.sha256(pack([space, key, inputs]).encode()).hexdigest()[:32]
+        # 同一题与原始资料共用去重记录。调整建议仍是本次请求的一部分，不能跨空间或串稿。
+        identity = {k: v for k, v in inputs.items() if k != "iteration"}
+        if space != "local" or any(identity.values()):
+            key = hashlib.sha256(pack([space, key, identity]).encode()).hexdigest()[:32]
         if self.writer is None:
             options["materials"] = inputs
         with self.store.transaction():

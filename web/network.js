@@ -26,8 +26,9 @@ const list = (title, entries) =>
     : ''
 function cases(rows, shared = '', used = []) {
   if (!rows?.length) return ''
-  const priority = row=> row.selected?2:used.some(item=>row.methods?.includes(item.key))?1:0
-  return `<div class="evidence-photos">${[...rows].sort((a,b)=>priority(b)-priority(a))
+  const priority = (row) => (row.selected ? 2 : used.some((item) => row.methods?.includes(item.key)) ? 1 : 0)
+  return `<div class="evidence-photos">${[...rows]
+    .sort((a, b) => priority(b) - priority(a))
     .map((row) => {
       const words = row.matched
         ?.filter((t) => t.length < 20)
@@ -317,6 +318,7 @@ function detail(model, data, node) {
       photos +
       word('你的需求', job.topic) +
       word('手头的介绍', job.materials?.intro) +
+      word('本轮画面偏好', job.materials?.iteration?.adjustment) +
       (q
         ? list('从照片中认出', q.visible) +
           list('你提供的信息', q.facts) +

@@ -727,7 +727,7 @@ async function runAction(btn) {
     return
   }
   if (act.startsWith('start-')) return startAction(btn)
-  if (act.startsWith('journey-')) return journey?.action(btn)
+  if (act.startsWith('journey-')) return journey?.action(btn, navigate)
   if (act === 'copy-link') return copy(location.origin + location.pathname + '#' + key, btn)
   if (act === 'pick-saved') {
     selection = selection ? null : { images: [], methods: [] }

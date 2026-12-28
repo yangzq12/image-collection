@@ -153,6 +153,12 @@ def brief(s):
     topic = "题目　" + s["topic"]
     if s.get("ratio"):
         topic += "\n成图画幅　" + s["ratio"] + "（宽比高，仅用于构图，不印在画面上）"
+    iteration = s.get("materials", {}).get("iteration", {})
+    if adjustment := iteration.get("adjustment"):
+        topic += "\n本轮画面偏好（用于设计，不作为商品事实或必须印刷的文字）　" + adjustment
+        topic += "\n所指的旧稿（仅帮助理解偏好，不提供事实，未要求保留的部分需重新构思）　" + pack(
+            iteration["reference"]
+        )
     if intake := s.get("intake"):
         topic += "\n用户给出的资料　" + (" / ".join(intake["facts"]) or "无附加信息")
         if intake["visible"]:
@@ -624,13 +630,14 @@ class Flow:
                         **self._explain(a, x),
                     }
                 idea[layer] = slots
-            idea["制作说明"] = rendering(s["topic"], idea, s.get("ratio", ""))
+            adjustment = s.get("materials", {}).get("iteration", {}).get("adjustment", "")
+            idea["制作说明"] = rendering(s["topic"], idea, s.get("ratio", ""), adjustment)
             if re.search(r"二维码|扫码|QR\s*code", idea["制作说明"], re.IGNORECASE):
                 idea["发布前核对"] = (
                     idea["发布前核对"] + " 如需二维码，只保留位置。请发布方提供真实有效的码，"
                     "排版后用手机实际试扫。不可让生图模型代画可用的码。"
                 ).strip()
-                idea["制作说明"] = rendering(s["topic"], idea, s.get("ratio", ""))
+                idea["制作说明"] = rendering(s["topic"], idea, s.get("ratio", ""), adjustment)
             out.append(idea)
         return out
 
