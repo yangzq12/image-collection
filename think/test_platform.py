@@ -285,6 +285,25 @@ class Application(unittest.TestCase):
         for row in self.post("search", {"source": "jd", "way": "展示"})["pictures"]:
             self.assertEqual((row["source"], row["way"]), ("jd", "展示"))
 
+    def test_method_relevance_and_negative_constraints(self):
+        for query, code in (
+            ("用蒸汽表现活力，想做咖啡海报", "C09"),
+            ("每个月电费能省多少钱", "C46"),
+            ("海报里需要把促销优惠和活动条款说清楚", "C50"),
+            ("给孩子介绍一把能装很多东西的旅行箱", "C44"),
+            ("画面采用冷光和暖光的反差", "P4-contrast"),
+        ):
+            with self.subTest(query=query):
+                results = self.post("search", {"query": query, "limit": 11, "related": True})
+                ids = [m["id"] for m in results["methods"]]
+                self.assertIn(code, ids[:3])
+                self.assertEqual(len(set(ids)), len(ids))
+        results = self.post("search", {"query": "安全海报，不要出现优惠和价格", "related": True})
+        self.assertNotIn("C50", [m["id"] for m in results["methods"]])
+        for item in results["pictures"]:
+            self.assertFalse(any(t in self.lib.docs[item["id"]] for t in ["优惠", "价格"]))
+        self.post("search", {"related": 1}, 400)
+
     def test_natural_briefs_show_evidence(self):
         for query, subject, signal in (
             ("给年轻人做一张轻盈跑鞋海报", "跑鞋", "轻"),

@@ -53,7 +53,7 @@ def agent(studio):
         """检索图片和方法，返回本机案例编号。可用方法编号筛选。不会把原图发给模型。"""
         try:
             results = library.search(query, limit=limit, offset=offset, method=method)
-            matches = library.find_methods(query)[:6]
+            matches = library.find_methods(query, pictures=results["pictures"])[:6]
             return pack(
                 {**results, "methods": [{k: v for k, v in r.items() if k != "cover"} for r in matches]}
             )

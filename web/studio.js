@@ -1,6 +1,5 @@
 import {
   $,
-  $$,
   escape as e,
   icon,
   iconBtn,
@@ -23,6 +22,7 @@ import {
   unique,
 } from './ui.js'
 import { renamePage } from './navigation.js'
+import { methodField } from './methods.js'
 import { pickImages, combine, limits } from './picker.js'
 import { delivery, shareOptions, sharedView } from './delivery.js'
 
@@ -52,6 +52,8 @@ let record = null,
 let pollTimer, recomputeTimer
 let lastPrompt = '',
   recommendations = [],
+  suggestions = [],
+  autoSearch,
   picked = null,
   pendingWrite = false
 let dirty = false,
@@ -59,41 +61,6 @@ let dirty = false,
   edit = null,
   safe = true
 const active = (job) => ['running', 'queued', 'stopping'].includes(job?.state)
-export function addMethods(ids, excluded = []) {
-  const selected = ids
-    .map(
-      (k) => `<span class="method-tag">
-    <input type="hidden" name="methods" value="${e(k)}">
-    <button type="button" ${state.view !== 'plan' || (panel.classList.contains('note-dialog') && panel.open) ? 'disabled' : 'data-act="method"'} data-key="${e(k)}">${e(state.named.get(k)?.name || k)}</button>
-    ${iconBtn('close', '移除方法', 'remove-method', `data-key="${e(k)}"`)}</span>`,
-    )
-    .join('')
-  const usable = state.info.methods.filter(
-    (m) => !ids.includes(m.id) && !excluded.includes(m.id) && m.status === '在用',
-  )
-  return `<div class="method-select" data-exclude="${e(excluded.join(','))}">
-      ${selected ? `<div class="selected-methods">${selected}</div>` : ''}
-      ${ids.length < 3 ? `<select class="method-picker" aria-label="添加方法">${options([['', '选择方法（最多三种）'], ...usable.map((m) => [m.id, m.layer + ' · ' + m.name])], '')}</select>` : ''}
-    </div>`
-}
-function methodChange(container, key, remove = false) {
-  const ids = $$('input[name=methods]', container)
-    .map((el) => el.value)
-    .filter((k) => k !== key)
-  if (!remove) ids.push(key)
-  if (ids.length > 3) throw new Error('最多选用三种方法')
-  const edit = container.closest('#editor')
-  container.outerHTML = addMethods(ids, container.dataset.exclude.split(',').filter(Boolean))
-  if (edit) {
-    draft.methods = ids
-    markDirty()
-    renderTips()
-  }
-}
-document.addEventListener('change', (evt) => {
-  if (evt.target.matches('.method-picker') && evt.target.value)
-    methodChange(evt.target.closest('.method-select'), evt.target.value)
-})
 function saveState() {
   const status = $('#save-state')
   if (!status) return
@@ -110,11 +77,18 @@ function saveState() {
           : '本机草稿'
   const save = $('.plan-toolbar [data-act=save]')
   if (save) {
-    save.disabled = pendingWrite || !!(record && !dirty)
-    save.textContent = record && dirty ? '保存修改' : record ? '已保存' : '保存方案'
+    save.disabled = pendingWrite
+    save.hidden = !!(record && !dirty)
+    save.textContent = record ? '保存修改' : '保存方案'
+    const exportButton = $('.plan-toolbar [data-act=export]')
+    exportButton.classList.toggle('accent', save.hidden)
+    exportButton.classList.toggle('plain', !save.hidden)
   }
   const discard = $('.editor-end [data-act=discard]')
-  if (discard) discard.hidden = !dirty
+  if (discard) {
+    discard.hidden = !dirty
+    discard.textContent = record ? '放弃修改' : '清空草稿'
+  }
 }
 function markDirty() {
   if (!draft || !slot) return
@@ -156,7 +130,6 @@ export async function attach(items, topic = '') {
     close()
     await fillReferences()
     refreshSidebar()
-    scheduleTips()
     toast('已加入当前方案')
     return
   }
@@ -199,13 +172,19 @@ async function attachTo(id) {
 }
 function references() {
   const byKey = new Map(draft.references.map((p) => [p.id, p]))
-  return `<div class="chosen-images">${draft.images
-    .map((k) => {
+  const choose =
+    draft.images.length < limits.images
+      ? `<button type="button" class="text-link" data-act="selector">${icon('plus', 16)} 选图</button>`
+      : ''
+  const pictures = draft.images
+    .map((k, i) => {
       const p = byKey.get(k)
-      return `<div class="chosen-image"><button type="button" data-act="photo" data-key="${e(k)}" aria-label="查看参考图">${media(p)}</button>${iconBtn('close', '移除参考图', 'drop-image', `data-key="${e(k)}"`)}</div>`
+      const label = e(p?.title || String(i + 1))
+      return `<div class="chosen-image"><button type="button" data-act="photo" data-key="${e(k)}" aria-label="查看参考图，${label}" title="${label}">${media(p)}</button>${iconBtn('close', '移除参考图 ' + String(i + 1), 'drop-image', `data-key="${e(k)}"`)}</div>`
     })
-    .join('')}
- ${draft.images.length < 8 ? `<button type="button" class="choose-image" data-act="selector">${icon('plus', 20)}<span>选图</span></button>` : ''}</div>`
+    .join('')
+  return `<div class="ref-title"><span>参考图 <small>${draft.images.length} / ${limits.images}</small></span>${choose}</div>
+    ${pictures ? `<div class="chosen-images">${pictures}</div>` : ''}`
 }
 async function fillReferences() {
   const current = draft
@@ -217,49 +196,91 @@ async function fillReferences() {
   }
 }
 function refreshSidebar() {
-  if (!draft || !$('#sidebar')) return
-  $('#sidebar').innerHTML = `<h3>参考图 <small>${draft.images.length} / 8</small></h3>
-     ${references()}<h3>设计方法</h3>${addMethods(draft.methods)}
-     <div id="tips"></div>`
+  const sidebar = $('#sidebar')
+  if (!draft || !sidebar) return
+  const wasOpen = $('#inspiration')?.open ?? matchMedia('(min-width: 821px)').matches
+  sidebar.innerHTML = `${references()}
+    ${methodField(draft.methods)}
+    <details id="inspiration" ${wasOpen ? 'open' : ''} hidden>
+      <summary><span></span>${icon('down', 15)}</summary>
+      <div id="tips"></div>
+    </details>`
   renderTips()
 }
 function renderTips() {
-  if (!$('#tips') || !draft) return
-  const ids = draft.methods
-  const selected = ids.map((key) => state.named.get(key)).filter(Boolean)
-  const extra = recommendations.filter((r) => !ids.includes(r.id) && r.status === '在用').slice(0, 3)
+  const area = $('#inspiration')
+  if (!area || !draft) return
+  const images =
+    draft.images.length < limits.images
+      ? suggestions.filter((p) => !draft.images.includes(p.id)).slice(0, 3)
+      : []
+  const linked = draft.images.flatMap((k) => draft.references.find((p) => p.id === k)?.methods || [])
+  const matches = new Map(recommendations.map((m) => [m.id, m]))
+  const all = [...new Set([...linked, ...matches.keys()])]
+  const methods =
+    draft.methods.length < limits.methods
+      ? all
+          .map((k) => matches.get(k) || state.named.get(k))
+          .filter((m) => m && !draft.methods.includes(m.id) && m.status === '在用')
+          .slice(0, 3)
+      : []
+  area.hidden = !!record?.archived || !(methods.length || images.length)
+  if (area.hidden) {
+    $('#tips').replaceChildren()
+    return
+  }
+  $('summary span', area).textContent =
+    draft.images.length && draft.topic.trim()
+      ? '根据需求和参考图推荐'
+      : draft.images.length
+        ? '参考图里的方法'
+        : '根据需求推荐'
+  const pics = images
+    .map(
+      (p) => `<div class="suggest-picture">
+    <button type="button" data-act="photo" data-key="${e(p.id)}" title="${e(p.title)}" aria-label="查看推荐图片，${e(p.title)}">${media(p)}${p.hasImage ? '' : `<span>${e(p.title)}</span>`}</button>
+    ${iconBtn('plus', '加入参考图，' + p.title, 'suggest-photo', `data-key="${e(p.id)}"`)}</div>`,
+    )
+    .join('')
   $('#tips').innerHTML =
-    selected
-      .map(
-        (m) => `<button type="button" data-act="method" data-key="${m.id}" class="method-hint">
-    <b>${e(m.name)} ${icon('right', 15)}</b><span>${e(m.why)}</span></button>`,
-      )
-      .join('') +
-    (extra.length && ids.length < 3
-      ? `<h4>你可能用得上</h4>${extra
-          .map(
-            (m) => `<div class="method-choice">
-       <button type="button" data-act="method" data-key="${m.id}">${e(m.name)}<small>${e(m.layer)}</small></button>
-       ${iconBtn('plus', '添加方法', 'recommend', `data-key="${m.id}"`)}</div>`,
-          )
-          .join('')}`
-      : '')
-}
-async function recommend() {
-  const current = draft
-  if (!current) return
-  const topic = current.topic.trim()
-  const source = current.images.join(',')
-  const linked = current.references.filter((p) => current.images.includes(p.id)).flatMap((p) => p.methods)
-  const result = topic ? (await api('methods', { query: topic })).methods : []
-  if (!draft || draft !== current || draft.topic.trim() !== topic || draft.images.join(',') !== source) return
-  const ids = [...new Set([...linked, ...result.map((m) => m.id)])]
-  recommendations = ids.map((k) => state.named.get(k)).filter(Boolean)
-  renderTips()
+    (pics ? `<div class="suggest-grid">${pics}</div>` : '') +
+    methods
+      .map((m) => {
+        const source = draft.images.findIndex((k) =>
+          draft.references.find((p) => p.id === k)?.methods.includes(m.id),
+        )
+        const words = m.matched
+          ?.filter((t) => t.length <= 8)
+          .slice(0, 2)
+          .join(' · ')
+        const reason = source >= 0 ? '来自参考图 ' + (source + 1) : words ? '匹配 ' + words : m.post
+        return `<div class="method-choice">
+      <button type="button" data-act="method" data-key="${e(m.id)}">${e(m.name)}<small>${e(reason)}</small></button>
+      ${iconBtn('plus', '添加方法，' + m.name, 'recommend', `data-key="${e(m.id)}"`)}</div>`
+      })
+      .join('')
 }
 function scheduleTips() {
   clearTimeout(recomputeTimer)
-  recomputeTimer = setTimeout(() => recommend().catch((err) => toast(err.message)), 340)
+  autoSearch?.abort()
+  suggestions = []
+  recommendations = []
+  renderTips()
+  const topic = draft?.topic.trim()
+  if (!topic || record?.archived) return
+  const request = new AbortController()
+  autoSearch = request
+  recomputeTimer = setTimeout(async () => {
+    try {
+      const result = await api('search', { query: topic, limit: 11, related: true }, request.signal)
+      if (request.signal.aborted || draft?.topic.trim() !== topic) return
+      recommendations = result.methods || []
+      suggestions = result.pictures
+      renderTips()
+    } catch {
+      // 检索中断时仍可用选中图片上的方法，不打断用户输入。
+    }
+  }, 400)
 }
 
 function positionSidebar() {
@@ -274,49 +295,67 @@ function editor() {
   const locked = !!record?.archived
   main.innerHTML = `<div class="plan-wrap"><div class="plan-toolbar">
       <a class="subtle" href="#plans">${icon('back', 17)} 创作空间</a>
-      <span id="save-state" role="status">${locked ? '已归档' : dirty ? '本机草稿' : record ? '已保存 ' + stamp(record.updated) : '仅在本机编辑'}</span>
+      <span id="save-state" role="status"></span>
       ${
         locked
           ? '<button class="btn plain" data-act="restore">恢复方案</button>'
-          : `<button class="btn plain" data-act="export">${icon('download', 16)} 检查与导出</button>
+          : `<button class="btn plain" data-act="export">${icon('download', 16)} 导出与分享</button>
         <button class="btn accent" data-act="save">保存方案</button>`
       }
     </div>
     <form id="editor">
-      <fieldset class="editor-grid" ${locked ? 'disabled' : ''}>
+      <fieldset class="editor-grid" aria-label="编辑方案" ${locked ? 'disabled' : ''}>
         <section class="editing">
-          <input name="title" maxlength="80" class="plan-title" placeholder="未命名方案" aria-label="方案名称" value="${e(draft.title)}">
-          <div class="brief-box"><label>设计需求
-            <textarea name="topic" required maxlength="800" rows="4" placeholder="想做什么图，给谁看，希望他们记住什么？">${e(draft.topic)}</textarea>
-          </label>
-          <div class="brief-foot"><small>手动编辑与检索免费</small><button type="button" class="btn light" data-act="generate">${icon('spark')} AI 写方案</button></div>
+          <div class="editor-title">
+            <input name="title" maxlength="80" class="plan-title" placeholder="方案名称（选填）" aria-label="方案名称" value="${e(draft.title)}">
+            <label class="ratio">画幅<select name="ratio">${options(
+              state.info.ratios.map((r) => [r, r || '不限']),
+              draft.ratio,
+            )}</select></label>
           </div>
-          <div id="mobile-references"></div><div id="progress"></div>
-          <div class="section-heading"><h2>画面方案</h2><label class="ratio">画幅<select name="ratio">${options(
-            state.info.ratios.map((r) => [r, r || '不限']),
-            draft.ratio,
-          )}</select></label></div>
-          <label>主画面<textarea name="picture" rows="4" maxlength="1000" placeholder="画面里有谁，正在做什么，关键物件如何呼应？">${e(draft.picture)}</textarea></label>
+          <div class="brief-box"><label>设计需求
+            <textarea name="topic" required maxlength="800" rows="3" placeholder="想做什么图，给谁看，希望他们记住什么？">${e(draft.topic)}</textarea>
+          </label>
+          ${
+            locked
+              ? ''
+              : `<div class="brief-foot"><small>仅填需求即可保存</small>
+            <button type="button" class="btn light" data-act="generate">${icon('spark')} AI 写方案 · 付费</button></div>`
+          }
+          </div>
+          <div id="progress"></div><div id="mobile-references"></div>
+          <label>主画面<textarea name="picture" rows="3" maxlength="1000" placeholder="画面里有谁，正在做什么？哪些细节说明了主题？">${e(draft.picture)}</textarea></label>
           <label>主文案<input name="line" maxlength="500" placeholder="画面上最重要的一句话，可留空" value="${e(draft.line)}"></label>
-          <label>构图与表现<textarea name="design" maxlength="1800" rows="4" placeholder="视角、位置、色彩、字形与阅读顺序">${e(draft.design)}</textarea></label>
-          <label>制作前核对<textarea name="confirm" maxlength="800" rows="2" placeholder="需要确认的产品数据、场地或素材">${e(draft.confirm)}</textarea></label>
+          <details class="spec" ${draft.design || draft.confirm ? 'open' : ''}>
+            <summary>构图、表现与制作核对 ${icon('down', 16)}</summary>
+            <label>构图与表现<textarea name="design" maxlength="1800" rows="3" placeholder="视角、位置、色彩、字形与阅读顺序">${e(draft.design)}</textarea></label>
+            <label>制作前核对<textarea name="confirm" maxlength="800" rows="2" placeholder="需要确认的产品数据、场地或素材">${e(draft.confirm)}</textarea></label>
+          </details>
         </section>
         <aside id="sidebar"></aside>
       </fieldset>
     </form>
     <footer class="editor-end">
-       <small>${locked ? '恢复后可以继续编辑。' : '草稿自动暂存。请用同一浏览器打开已保存的方案。'}</small>
-       ${locked ? '' : `<button class="subtle" data-act="discard">${record ? '放弃修改' : '清空草稿'}</button>`}
+       <small>${locked ? '恢复后可以继续编辑。' : '草稿留在本机。保存后可在此浏览器的创作空间找回。'}</small>
+       ${locked ? '' : `<button class="subtle" data-act="discard"></button>`}
     </footer>
  </div>`
   positionSidebar()
   saveState()
   const form = $('#editor')
+  form.addEventListener('methodchange', (ev) => {
+    draft.methods = ev.detail
+    markDirty()
+    renderTips()
+  })
   form.addEventListener('input', (event) => {
     if (!fields.includes(event.target.name)) return
     draft[event.target.name] = event.target.value
     markDirty()
-    if (event.target.name === 'topic') scheduleTips()
+    if (event.target.name === 'topic' && !event.isComposing) scheduleTips()
+  })
+  form.addEventListener('compositionend', (ev) => {
+    if (ev.target.name === 'topic') scheduleTips()
   })
   refreshSidebar()
   renderProgress()
@@ -332,6 +371,8 @@ export function leaveWorkspace() {
   record = null
   dirty = false
   recommendations = []
+  suggestions = []
+  autoSearch?.abort()
   activeRun = null
   pendingWrite = false
 }
@@ -467,7 +508,6 @@ function selector() {
       draft.references = items
       markDirty()
       refreshSidebar()
-      scheduleTips()
     },
   })
 }
@@ -650,9 +690,6 @@ export async function planSubmit(form) {
 export async function planAction(btn) {
   const { act, key } = btn.dataset
   switch (act) {
-    case 'remove-method':
-      methodChange(btn.closest('.method-select'), key, true)
-      break
     case 'first-plan':
       return start()
     case 'attach-new': {
@@ -721,13 +758,22 @@ export async function planAction(btn) {
       draft.images = draft.images.filter((k) => k !== key)
       markDirty()
       refreshSidebar()
-      scheduleTips()
       break
     case 'selector':
       return selector()
-    case 'recommend':
-      changeAttachment({ methods: [key] })
+    case 'suggest-photo': {
+      const pic = suggestions.find((p) => p.id === key)
+      if (!pic || !changeAttachment({ images: [key] })) return
+      if (!draft.references.some((p) => p.id === key)) draft.references.push(pic)
       refreshSidebar()
+      $('.chosen-image:last-child [data-act=photo]')?.focus({ preventScroll: true })
+      break
+    }
+    case 'recommend':
+      if (changeAttachment({ methods: [key] })) {
+        refreshSidebar()
+        $('.method-tag:last-child .chosen-method')?.focus({ preventScroll: true })
+      }
       break
     case 'generate':
       return confirmPaid()

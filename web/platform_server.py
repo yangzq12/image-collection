@@ -199,9 +199,14 @@ def create_app(studio):
             "order",
             "seed",
         }
-        if data.keys() - allowed:
+        related = data.pop("related", False)
+        if data.keys() - allowed or type(related) is not bool:
             raise ValueError("请检查搜索条件")
-        return library.search(**data)
+        page = library.search(**data)
+        query = data.get("query", "")
+        if related and query.strip():
+            page["methods"] = library.find_methods(query, pictures=page["pictures"])[:6]
+        return page
 
     def methods(data):
         return {

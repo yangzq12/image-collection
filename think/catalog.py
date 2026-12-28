@@ -12,7 +12,7 @@ from hashlib import sha256
 from io import BytesIO
 
 from net import DATA, ROOT
-from picture_search import rank
+from picture_search import match_methods, rank
 from PIL import Image, ImageOps, UnidentifiedImageError
 from review import action
 from runtime import Busy
@@ -657,22 +657,15 @@ class Catalog:
             action(self.net, "auto" if active else "pause", key, "站内成员在方法详情调整使用状态")
         return self.method(key, space)
 
-    def find_methods(self, query="", layer="", favorite=None):
+    def find_methods(self, query="", layer="", favorite=None, *, pictures=None):
         query = clean(query)
         if layer not in ("", "创意", "元素", "表现"):
             raise ValueError("未知方法分类")
         allowed = None if favorite is None else set(strings(favorite, 500))
         traces = {}
         if query:
-            ranked = self.rt.find_methods(query, 8, layer, True)
-            # 交错三个岗位层次，让完整需求的检索结果覆盖各环节。
-            for i in range(8):
-                for group in ranked["groups"]:
-                    if i < len(group["methods"]):
-                        row = group["methods"][i]
-                        traces[row["id"]] = (
-                            row["rule"] or row["matched"] or (row["related"] or {}).get("words", [])
-                        )
+            photos = self.search(query=query, limit=7)["pictures"] if pictures is None else pictures
+            traces = match_methods(self, query, photos, layer)
         exact = normalize(query)
         self.refresh()
         with self.lock, self.db.mutex:

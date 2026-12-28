@@ -19,7 +19,7 @@ import {
   thumb,
   encode,
 } from './ui.js'
-import { addMethods } from './studio.js'
+import { methodField } from './methods.js'
 
 export const wayLabel = {
   巧思: '创意巧思',
@@ -106,10 +106,11 @@ export function editNote(p = null) {
           }
           <label>标签<input name="tags" maxlength="200" value="${e(note.tags)}" placeholder="用逗号分隔"></label>
         </div>
-        <div><span class="label">关联方法</span>
+        <div>
           ${linked.map((m) => `<span class="fixed-link">${e(m.name)}</span>`).join('')}
-          ${addMethods(
+          ${methodField(
             note.methods || [],
+            'note',
             linked.map((m) => m.id),
           )}</div>
       </details>

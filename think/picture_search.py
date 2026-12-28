@@ -1,7 +1,7 @@
 """用图片观察支持检索。受众、媒介与卖点分开计分，保留实际命中的原文。"""
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from lookup_rank import GENERIC, hits, tokens
 from search_text import normalize
@@ -16,6 +16,87 @@ MEDIA = re.compile(
     r"想做|想找|做一|主打|体现|突出|强调|面向|表现|展示|"
     r"的|商品详情页|平面广告|海报|广告|图片|设计|产品|商品|宣传|推广|受众"
 )
+
+
+# 只处理明确禁止展示的内容。保留“不要酒驾”“无糖”等主题本身。
+EXCLUDE = re.compile(
+    r"(?:请)?(?:不要|不需要|避免|禁止|不想|请勿|不能|不希望)(?:再)?"
+    r"(?:出现|使用|显示|看到|展示|放入|添加|放上|带有|加入|包含|涉及|写上)"
+    r"([^，。；,;！!？?\n]{1,40})"
+)
+FILLER = re.compile(r"想找|关于|一张|一幅|让人|画面|有一|想做|创意图|设计图")
+LOOSE = {"没有", "需要", "选择", "商品", "产品", "一个", "使用", "内容", "画面", "品牌", "创意"}
+
+
+def split_query(query):
+    raw = normalize(query)
+    excluded = []
+
+    def constraint(match):
+        phrase = match[1]
+        for v in re.split(r"、|以及|或者|或|和|与|\s+", phrase):
+            if not v:
+                continue
+            excluded.append(v)
+        return " "
+
+    positive = EXCLUDE.sub(constraint, raw).strip(" ，。；,")
+    return positive, tuple(excluded)
+
+
+def focus(text):
+    main = MEDIA.sub(" ", GENERIC.sub(" ", AUDIENCE.sub(" ", text)))
+    return main if tokens(main) else text
+
+
+def match_methods(catalog, query, pictures, layer):
+    """先看适用场景与靠前的真实案例，类别相同的历史资料只作补充。"""
+    positive, excluded = split_query(query)
+    if not positive:
+        return {}
+    main = FILLER.sub(" ", focus(positive)).strip() or positive
+    ranked = catalog.rt.find_methods(main[:800], 8, layer, True)
+    terms = catalog.net.conditions.index
+    frequency = Counter(w for group in terms.values() for w in group)
+    scores = {}
+    clues = {}
+    for group in ranked["groups"]:
+        for i, row in enumerate(group["methods"]):
+            key = row["id"]
+            rule = [t for t in row["rule"] if t not in LOOSE and not (t == "一次" and "一次性" in main)]
+            direct = [t for t in row["matched"] if t not in LOOSE]
+            related = (row["related"] or {}).get("words", [])
+            if row["direct"]:
+                weight = 100
+            elif rule:
+                weight = 7 + max(4 / max(1, frequency[t]) for t in rule) + min(3, len(rule) - 1) * 1.8
+            elif direct:
+                weight = 4 + min(3, len(direct) - 1)
+            elif related:
+                weight = 1
+            else:
+                continue
+            scores[key] = weight + 1 / (i + 1)
+            clues[key] = rule or direct or related
+    # 同一系列图片多次出现不会把方法反复加权。线索必须出自真实匹配的参考图。
+    seen = set()
+    for position, picture in enumerate(pictures[:7]):
+        matched = picture.get("matched", [])
+        if not matched:
+            continue
+        for key in picture["methods"]:
+            if key in seen:
+                continue
+            seen.add(key)
+            weight = (10 if position == 0 else 7 / (position**0.65)) + min(2, len(matched) - 1) * 1.2
+            if scores.get(key, 0) <= 2:
+                clues[key] = matched
+            scores[key] = scores.get(key, 0) + weight
+    return {
+        key: clues[key]
+        for key in sorted(scores, key=lambda k: (-scores[k], k))
+        if not any(word in catalog.method_docs.get(key, "") for word in excluded)
+    }
 
 
 # 只扩展可用素材表现的感受。返回的命中词仍然取自观察原文。
@@ -58,11 +139,11 @@ def phrases(text, matched, document):
 
 
 def rank(catalog, keys, query, priority):
-    full = normalize(query)
-    main = MEDIA.sub(" ", GENERIC.sub(" ", AUDIENCE.sub(" ", full)))
+    full, excluded = split_query(query)
+    if not full:
+        return [], {}
+    main = focus(full)
     parts = tokens(main)
-    if not parts:
-        main, parts = full, tokens(full)
     scores = catalog.index.scores(main)
     for key in catalog.note_docs:
         scores.pop(key, None)
@@ -81,6 +162,8 @@ def rank(catalog, keys, query, priority):
     for key in keys:
         doc = catalog.note_docs[key] if key in catalog.note_docs else catalog.docs[key]
         primary = catalog.primary[key]
+        if excluded and any(word in doc for word in excluded):
+            continue
         exact = full in doc or full == key
         if not exact and key not in shared and not related:
             continue

@@ -11,6 +11,7 @@ import {
 } from './knowledge.js'
 import { here, goTo, remember, visit, leaveDetails } from './navigation.js'
 import { combine } from './picker.js'
+import { methodField } from './methods.js'
 import {
   $,
   $$,
@@ -323,10 +324,7 @@ async function loadPage(append = false) {
   if (append) end.innerHTML = '<span>加载中…</span>'
   try {
     const offset = append ? state.images.length : 0
-    const related =
-      current.query && !methods && !bookmarks && !append
-        ? api('methods', { query: current.query }, signal).catch(() => null)
-        : null
+    const related = !!(current.query && !methods && !bookmarks && !append)
     const page = await (methods
       ? api(
           'methods',
@@ -335,7 +333,7 @@ async function loadPage(append = false) {
         )
       : api(
           'search',
-          { ...current, offset, limit: 36, ...(bookmarks ? { favorite: saved('image') } : {}) },
+          { ...current, offset, limit: 36, related, ...(bookmarks ? { favorite: saved('image') } : {}) },
           signal,
         ))
     if (signal.aborted) return
@@ -348,12 +346,7 @@ async function loadPage(append = false) {
       $('.explore-head .search-box').hidden = !filtered && size < 7
       $('.toolbar').hidden = !filtered && size < 7
     }
-    if (!append) {
-      summary([], total)
-      related?.then((data) => {
-        if (!signal.aborted && data?.methods?.length) summary(data.methods, total)
-      })
-    }
+    if (!append) summary(related ? page.methods || [] : [], total)
     if (!total) {
       state.images = []
       const none = bookmarks && !saved(methods ? 'method' : 'image').length
@@ -415,7 +408,7 @@ function filterPanel() {
       ],
       current.shape,
     )}</select></label>
-    <label>关联方法<select name="method">${options([['', '全部方法'], ...state.info.methods.map((r) => [r.id, r.name])], current.method)}</select></label>
+    ${methodField(current.method ? [current.method] : [], 'filter')}
     <label>排列方式<select name="order">${options(
       [
         ['featured', '精选优先'],
