@@ -3,6 +3,8 @@ import { materialFields, bindMaterials, reloadProducts } from './materials.js'
 import { preference, quantities, generationNotice, working, projectStatus, followProgress } from './writing.js'
 import { content, entry, nameOf, implicitRequest, newId, writeDraft } from './drafts.js'
 
+import { examplesFor } from './examples.js'
+
 let desk = null
 let samples
 const key = 'ic.composer'
@@ -30,36 +32,37 @@ function cache(input) {
   }
 }
 
-const bookAvailable = () => !!state.info.bookExample
-function preview(book = false) {
-  book = bookAvailable() && (book || !state.info.example)
-  if (!state.info.example && !book)
+function preview(key) {
+  const all = examplesFor(state.info)
+  const item = all.find((s) => s.key === key) || all[0]
+  if (!item)
     return `<a class="showcase alt-demo" href="#home">
     <div class="alt-photos">${(samples || [])
       .slice(0, 3)
       .map((p) => media(p, { eager: true }))
       .join('')}</div>
     <div class="case-foot"><span><b>从案例找切入点</b><small>看看画面如何表达一个想法</small></span>${icon('next', 22)}</div></a>`
-  const title = book ? '从一句话到招募海报' : '从产品照到咖啡海报'
-  return `<div class="case-wrap">
-    <a class="showcase ${book ? 'book-case' : ''}" href="#example${book ? '/book' : ''}">
+  const book = item.key === 'book'
+  const next = all[(all.indexOf(item) + 1) % all.length]
+  return `<div class="case-wrap" data-example="${item.key}">
+    <a class="showcase ${item.key}-case" href="${item.hash}">
     <div class="case-art" aria-hidden="true">
       <div class="case-origin">${book ? ' <b>给周末旧书<br>交换会做张<br>招募海报</b><span>一句需求</span>' : '<img src="/api/example/product.webp" alt=""><span>一张产品照</span>'}</div>
       <svg class="case-thread" viewBox="0 0 430 345" preserveAspectRatio="none" fill="none">
         <path d="M86 180C85 240 140 264 199 255C245 248 214 191 266 184" stroke="#6679de" stroke-width="1.7" stroke-dasharray="5 4"/>
         <path d="m251 178 14 6-11 11" stroke="#6679de" stroke-width="1.9"/>
       </svg>
-      <div class="case-pill">${icon('spark', 15)}<span>${book ? '让旧书选读者' : '把瓶标变成店门'}</span></div>
-      <div class="case-print"><img src="/api/example/${book ? 'book' : 'poster'}.webp" alt=""></div>
+      <div class="case-pill">${icon('spark', 15)}<span>${item.label}</span></div>
+      <div class="case-print"><img src="/api/example/${item.cover}.webp" alt=""></div>
     </div>
-    <div class="case-foot"><span><b>${title}</b><small>看每个岗位怎样接力完成</small></span>
+    <div class="case-foot"><span><b>${item.title}</b><small>${item.key === 'price' ? '看商品照、参考图和底图如何配合' : '看每个岗位怎样接力完成'}</small></span>
        <span class="case-go">看过程 ${icon('next', 17)}</span></div>
   </a>
   <div class="case-tag"><i></i>创作示例
    ${
-     state.info.example && bookAvailable()
+     all.length > 1
        ? `<button type="button" data-act="start-switch" class="case-switch"
-     aria-label="换一个，切换到${book ? '咖啡海报' : '旧书交换会'}示例" data-key="${book ? 'coffee' : 'book'}">换一个 ${icon('shuffle', 14)}</button>`
+     aria-label="换一个，切换到${next.name}示例" data-key="${next.key}">换一个 ${icon('shuffle', 14)}</button>`
        : ''
    }
   </div></div>`
@@ -148,7 +151,7 @@ export async function startPage(firstPage) {
   const input = loadInput()
   const page = (desk = { input, saved: null, ready: state.info.codex })
   main.innerHTML = `<div class="create-wrap">
-    <section class="start-layout">${createForm(input)}${preview(input.topic === examples[1])}</section>
+    <section class="start-layout">${createForm(input)}${preview(input.topic === examples[1] ? 'book' : input.topic === '给这款咖啡做一张店内价签海报' ? 'price' : 'case')}</section>
     <section id="recent-projects" aria-label="最近创作"></section>
     <section id="library-picks" aria-label="图片案例"></section>
   </div>`
@@ -281,15 +284,15 @@ export function editInput() {
 }
 
 // 等候新示例的缩略图可见，避免慢连接下先出现一张空白卡片。
-async function switchPreview(page, book) {
+async function switchPreview(page, key) {
   const wrap = $('.case-wrap')
   if (!wrap) return
-  if (!!$('.book-case') === book) {
+  if (wrap.dataset.example === key) {
     page.preview = null
     return
   }
   const buffer = document.createElement('div')
-  buffer.innerHTML = preview(book)
+  buffer.innerHTML = preview(key)
   const pending = (page.preview = buffer)
   try {
     await Promise.all([...buffer.querySelectorAll('img')].map((im) => im.decode()))
@@ -326,7 +329,7 @@ export async function startAction(button) {
     return
   }
   if (button.dataset.act === 'start-switch') {
-    return switchPreview(page, button.dataset.key === 'book')
+    return switchPreview(page, button.dataset.key)
   }
   const index = Number(button.dataset.key)
   if (!examples[index]) return
@@ -337,16 +340,17 @@ export async function startAction(button) {
     form.elements.topic.focus()
     return
   }
-  if (index < 2) void switchPreview(page, index === 1)
+  if (index < 2) void switchPreview(page, index === 1 ? 'book' : 'case')
   form.elements.topic.value = examples[index]
   form.elements.topic.dispatchEvent(new Event('input', { bubbles: true }))
   form.elements.topic.focus({ preventScroll: true })
   form.scrollIntoView({ block: 'nearest' })
 }
 
-export async function useExample(book, isCurrent, openStart) {
-  let fields = { topic: examples[1] }
-  if (!book) {
+export async function useExample(job, isCurrent, openStart) {
+  const { topic, materials, ratio, n } = job
+  const fields = { topic, intro: materials.intro || '', ratio: ratio || '3:4', n: String(n) }
+  if (materials.products.length) {
     const image = await fetch('/api/example/product-full.webp')
     if (!image.ok) throw new Error('暂时无法读取示例照片')
     if (!isCurrent()) return
@@ -354,7 +358,7 @@ export async function useExample(book, isCurrent, openStart) {
     upload.set('image', await image.blob(), 'NIVO.webp')
     if (!isCurrent()) return
     const { id } = await api('material', upload)
-    fields = { topic: examples[0], intro: 'NIVO 冷萃咖啡，门店有售。', products: [id] }
+    fields.products = [id]
   }
   if (!isCurrent()) return
   const data = loadInput()
@@ -363,7 +367,7 @@ export async function useExample(book, isCurrent, openStart) {
     if (!writeDraft(draft, data).safe) throw new Error('请先保存正在编辑的需求')
     toast('之前的输入已保留在「我的方案」的草稿中')
   }
-  cache({ ...seed, ratio: '3:4', ...fields })
+  cache({ ...seed, ...fields })
   if (openStart) return openStart()
   location.hash = 'create'
 }

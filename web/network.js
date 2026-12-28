@@ -1,6 +1,7 @@
 // 只画本次派工的连接。节点先给出交付摘要，完整输入与输出按记录从服务器读取。
 import { $, $$, icon, state, escape as e, media, cut, api } from './ui.js'
 import { productUrl } from './materials.js'
+import { sampleTexture } from './examples.js'
 
 const layers = ['理解需求', '创意', '盲读核对', '元素', '表现', '交付']
 const labels = {
@@ -45,8 +46,11 @@ function cases(rows, shared = '', used = []) {
       const note = row.excerpt || row.clue
       const same = used.filter((item) => row.methods?.includes(item.key))
       const match = same.map(({ key }) => state.named.get(key)?.name).filter(Boolean)
-      return `<button type="button" data-act="photo" data-key="${e(row.id)}">${media(row, { decorative: true })}
-      <span><em>${e(label)}</em><b>${e(row.title)}</b>${match.length ? `<strong>本稿也用到「${e(match[0])}」</strong>` : ''}${note ? `<small>${e(cut(note, 75))}</small>` : ''}</span></button>`
+      const card = `<span><em>${e(label)}</em><b>${e(row.title)}</b>${match.length ? `<strong>本稿也用到「${e(match[0])}」</strong>` : ''}${note ? `<small>${e(cut(note, 75))}</small>` : ''}</span>`
+      // 演示质感图随示例独立安装，不依赖用户图库或临时上传记录。
+      if (row.id === 'texture')
+        return `<a href="${sampleTexture}" target="_blank" rel="noopener noreferrer" title="打开演示参考图"><img src="${sampleTexture}" alt="">${card}</a>`
+      return `<button type="button" data-act="photo" data-key="${e(row.id)}">${media(row, { decorative: true })}${card}</button>`
     })
     .join('')}</div>`
 }

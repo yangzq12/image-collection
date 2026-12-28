@@ -14,17 +14,20 @@ function lookup(m, version = '') {
   const query = art
     ? { id: m.record.id, art: art.token }
     : { id: m.record.id, source: task, number: m.selected, revision: m.record.revision }
-  const tag = art?.token === 'revision' ? 'revision' : String(m.selected)
-  const kind = m.book ? 'book' : 'case'
-  const key = m.demo ? kind : JSON.stringify(query)
+  const key = m.demo || JSON.stringify(query)
   m.inputs ||= new Map()
   if (!m.inputs.has(key)) {
-    const request = m.demo ? api('example/' + kind + '-inputs.json') : api('render-input', query)
+    const request = m.demo ? api('example/' + m.demo + '-inputs.json') : api('render-input', query)
     m.inputs.set(key, request)
     request.catch(() => m.inputs.delete(key))
   }
   return m.inputs.get(key).then((value) => {
-    const packet = m.demo ? value[tag] : value
+    // 选择的是实际提交的那版。若输出图附加了图库参考，它会与方案起初的输入不同。
+    const packet = !m.demo
+      ? value
+      : art
+        ? Object.values(value).find((input) => input.digest === art.digest)
+        : value[String(m.selected)]
     if (!packet || !packet.request || (art && packet.digest !== art.digest))
       throw new Error('本版输入与成图记录不一致，无法显示。')
     return { packet, query, art }
@@ -33,7 +36,7 @@ function lookup(m, version = '') {
 
 async function transfer(packet, query) {
   const archive = packet.archive
-  if (archive && /^(?:case|book)-(?:[123]|revision)\.zip$/.test(archive)) {
+  if (archive && /^(?:case|book|price)-(?:[123]|poster|revision)\.zip$/.test(archive)) {
     const a = document.createElement('a')
     a.href = '/api/example/' + archive
     a.download = '生图输入-' + packet.digest.slice(0, 8) + '.zip'
@@ -138,13 +141,22 @@ export async function inputAction(m, btn) {
     art?.ready && list.length > 1
       ? '第 ' + (list.length - list.findIndex((a) => a.token === art.token)) + ' 版'
       : ''
-  const label = [selected ? '方向 ' + selected : '手稿', edition, facts(p, art)].filter(Boolean).join(' · ')
+  const label = [
+    selected ? '方向 ' + selected : '手稿',
+    key === 'base' ? '未加图库参考的方案输入' : edition,
+    facts(p, art),
+  ]
+    .filter(Boolean)
+    .join(' · ')
   const previous = art?.parent && list.find((a) => a.token === art.parent && a.digest)
   const returnToCurrent = key && m.art?.digest && m.art.token !== art?.token
   const compose = m.job?.network.calls.some((c) => c.stage === '统稿' && c.path === selected)
   const links = [
     previous
       ? `<button type="button" class="text-link" data-act="journey-input" data-key="${e(previous.token)}">${icon('back', 14)}修改前的输入</button>`
+      : '',
+    art && compose && !art.parent && p.images.some((im) => im.kind === 'guide')
+      ? '<button type="button" class="text-link" data-act="journey-input" data-key="base">加参考图前的输入</button>'
       : '',
     returnToCurrent
       ? `<button type="button" class="text-link" data-act="journey-input">回到当前版 ${icon('next', 14)}</button>`

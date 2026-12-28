@@ -6,6 +6,7 @@ import { inspectArtwork } from './inspection.js'
 import { productUrl } from './materials.js'
 import { connectPreview, paintPreview } from './handoff.js'
 import { outputPhoto } from './exchange.js'
+import { sampleImage } from './examples.js'
 
 export const phases = {
   queued: '等候生图',
@@ -20,7 +21,7 @@ export const phases = {
 }
 export const picture = outputPhoto
 const download = (art, cls = 'btn plain') =>
-  `<a class="${cls}" download="设计稿.png" href="${['poster', 'revision', 'book'].includes(art.token) ? picture(art.token, true) : picture(art.token) + '?download=1'}">${icon('download', 16)}下载原图</a>`
+  `<a class="${cls}" download="设计稿.png" href="${sampleImage(art.token) ? picture(art.token, true) : picture(art.token) + '?download=1'}">${icon('download', 16)}下载原图</a>`
 export const artThumb = (item) => `<img src="${picture(item.token)}" loading="lazy" alt="生成的设计图">`
 const selectArt = (model) =>
   model.record.art.filter((a) => a.source === (model.job?.token || '') && a.number === model.selected)

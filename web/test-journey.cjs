@@ -82,7 +82,7 @@ module.exports = async function inspection(browser, host, { uploads = false } = 
     await open('#start-form')
     assert.equal(await p.inputValue('#request'), '')
     if (!data.example) {
-      if (!data.bookExample) await open('.alt-demo')
+      if (!data.bookExample && !data.priceExample) await open('.alt-demo')
       assert.deepEqual(errors, [])
       console.log('未安装示例，创作入口、手动编辑和图库替代入口通过')
       return
@@ -120,7 +120,7 @@ module.exports = async function inspection(browser, host, { uploads = false } = 
       assert.equal(await p.inputValue('#description'), '周六下午两点，在图书馆')
       await p.goto(host + '/#example/book')
       await open('.diagram')
-      await click('.switch-link')
+      await p.selectOption('#example-picker', '#example')
       await p.waitForFunction(
         () =>
           location.hash === '#example' &&
@@ -130,6 +130,32 @@ module.exports = async function inspection(browser, host, { uploads = false } = 
       await click('.showcase')
     }
     await open('.diagram')
+    if (data.priceExample) {
+      await p.selectOption('#example-picker', '#example/price')
+      await open('.input-summary .ref-file:nth-child(3)')
+      assert.match(await p.innerText('.journey-title'), /价签/)
+      assert.equal(await p.locator('.net-column[data-layer="1"]').count(), 0)
+      assert.equal(await p.locator('[data-node="E5"]').count(), 1)
+      await dimensions('直接说明的创作过程')
+      await click('[data-node=sources]')
+      await open('.evidence-photos a')
+      assert.match(await p.innerText('.evidence-photos a'), /印墨质感/)
+      assert.equal(await p.getAttribute('.evidence-photos a', 'href'), '/api/example/price-texture.webp')
+      await click('[data-node=E5]')
+      await act('journey-log')
+      await open('.run-inside')
+      assert.match(await p.textContent('.run-inside'), /程序整理后/)
+      assert((await p.textContent('.run-inside')).includes('NIVO 冷萃咖啡\n单瓶 18 元'))
+      await p.keyboard.press('Escape')
+      await closed()
+      await p.selectOption('#example-picker', '#example')
+      await p.waitForFunction(
+        () =>
+          location.hash === '#example' &&
+          document.querySelector('.journey-title h1')?.textContent.includes('咖啡') &&
+          !document.querySelector('.journey-title h1')?.textContent.includes('价签'),
+      )
+    }
     await dimensions('创作过程')
     assert.equal(
       await p.locator('[data-act=journey-paint],[data-act=journey-adopt],[data-act=journey-stop]').count(),
@@ -277,6 +303,26 @@ module.exports = async function inspection(browser, host, { uploads = false } = 
       await open('#editor .inspect-product')
       assert.match(await p.inputValue('#editor [name=topic]'), /咖啡/)
       assert.equal(writes.filter((x) => x === '/api/material').length, 1)
+      if (data.priceExample) {
+        await p.goto(host + '/#create')
+        await open('.case-switch')
+        await act('start-switch')
+        if (data.bookExample) {
+          await open('.book-case')
+          await act('start-switch')
+        }
+        await open('.price-case')
+        await dimensions('价签示例')
+        await click('.showcase')
+        await open('.input-summary .ref-file:nth-child(3)')
+        await act('journey-use')
+        await open('.inspect-product')
+        assert.equal(await p.inputValue('#request'), '给这款咖啡做一张店内价签海报')
+        assert.equal(await p.inputValue('#description'), 'NIVO 冷萃咖啡\n单瓶 18 元')
+        assert.equal(await p.inputValue('#start-form [name=ratio]'), '4:5')
+        assert.equal(await p.inputValue('#start-form [name=n]'), '1')
+        assert.equal(writes.filter((x) => x === '/api/material').length, 2)
+      }
     }
     assert.deepEqual(errors, [])
     assert(!writes.some((t) => illegal.test(t)))

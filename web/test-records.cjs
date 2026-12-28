@@ -138,22 +138,43 @@ module.exports = async function records(browser, host) {
     for (const [prefix, url, enabled] of [
       ['case', '#example', info.example],
       ['book', '#example/book', info.bookExample],
+      ['price', '#example/price', info.priceExample],
     ]) {
       if (!enabled) continue
       const receipts = await read('example/' + prefix + '-log.json')
       const inputs = await read('example/' + prefix + '-inputs.json')
       await page.goto(host + '/' + url)
       await wait('.input-summary .read-prompt')
-      const pages = prefix === 'case' ? ['revision', '2', '1'] : ['2', '1']
+      const price = prefix === 'price'
+      const pages = price
+        ? ['revision', 'poster', '1']
+        : prefix === 'case'
+          ? ['revision', '2', '1']
+          : ['2', '1']
+      const original = price ? 'price' : 'poster'
+      const edited = price ? 'price-edit' : 'revision'
+      const first = price ? inputs.poster : inputs['2']
+      if (price)
+        assert.deepEqual(
+          inputs.revision.images.map((i) => i.kind),
+          ['product', 'guide', 'parent'],
+        )
       for (const key of pages) {
         if (key === '2' && prefix === 'case') await act('journey-image', 'poster')
-        if (key === '1') await act('journey-direction', '1')
+        if (key === 'poster') await act('journey-image', original)
+        if (key === '1' && !price) await act('journey-direction', '1')
         await wait('.input-summary .read-prompt')
         const p = inputs[key]
-        await act('journey-copy')
-        assert.equal(await page.evaluate(() => window.recordedText), p.request['turn/start'].input[0].text)
+        const base = price && key === '1'
+        if (!base) await act('journey-copy')
         await act('journey-input')
         await wait('.packet-content')
+        if (base) {
+          await click('.packet-links ' + button('journey-input', 'base'))
+          await wait('.packet-links ' + button('journey-input') + ':not([data-key])')
+          await click('[data-send=copy]')
+        }
+        assert.equal(await page.evaluate(() => window.recordedText), p.request['turn/start'].input[0].text)
         assert.deepEqual(
           await page.locator('.render-line p').allTextContents(),
           p.sections.map((r) => r.text),
@@ -177,17 +198,17 @@ module.exports = async function records(browser, host) {
         assert(file.includes(Buffer.from('prompt.txt')) && file.includes(Buffer.from('request.json')))
         assert(file.includes(Buffer.from(p.request['turn/start'].input[0].text)))
         if (key === 'revision') {
-          const goBack = '.packet-links ' + button('journey-input', 'poster')
+          const goBack = '.packet-links ' + button('journey-input', original)
           await click(goBack)
-          await wait('.packet-links [data-art=poster]')
-          assert.deepEqual((await raw('.packet-content'))[0].request, inputs['2'].request)
-          await click('.packet-links ' + button('journey-input'))
-          await wait('.packet-links [data-art=revision]')
+          await wait('.packet-links [data-art=' + original + ']')
+          assert.deepEqual((await raw('.packet-content'))[0].request, first.request)
+          await page.getByRole('button', { name: '回到当前版' }).click()
+          await wait('.packet-links [data-art=' + edited + ']')
           assert.deepEqual((await raw('.packet-content'))[0].request, p.request)
           await click(goBack)
-          await click('.packet-links [data-art=poster]')
+          await click('.packet-links [data-art=' + original + ']')
           await wait('.sent-text')
-          assert.equal(await page.textContent('.sent-text'), inputs['2'].request['turn/start'].input[0].text)
+          assert.equal(await page.textContent('.sent-text'), first.request['turn/start'].input[0].text)
           await dismiss()
           await click('.input-summary .read-prompt')
         }
@@ -223,6 +244,12 @@ module.exports = async function records(browser, host) {
         if (c.kind === 'codex') {
           assert.equal(await page.textContent('.sent-text'), c.request['turn/start'].input[0].text)
           assert.equal(await page.locator('.run-inside .ref-file').count(), c.images.length)
+          for (const [pos, img] of c.images.entries()) {
+            const link = await page.locator('.run-inside .ref-file').nth(pos).getAttribute('href')
+            const attached = await fetch(host + link)
+            assert.equal(hash(Buffer.from(await attached.arrayBuffer())), img.sha256)
+          }
+          if (c.adjusted) assert((await page.textContent('.run-inside')).includes('程序整理后'))
         }
         const values = await page.locator('.run-inside .read-fields dd').allTextContents()
         for (const row of c.response?.fit || c.response?.slots || c.response?.ideas || []) {
@@ -254,15 +281,24 @@ module.exports = async function records(browser, host) {
       await dismiss()
       await click('[data-node=compose]')
       await act('journey-log', 'compose')
-      await wait('#run-picker')
-      const value = await page.inputValue('#run-picker')
-      assert.equal(receipts.calls[Number(value)].path, 1)
-      const next = receipts.calls.findIndex((c) => c.role === 'compose' && c.path === 2)
-      await page.selectOption('#run-picker', String(next))
-      assert.equal(
-        await page.textContent('.sent-text'),
-        receipts.calls[next].request['turn/start'].input[0].text,
-      )
+      if (price) {
+        await wait('.sent-text')
+        assert.equal(await page.locator('#run-picker').count(), 0)
+        assert.equal(
+          await page.textContent('.sent-text'),
+          receipts.calls.find((c) => c.role === 'compose').request['turn/start'].input[0].text,
+        )
+      } else {
+        await wait('#run-picker')
+        const value = await page.inputValue('#run-picker')
+        assert.equal(receipts.calls[Number(value)].path, 1)
+        const next = receipts.calls.findIndex((c) => c.role === 'compose' && c.path === 2)
+        await page.selectOption('#run-picker', String(next))
+        assert.equal(
+          await page.textContent('.sent-text'),
+          receipts.calls[next].request['turn/start'].input[0].text,
+        )
+      }
       await dismiss()
       console.log(prefix, receipts.calls.length, '条岗位记录、版本图序、复制内容和输入包一致')
     }

@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -25,6 +26,7 @@ from platform_server import MAX_BODY, UPLOAD_LIMIT, create_app
 from review import report
 from runtime import Busy, Runtime
 from search_text import normalize
+from showcase_files import PRICE_FILES
 from studio import Studio
 from test_flow import fixture
 
@@ -72,6 +74,28 @@ class Application(unittest.TestCase):
         r = self.client.get(path, headers=API_HEADERS, follow_redirects=False)
         self.assertEqual(r.status_code, expected, path)
         return r
+
+    def test_sample_media_are_only_available_in_complete_installed_examples(self):
+        folder = self.root / "data/think/showcase"
+        folder.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, folder)
+        self.assertFalse(self.get("/api/info").json()["priceExample"])
+        for name in PRICE_FILES:
+            (folder / name).write_bytes(name.encode())
+        info = self.get("/api/info").json()
+        self.assertTrue(info["priceExample"])
+        self.assertFalse(info["example"])
+        self.assertFalse(info["bookExample"])
+        for name in PRICE_FILES:
+            self.assertEqual(self.get("/api/example/" + name).content, name.encode())
+        (folder / "unrelated.png").write_bytes(b"not public")
+        self.get("/api/example/unrelated.png", 404)
+        (folder / "price-edit.png").unlink()
+        self.get("/api/example/price-edit.png", 404)
+        self.get("/api/example/product.webp", 404)
+        (folder / "price-edit.png").symlink_to(folder / "unrelated.png")
+        self.assertFalse(self.get("/api/info").json()["priceExample"])
+        self.get("/api/example/price.json", 404)
 
     def test_browser_without_cookies_can_preview_but_cannot_lose_ownership(self):
         headers = {**API_HEADERS, "X-Image-Browser": "1"}

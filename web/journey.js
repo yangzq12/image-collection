@@ -23,6 +23,7 @@ import { originalPhotos, position, network, connect, disconnect } from './networ
 import { inspectPhoto, focusIntroduction } from './materials.js'
 import { enlarge, findArt, paintForm, phases, pictureFrame, proofCard, productionNotes } from './artwork.js'
 import { useExample } from './create.js'
+import { examplesFor } from './examples.js'
 import { promptCard, previewInput, inputAction } from './handoff.js'
 import { previewProposal, typesetCopy, productionSlots } from './proposal.js'
 
@@ -82,6 +83,7 @@ function supplementButton(m) {
 }
 function header(m) {
   const { job: j, record: p, demo } = m
+  const samples = demo ? examplesFor(state.info) : []
   const run = j?.token || 'manual'
   const views = (p.runs || []).map((r, i) => [
     r.token,
@@ -95,7 +97,14 @@ function header(m) {
     ${!j ? '<button type="button" class="text-link" data-act="journey-logs">本次记录</button>' : ''}
     ${views.length > 1 ? `<select aria-label="切换创作记录" id="run-history">${options(views, run)}</select>` : ''}
     <div class="journey-tools">
-    ${demo && state.info.example && state.info.bookExample ? `<a class="switch-link text-link" href="#example${m.book ? '' : '/book'}">${m.book ? '产品照示例' : '一句话示例'}</a>` : ''}
+    ${
+      samples.length > 1
+        ? `<select id="example-picker" aria-label="切换创作示例">${options(
+            samples.map((r) => [r.hash, r.name]),
+            samples.find((r) => r.key === demo).hash,
+          )}</select>`
+        : ''
+    }
     ${
       demo
         ? `<button class="btn accent" type="button" data-act="journey-use">试用这份需求 ${icon('next', 16)}</button>`
@@ -356,6 +365,11 @@ function present(m) {
     <div id="network-warning" hidden role="status"></div>`
   for (const node of $$('details', main)) if (expanded.has(node.className)) node.open = true
   previewInput(m)
+  const picker = $('#example-picker')
+  if (picker)
+    picker.onchange = () => {
+      location.hash = picker.value
+    }
   const history = $('#run-history')
   if (history)
     history.onchange = () => {
@@ -428,11 +442,13 @@ function lastArt(m) {
 }
 export async function open(view, id, token, direction) {
   const sample = view === 'example'
-  const m = (current = { demo: sample, focus: '', all: false, selected: 1 })
+  const m = (current = { demo: '', focus: '', all: false, selected: 1 })
   if (sample) {
-    m.book = id === 'book' || (!id && !state.info.example && state.info.bookExample)
-    if (!(m.book ? state.info.bookExample : state.info.example)) throw new Error('这台服务器未安装示例图包。')
-    const data = await api(m.book ? 'example/book.json' : 'example/case.json')
+    const samples = examplesFor(state.info)
+    const item = id ? samples.find((r) => r.key === id) : samples[0]
+    if (!item) throw new Error('这台服务器未安装该示例图包。')
+    m.demo = item.key
+    const data = await api('example/' + m.demo + '.json')
     m.record = data.record
     m.job = data.job
   } else {
@@ -598,7 +614,7 @@ export async function action(btn, navigate) {
     if (panel.open) close()
     if (m.demo)
       return useExample(
-        m.book,
+        m.job,
         () => current === m,
         async () => {
           await navigate('create')
@@ -616,7 +632,7 @@ export async function action(btn, navigate) {
     return lookAt('.process')
   }
   if (act === 'journey-result') return lookAt('.result-sheet')
-  if (act === 'journey-use' && m.demo) return useExample(m.book, () => current === m)
+  if (act === 'journey-use' && m.demo) return useExample(m.job, () => current === m)
   if (act === 'journey-enlarge' || act === 'journey-compare') return enlarge(m, act === 'journey-compare')
   if (act === 'journey-export') return previewProposal(m, selectedIdea(m))
   if (['journey-copy', 'journey-zip', 'journey-input'].includes(act)) return inputAction(m, btn)

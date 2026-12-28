@@ -25,7 +25,7 @@ from lookup_rank import resources
 from picture_search import split_query
 from revision import RATIOS
 from runtime import Runtime
-from showcase_files import BOOK_FILES, EXAMPLE_FILES
+from showcase_files import SHOWCASES
 from starlette.applications import Starlette
 from starlette.background import BackgroundTask
 from starlette.datastructures import Headers, MutableHeaders, UploadFile
@@ -165,9 +165,8 @@ def create_app(studio):
             "platform": "image-collection",
             "model": health["model"],
             "codex": health["ready"],
-            "example": example_available(EXAMPLE_FILES),
+            **{key: example_available(group) for key, group in SHOWCASES.items()},
             "hasMaterials": materials.available(studio.db, space),
-            "bookExample": example_available(BOOK_FILES),
             "ratios": RATIOS,
             "active": health["active"],
         }
@@ -214,8 +213,7 @@ def create_app(studio):
             return remember(request, JSONResponse(data))
         if path.startswith("/api/example/"):
             name = request.path_params["asset"]
-            group = BOOK_FILES if name in BOOK_FILES else EXAMPLE_FILES
-            if name not in group or not example_available(group):
+            if not any(name in group and example_available(group) for group in SHOWCASES.values()):
                 raise KeyError("没有安装演示素材")
             return FileResponse(sample / name, headers={"Cache-Control": "no-cache"})
         if path.startswith("/api/share/"):

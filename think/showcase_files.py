@@ -29,3 +29,25 @@ BOOK_FILES = {
     "book-2.zip",
     "book-sent.webp",
 }
+
+# 价签示例包含最初统稿、附加质感参考后的送稿、带上底图的修改稿。原始商品照与咖啡示例共用。
+PRICE_FILES = {
+    "product.webp",
+    "product-full.webp",
+    "price.json",
+    "price-log.json",
+    "price-records.zip",
+    "price-inputs.json",
+    "price-1.zip",
+    "price-poster.zip",
+    "price-revision.zip",
+    "price-texture.webp",
+    "price.webp",
+    "price.png",
+    "price-sent.webp",
+    "price-edit.webp",
+    "price-edit.png",
+    "price-edit-sent.webp",
+}
+
+SHOWCASES = {"example": EXAMPLE_FILES, "bookExample": BOOK_FILES, "priceExample": PRICE_FILES}

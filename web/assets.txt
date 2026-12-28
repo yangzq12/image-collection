@@ -26,3 +26,4 @@ exchange.js
 roles.js
 records.css
 handoff.js
+examples.js

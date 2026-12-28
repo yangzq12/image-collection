@@ -1,6 +1,7 @@
 // 同一个附件清单服务于制图交付和每次岗位记录。缩略图只用于展示，打开后提供完整附件。
 import { escape as e, thumb, icon, copy, $, toast } from './ui.js'
 import { productUrl } from './materials.js'
+import { sampleImage, sampleTexture } from './examples.js'
 
 export const textOf = (packet) => packet.request['turn/start'].input[0].text
 export function asFile(data, filename) {
@@ -30,7 +31,7 @@ export function wireAction(btn) {
 }
 
 export function outputPhoto(key, large = false) {
-  if (['poster', 'revision', 'book'].includes(key)) return '/api/example/' + key + (large ? '.png' : '.webp')
+  if (sampleImage(key)) return '/api/example/' + key + (large ? '.png' : '.webp')
   return '/api/art/' + encodeURIComponent(key) + (large ? '?full=1' : '')
 }
 
@@ -43,11 +44,12 @@ export function galleryPreview(item, large = false) {
 function inputUrl(item, index, art, large) {
   if (item.kind === 'product') return productUrl(item.key, large)
   if (item.kind === 'guide') {
+    if (item.key === 'texture' && sampleImage(art)) return sampleTexture
     if (!art) return thumb({ id: item.key }) + (large ? '?reference=' + item.sha256 : '')
     return '/api/attachment/' + encodeURIComponent(art) + '?position=' + index
   }
   if (!large) return outputPhoto(item.key)
-  if (['poster', 'revision', 'book'].includes(item.key)) return '/api/example/' + item.key + '-sent.webp'
+  if (sampleImage(item.key)) return '/api/example/' + item.key + '-sent.webp'
   return '/api/attachment/' + encodeURIComponent(item.key)
 }
 

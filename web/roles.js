@@ -12,6 +12,7 @@ import {
 } from './exchange.js'
 
 import { renamePage } from './navigation.js'
+import { examplesFor } from './examples.js'
 
 const icons = ['search', 'spark', 'check', 'columns', 'grid', 'photo']
 const describe = {
@@ -143,10 +144,11 @@ export async function rosterPage() {
     const data = await api('roles')
     if (page !== id || state.view !== 'roles') return
     id.data = data
+    const sample = examplesFor(state.info)[0]
     main.innerHTML = `<div class="roster-page">
       <div class="roster-top">
         <div><h1>岗位总览</h1><p>从接收资料到成图校对，按题目分工。点开岗位查看提示词、工具和设计方法。</p>${stats(data)}</div>
-        <div class="roster-jump">${state.info.example || state.info.bookExample ? `<a class="btn plain" href="${state.info.example ? '#example' : '#example/book'}">看一次实际分工</a>` : ''}
+        <div class="roster-jump">${sample ? `<a class="btn plain" href="${sample.hash}">看一次实际分工</a>` : ''}
           <a class="btn accent" href="#create">开始创作 ${icon('next', 16)}</a></div>
       </div>${board(data)}
       <p class="roster-note">创意、元素和表现三层共有 16 个专业岗位。只需查阅或操作的题目可直接走图形标注和构图版式，省去创意发散。</p>
@@ -251,7 +253,7 @@ export async function openTeam(m, view = 'all', key = '', path = m.selected, art
     const [data, records] = await Promise.all([
       api('roles'),
       m.demo
-        ? api('example/' + (m.book ? 'book' : 'case') + '-log.json')
+        ? api('example/' + m.demo + '-log.json')
         : api('traces', { id: m.record.id, source: m.job?.token || '' }),
     ])
     if (!live(s, node)) return
@@ -524,7 +526,7 @@ async function exportBundle(s, btn) {
   const { m } = s
   if (m.demo) {
     const link = document.createElement('a')
-    link.href = '/api/example/' + (m.book ? 'book' : 'case') + '-records.zip'
+    link.href = '/api/example/' + m.demo + '-records.zip'
     link.download = '创作记录.zip'
     link.click()
     return

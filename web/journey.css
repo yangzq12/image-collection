@@ -947,7 +947,7 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
-.evidence-photos button {
+.evidence-photos :is(button, a) {
   display: flex;
   align-items: center;
   text-align: left;
@@ -1526,29 +1526,37 @@
   }
 }
 
-.switch-link {
-  font-size: 14px;
-  margin-right: 8px;
+#example-picker {
+  width: auto;
+  max-width: 150px;
+  order: 0;
+  color: var(--text);
+  padding: 7px 10px;
+  cursor: pointer;
 }
 @media (max-width: 570px) {
-  .journey-panel .switch-link {
-    font-size: 12px;
-    margin-right: 1px;
+  .journey-toolbar:has(#example-picker),
+  .journey-tools:has(#example-picker) {
+    gap: 6px;
   }
-  .journey-toolbar:has(.switch-link) .btn {
+  #example-picker {
+    font-size: 13px;
+    padding-inline: 5px;
+  }
+  .journey-toolbar:has(#example-picker) .btn {
     padding-inline: 9px;
     font-size: 13px;
   }
-  .journey-toolbar:has(.switch-link) {
-    gap: 6px;
-  }
-  .journey-toolbar:has(.switch-link) > .subtle {
+  .journey-toolbar:has(#example-picker) > .subtle {
     padding-inline: 0;
   }
 }
 @media (max-width: 390px) {
-  .journey-toolbar:has(.switch-link) .btn svg {
+  .journey-toolbar:has(#example-picker) .btn svg {
     display: none;
+  }
+  .journey-toolbar:has(#example-picker) .btn {
+    padding-inline: 7px;
   }
 }
 
@@ -1712,7 +1720,7 @@
 .evidence-photos b {
   line-height: 1.45;
 }
-.evidence-photos button:hover b {
+.evidence-photos :is(button, a):hover b {
   color: var(--accent-ink);
 }
 .evidence-photos img {

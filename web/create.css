@@ -940,6 +940,15 @@ body[data-view='create'] .brand {
 .case-switch:hover {
   background: white;
 }
+.price-case .case-print img {
+  aspect-ratio: 4/5;
+}
+.price-case .case-print {
+  top: 12%;
+}
+.price-case .case-art {
+  background: linear-gradient(140deg, #fbf1df 0%, #f6f1e9 55%, #e5e8fb 100%);
+}
 .book-case .case-art {
   background:
     radial-gradient(ellipse at 73% 56%, #fff 0%, transparent 66%),
