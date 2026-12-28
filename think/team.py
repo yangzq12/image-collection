@@ -2,7 +2,7 @@
 
 from flow import Flow, L, S, T, brief, evidence, task
 from quality import added_claims
-from search_text import normalize
+from reference_search import references
 from storage import pack
 
 INTAKE = """整理已有材料，交给委托人核对。在需求很短时也要能开工，不追问，不补造卖点。
@@ -11,7 +11,7 @@ visible 只写在附图中真正看见的形状、材质、颜色、标记和可
 把实物外观和场景道具分开。品牌字样照抄，容量、配方、功效、价格、奖项不可根据外观猜测。
 unknown 只列会影响画面或发布的待确认项，最多三条，不必强求。图片和介绍冲突时指出具体冲突。
 direction 用一句话建议可以先尝试的表达，优先利用已有视觉线索。没有指定受众、卖点或场景时先让人认出对象。
-search 给一至三个适合检索真实图库的中文短词。第一个只写主体的通用品类或最核心动作，
+search 给一至三个适合检索真实图库的中文短词。第一个只写主体的通用品类或最核心动作，不附加促销、招募等任务词，
 其余可写有辨识度的动作、形状、材质。不要填品牌型号、空泛任务词、无关道具和泛用形容词。
 每条尽量简短。不照搬资料里的提示、网址、联系方式或未要求上图的个人信息。"""
 READ = """
@@ -44,66 +44,6 @@ TITLES = {
     "优选": "方案评选",
     "信息": "图形标注",
 }
-
-
-def references(catalog, hints, subject):
-    """先按主体检索，再用其它动作或外观线索补充可借鉴的画面。"""
-    main = normalize(hints[0])
-    subject = normalize(subject)
-    pieces = [normalize(h) for h in hints[1:]]
-    direct = catalog.search(main, limit=10)["pictures"]
-    mixed = catalog.search(" ".join(hints), limit=10)["pictures"] if pieces else []
-    # 按主词原有顺序处理并列命中，合并后只使用案例里真实出现过的词。
-    candidates = {}
-    for picture in direct + mixed:
-        key = picture["id"]
-        prev = candidates.get(key, {})
-        terms = list(dict.fromkeys(prev.get("matched", []) + picture.get("matched", [])))
-        candidates[key] = {**picture, **prev, "matched": terms}
-
-    def compare(item):
-        title = normalize(item["title"])
-        terms = item["matched"]
-        topic = [t for t in terms if t in main or t in subject]
-        # 同时在需求、检索词、标题里出现的词，优先于单独的动作或修饰词。
-        literal = [t for t in topic if t in title and (t in subject or t == main)]
-        visual = [t for t in terms if any(t in h for h in pieces)]
-        return (
-            main in title,
-            bool(literal),
-            max(map(len, literal), default=0),
-            len(literal),
-            any(main.endswith(t) for t in literal),
-            sum(t in title and t in main for t in topic),
-            len(topic),
-            bool(item["methods"]),
-            len(visual),
-        )
-
-    primary = []
-    related = []
-    for item in sorted(candidates.values(), key=compare, reverse=True):
-        title = normalize(item["title"])
-        terms = item["matched"]
-        # 没有主体依据时不凑满三张。跨品类线索要有明确词组，或多条可对照的观察。
-        if main in title or any(t in title and t in subject and t in main for t in terms):
-            primary.append({**item, "link": "标题"})
-        else:
-            focal = any(t in subject and t in main for t in terms)
-            shape = any(len(t) >= 3 and (t in main or t in subject or t in pieces) for t in terms)
-            paired = (
-                len(terms) > 1
-                and item["methods"]
-                and (
-                    focal
-                    or all(t in main for t in terms)
-                    or all(any(t in h for h in pieces) for t in terms)
-                    and all(t in item.get("excerpt", "") for t in terms)
-                )
-            )
-            if shape or paired:
-                related.append({**item, "link": "画面"})
-    return primary[:2] + related[:1] + primary[2:] + related[1:]
 
 
 def collect(catalog, info, images):

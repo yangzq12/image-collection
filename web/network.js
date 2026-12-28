@@ -18,6 +18,7 @@ const labels = {
 const post = (id) => state.info.posts.find((p) => p.id === id)
 export const position = (id) => post(id)?.name || (id === 'X' ? '信息设计' : '设计')
 const last = (values, fn) => values.filter(fn).at(-1)
+const caseLabel = { 标题: '标题相关', 相关: '相近主体', 画面: '画面线索' }
 const word = (name, text) => (text ? `<div class="detail-point"><b>${e(name)}</b><p>${e(text)}</p></div>` : '')
 const list = (title, entries) =>
   entries?.length
@@ -39,7 +40,7 @@ function cases(rows, shared = '', used = []) {
         : row.selected
           ? '你选的参考'
           : words
-            ? (row.link === '画面' ? '画面线索 ' : '匹配 ') + words
+            ? (caseLabel[row.link] || '匹配') + ' · ' + words
             : '图库匹配'
       const note = row.excerpt || row.clue
       const same = used.filter((item) => row.methods?.includes(item.key))

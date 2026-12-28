@@ -144,6 +144,32 @@ class CreativeSpace(unittest.TestCase):
         missing = collect(self.lib, {"subject": "未知", "search": ["皖隙霖褘", "咣禤", "僖墢"]}, [])
         self.assertEqual(missing["sources"], [])
 
+    def test_subject_before_event_action_and_audience(self):
+        checks = [
+            (
+                "一块布的旅行 旧衣改造帆布包开放日",
+                ["帆布包改造", "手缝贴袋", "蓝格子衬衫口袋"],
+                "帆布腰包",
+            ),
+            ("旧书交换会", ["旧书交换活动", "双手递书", "书墙"], "一摞书"),
+            ("果汁新品上市", ["橙汁新品上市", "橙子横切", "水花"], "橙汁"),
+            ("旧玩具捐赠", ["儿童玩具捐赠", "毛绒熊", "纸箱"], "玩具"),
+            ("单车维修开放日", ["自行车维修活动", "车轮", "扳手"], "修自行车"),
+            ("公园夜跑活动", ["夜跑宣传", "跑步路线", "反光背心"], "跑步"),
+        ]
+        for subject, words, expected in checks:
+            with self.subTest(subject=subject):
+                rows = collect(self.lib, {"subject": subject, "search": words}, [])["sources"]
+                self.assertIn(expected, rows[0]["title"])
+                for row in rows:
+                    evidence = row["title"]
+                    if row["link"] == "画面":
+                        evidence += " " + row.get("excerpt", "")
+                    for term in row["matched"]:
+                        self.assertIn(term, evidence)
+        for words in (["咣禤新品上市", "招募活动"], ["海报设计", "产品特写", "新品发布"]):
+            self.assertFalse(collect(self.lib, {"subject": "咣禤", "search": words}, [])["sources"])
+
     def test_product_files_never_public(self):
         count = len(self.lib.rows)
         key = self.upload()
