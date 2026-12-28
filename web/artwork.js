@@ -1,6 +1,6 @@
 // 成图和修改版独立保存。预览不触发创作，只有确认的表单会发出生图请求。
 import { $, icon, escape as e, api, panel, show, close, toast, unique, state, panelClose } from './ui.js'
-import { entry } from './drafts.js'
+import { entry, content } from './drafts.js'
 import { active, noClient } from './writing.js'
 import { inspectArtwork } from './inspection.js'
 import { productUrl } from './materials.js'
@@ -119,6 +119,34 @@ export function enlarge(model, compare = false) {
   )
 }
 
+export function productionNotes(notes = []) {
+  return notes
+    .map((note) => {
+      const words = [
+        ...new Set(
+          (note.quotes || []).map((q) => (q.original ? q.text + '（资料中为' + q.original + '）' : q.text)),
+        ),
+      ]
+      return `<div><b>${e(note.title)}</b>
+      ${words.length ? `<p class="check-phrases">${e(words.join('、'))}${note.more ? ' 等' : ''}</p>` : ''}
+      <p>${e(note.advice)}</p></div>`
+    })
+    .join('')
+}
+
+function specifications(remarks, notes, instructions, unknown = []) {
+  return `${
+    remarks || notes?.length
+      ? `<div class="before-paint">
+    ${remarks ? `<div><b>请先核对</b><p>${e(remarks)}</p></div>` : ''}
+    ${productionNotes(notes)}
+    </div>`
+      : ''
+  }
+    ${!remarks && unknown.length ? `<details class="paint-details"><summary>资料中尚未确认的内容 · ${unknown.length} 项 ${icon('down', 15)}</summary><ul>${unknown.map((v) => `<li>${e(v)}</li>`).join('')}</ul></details>` : ''}
+    ${instructions ? `<details class="paint-details print-preview"><summary>查看制图说明 ${icon('down', 15)}</summary><pre>${e(instructions)}</pre></details>` : ''}`
+}
+
 export function paintForm(record, { job, selected = 0, parent, note = '', done } = {}) {
   if (!state.info.codex) throw new Error(noClient)
   const count = record.products?.length || 0
@@ -131,33 +159,64 @@ export function paintForm(record, { job, selected = 0, parent, note = '', done }
     token: unique(),
     confirmed: true,
   }
-  const text = job?.network.paths.find((p) => p.no === selected)?.idea?.picture || record.picture
+  const index = job?.result.ideas.findIndex((i) => i['编号'].endsWith('-' + selected))
+  const idea = job?.result.ideas[index]
+  if (job && !idea) throw new Error('请重新选择已交付的方向')
+  const text = idea ? idea['创意']['画面'] : record.picture
+  const line = idea ? idea['创意']['主要的一句字'] : record.line
+  const preview = idea
+    ? specifications(
+        idea['发布前核对'],
+        job.result.preflight?.drafts?.[index]?.notes,
+        idea['制作说明'],
+        job.network.intake?.unknown,
+      )
+    : '正在整理制图说明…'
   show(`<div class="dialog-bar"><h2 id="panel-name">${parent ? '在这张图上修改' : '生成图片'}</h2>${panelClose}</div>
     <form class="form-pad" id="paint-form">
       <div class="paint-source">${parent ? artThumb(parent) : ''}<div>
       <b>${selected ? '方向 ' + selected : '已保存的主画面'}${record.ratio ? ' · ' + e(record.ratio) : ''}</b>
-      <p>${e(text)}</p></div></div>
+      <p>${e(text)}</p>
+      <p class="print-line"><strong>${parent ? '原方案主文案' : '主文案'}</strong>${e(line || '未单独指定')}</p></div></div>
+      <div class="preflight" aria-live="polite">${preview}</div>
       <label>${parent ? '你想调整什么？' : '补充制图要求（选填）'}
         <textarea rows="3" name="note" maxlength="600" ${parent ? 'required autofocus' : ''} placeholder="例如，保留瓶身和标签，标题再小一些。">${e(note)}</textarea>
       </label>
       <p class="muted">将用 Codex 原生生图并校对，使用本站的 ChatGPT 额度。本次发送制图说明${count ? '、' + count + ' 张素材照片' : ''}${parent ? '和这一版成图' : ''}。图片保存在本方案中。</p>
       <p class="paint-error" role="alert" hidden></p>
       <div class="dialog-foot"><button type="button" class="btn plain" data-act="close">取消</button>
-        <button type="submit" class="btn accent">${icon('spark', 16)}${parent ? '生成修改版' : '确认生图'}</button>
+        <button type="submit" class="btn accent" ${job ? '' : 'disabled'}>${icon('spark', 16)}${parent ? '生成修改版' : '确认生图'}</button>
       </div>
     </form>`)
   const form = $('#paint-form')
+  const button = $('[type=submit]', form)
+  if (!job) {
+    const section = $('.preflight', form)
+    api('preview', { ...content(record), ...entry(record) })
+      .then((result) => {
+        if (!form.isConnected) return
+        section.innerHTML = specifications(record.confirm, result.notes, result.instructions)
+        button.disabled = false
+      })
+      .catch((err) => {
+        if (!form.isConnected) return
+        section.innerHTML = specifications(record.confirm, [], null)
+        const notice = document.createElement('p')
+        notice.textContent = '暂时无法预览完整说明。' + err.message
+        section.appendChild(notice)
+        button.disabled = false
+      })
+  }
   form.onsubmit = async (event) => {
     event.preventDefault()
     event.stopPropagation()
-    if (form.dataset.busy) return
+    if (form.dataset.busy || button.disabled) return
     const input = form.elements.note.value.trim()
     if (parent && !input) {
       form.elements.note.focus()
       toast('请写下想调整的地方')
       return
     }
-    const button = $('[type=submit]', form)
     const error = $('.paint-error', form)
     form.dataset.busy = '1'
     button.disabled = true

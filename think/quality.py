@@ -3,8 +3,10 @@
 import re
 import unicodedata
 
+from preflight import prices
+
 MEASURES = re.compile(
-    r"(?<![\d.])\d+(?:\.\d+)?(?:%|元|折|千克|公斤|克|毫升|升|厘米|毫米|公里|千米|分贝|"
+    r"(?<![\d.])\d+(?:\.\d+)?(?:%|折|千克|公斤|克|毫升|升|厘米|毫米|公里|千米|分贝|"
     r"小时|分钟|毫秒|瓦|寸|年质保|年保修|°c|mah|ml|kg|db|cm|mm|kw|w|g|l|gb|tb)(?![a-z])",
     re.I,
 )
@@ -19,7 +21,8 @@ def compact(text):
 
 def claims(text):
     s = compact(text)
-    return set(MEASURES.findall(s)) | set(AWARDS.findall(s))
+    money = {f"{amount.normalize():f}元" for _, amount in prices(text)}
+    return set(MEASURES.findall(s)) | set(AWARDS.findall(s)) | money
 
 
 def added_claims(topic, *lines):

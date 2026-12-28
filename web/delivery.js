@@ -27,8 +27,9 @@ function issue(note) {
   const links = note.quotes
     .map((q) => {
       const target = controls[q.field]
-      if (!target) return `<span>${e(q.text)}</span>`
-      return `<button type="button" data-act="fix" data-key="${target[0]}" data-quote="${e(q.text)}">${target[1]} · ${e(q.text)} ${icon('next', 13)}</button>`
+      const label = q.original ? q.text + '（资料中为' + q.original + '）' : q.text
+      if (!target) return `<span>${e(label)}</span>`
+      return `<button type="button" data-act="fix" data-key="${target[0]}" data-quote="${e(q.text)}">${target[1]} · ${e(label)} ${icon('next', 13)}</button>`
     })
     .join('')
   return `<section class="warning">

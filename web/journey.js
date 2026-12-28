@@ -22,7 +22,7 @@ import { entry, nameOf, readDraft, displayTopic } from './drafts.js'
 import { here, remember } from './navigation.js'
 import { originalPhotos, position, network, connect, disconnect } from './network.js'
 import { inspectPhoto } from './materials.js'
-import { enlarge, findArt, paintForm, phases, pictureFrame, proofCard } from './artwork.js'
+import { enlarge, findArt, paintForm, phases, pictureFrame, proofCard, productionNotes } from './artwork.js'
 import { useExample } from './create.js'
 
 let current
@@ -241,8 +241,7 @@ function production(m, idea) {
   return `<details class="make-steps"><summary>${icon('plan', 16)} 制作细节${remarks || notes.length ? '与核对项' : ''} ${icon('down', 16)}</summary>
     ${slots.map((v) => `<div><b>${e(v['岗位'])}</b><p>${e(v['决定'])}</p></div>`).join('')}
     ${remarks ? `<div><b>制作前核对</b><p>${e(remarks)}</p></div>` : ''}
-    ${notes.map((v) => `<div><b>${e(v.title)}</b><p>${e(v.advice)}</p></div>`).join('')}
-    <button type="button" data-act="journey-copy" class="text-link">${icon('copy', 16)}复制完整制图说明</button>
+    ${productionNotes(notes)}
   </details>`
 }
 function outcome(m) {

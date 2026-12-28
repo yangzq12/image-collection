@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from preflight import claims, shared, with_checks
+from quality import added_claims
 
 
 def draft(text, line="", element="", style=""):
@@ -66,6 +67,32 @@ class PreflightTest(unittest.TestCase):
             ],
         )
         self.assertFalse(claims("不写销量第一，不加官方认证"))
+
+    def test_named_prices_match_the_right_item(self):
+        self.equivalent("¥20.00", "２０元", "二十块钱", "人民币20", "20 RMB", "CNY 20")
+        self.equivalent("¥1,299.00", "1,299元", "1299 元")
+        self.assertEqual(added_claims("原价为¥1,299.00", "299 元"), ["299元"])
+        self.assertFalse(added_claims("拿铁 ¥20.00", "拿铁 20 元"))
+        self.assertEqual(added_claims("拿铁 ¥20", "拿铁 22 RMB"), ["22元"])
+        self.assertEqual(added_claims("拿铁 20 元", "拿铁 ￥29.9"), ["29.9元"])
+        intro = "美式 16 元，拿铁：20 元，冷萃 22 元。大杯加 3 元。"
+
+        def checks(line, details=intro):
+            doc = {"topic": "小店价目表", "ideas": [draft("一张价目表", line)]}
+            return with_checks(doc, intro=details)["preflight"]["drafts"][0]["notes"]
+
+        self.assertEqual(checks("冷萃 ¥22 / 拿铁 ￥20 / 美式 16元 / 大杯加 3 元"), [])
+        warning = checks("美式 20 元 / 拿铁 16 元 / 冷萃 22 元")
+        self.assertEqual(len(warning), 1)
+        self.assertEqual(warning[0]["title"], "核对品名和价格")
+        self.assertEqual([q["text"] for q in warning[0]["quotes"]], ["美式 20 元", "拿铁 16 元"])
+        self.assertEqual(warning[0]["quotes"][0]["original"], "美式 16 元")
+        self.assertEqual(checks("拿铁 ¥23")[0]["title"], "对照原始资料")
+        self.assertEqual(checks("拿铁 16 元", "美式 16 元，拿铁 16 元，拿铁 20 元"), [])
+        self.assertEqual(checks("拿铁 16 元", "美式 16 元，拿铁 16 元"), [])
+        self.assertEqual(checks("拿铁（小杯）16 元", "拿铁（小杯）16 元，拿铁（大杯）20 元"), [])
+        self.assertEqual(checks("美式 22，拿铁 16"), [])
+        self.assertFalse(claims("这是¥符号，配图有 20 个图标"))
 
     def test_material(self):
         original = {

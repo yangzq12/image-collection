@@ -76,6 +76,19 @@ _QUOTED = re.compile(r'[「『“"]([^」』”"\n]+)[」』”"]')
 _PART = re.compile(r"[\u3400-\u9fff]{5,}|[A-Za-z0-9]{7,}")
 
 
+# 只核对明确标出金额的条目。编号、无单位的列、图片上的小字都不推断为售价。
+_AMOUNT = rf"(?:\d{{1,3}}(?:,\d{{3}}){{1,2}}(?:\.\d{{1,4}})?|{_NUM})"
+_PRICE = re.compile(
+    rf"(?<![\d.])(?:(?:人民币|¥|RMB|CNY)\s*(?P<symbol>{_AMOUNT})(?:\s*元)?|"
+    rf"(?P<amount>{_AMOUNT})\s*(?:元|块钱|RMB|CNY))(?![\d.]\d)",
+    re.I,
+)
+_ITEM = re.compile(
+    r'(?:^|[,、。;|/“「『"\n:])\s*(?P<name>[a-zA-Z\u3400-\u9fff][a-zA-Z0-9\u3400-\u9fff·() ]{1,17}?)'
+    r"(?:[ \t]*[:·…—-]*)[ \t]*$"
+)
+
+
 def _number(s):
     if s[0].isascii():
         return Decimal(s)
@@ -114,6 +127,23 @@ def _clock_key(match, text):
     return ("时刻", h * 60 + m)
 
 
+def prices(text):
+    s = unicodedata.normalize("NFKC", text)
+    for m in _PRICE.finditer(s):
+        value = _number((m["symbol"] or m["amount"]).replace(",", ""))
+        if value is not None:
+            yield m, value
+
+
+def price_labels(text):
+    for m, value in prices(text):
+        # 只比较同名同规格的短条目。不同大小、不同口味及一物多价都交给人核对。
+        if label := _ITEM.search(m.string, max(0, m.start() - 36), m.start()):
+            name = label["name"].strip()
+            if len(name) >= 2:
+                yield name.casefold(), value, m.string[label.start("name") : m.end()]
+
+
 def claims(text):
     """只做同量纲核对。保留出处原文，时间和计量用统一键比对。"""
     result = {}
@@ -124,6 +154,9 @@ def claims(text):
             continue
         unit = m["unit"].casefold()
         unit = _UNITS.get(unit, unit)
+        if unit == "元" and re.search(r"\d,$", s[: m.start()]):
+            # 「1,299 元」不能再额外提取一个「299 元」。
+            continue
         if unit == "周" and s[: m.start()].endswith(("绕", "转", "环绕", "旋转")):
             continue
         # 「同一天」「每一天」「第一天」「一日三餐」等不自动解读为有效期。
@@ -136,6 +169,8 @@ def claims(text):
             if raw and (n := _number(raw)) is not None:
                 name, multiplier = _CONVERT.get(unit, (unit, 1))
                 result[(name, n * multiplier)] = m.group()
+    for m, value in prices(s):
+        result.setdefault(("元", value), m.group())
     for m in _CLOCK.finditer(s):
         if (key := _clock_key(m, s)) is not None:
             result[key] = m.group()
@@ -158,9 +193,14 @@ def _sources(idea):
             yield slot.get("岗位", name), q
 
 
-def _notes(given, idea):
-    refs, objects = {}, {}
+def _notes(given, idea, original_prices):
+    refs, objects, switched = {}, {}, {}
     for field, raw in _sources(idea):
+        if original_prices:
+            for name, value, phrase in price_labels(raw):
+                expected = original_prices.get(name)
+                if expected and value != expected[0] and ("元", value) in given:
+                    switched.setdefault(name, {"field": field, "text": phrase, "original": expected[1]})
         for key, snippet in claims(raw).items():
             if key not in given:
                 refs.setdefault(snippet, field)
@@ -168,6 +208,15 @@ def _notes(given, idea):
             for m in _MATERIAL.finditer(raw):
                 objects.setdefault(m.group(), field)
     notes = []
+    if switched:
+        notes.append(
+            {
+                "title": "核对品名和价格",
+                "advice": "资料里有这个金额，但同名条目的价格不同。请逐项检查品名、规格和对应的金额。",
+                "quotes": list(switched.values())[:6],
+                "more": max(0, len(switched) - 6),
+            }
+        )
     for name, hits, advice in (
         (
             "对照原始资料",
@@ -220,6 +269,12 @@ def with_checks(result, previous=(), *, intro=""):
         return result
     topic = result["topic"] + ("\n" + intro if intro else "")
     given = claims(topic)
+    prices_by_item = {}
+    for name, value, phrase in price_labels(topic):
+        prices_by_item.setdefault(name, {})[value] = phrase
+    original_prices = {
+        name: next(iter(values.items())) for name, values in prices_by_item.items() if len(values) == 1
+    }
     ideas = result["ideas"]
     current = [v["创意"]["画面"] for v in ideas]
     older = list(previous)[-9:]
@@ -232,5 +287,5 @@ def with_checks(result, previous=(), *, intro=""):
                     continue
                 if found := shared(current[i], text, topic):
                     overlaps.append({"group": label, "number": j + 1, "quotes": found})
-        rows.append({"notes": _notes(given, idea), "overlaps": overlaps})
+        rows.append({"notes": _notes(given, idea, original_prices), "overlaps": overlaps})
     return {**result, "preflight": {"drafts": rows, "previous": older}}
