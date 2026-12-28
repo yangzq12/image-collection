@@ -1,4 +1,4 @@
-"""真实分工、校验和事务，Codex 只用手写交付样本替代。"""
+"""真实分工、校验和事务。用离线样本替代外部创作与生图。"""
 
 import hashlib
 import json
@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
 sys.path.insert(0, str(Path(__file__).parent))
 import codex_client
 import handoff
+import image_api
 import jsonschema
 import recording
 from catalog import Catalog
@@ -40,7 +41,7 @@ class CreativeSpace(unittest.TestCase):
     def setUpClass(cls):
         cls.addClassCleanup(logging.disable, logging.root.manager.disable)
         logging.disable(logging.INFO)
-        cls.enterClassContext(patch.dict(os.environ, THINK_DISABLE_CODEX="1"))
+        cls.enterClassContext(patch.dict(os.environ, THINK_DISABLE_CODEX="1", THINK_DISABLE_97API="1"))
         cls.enterClassContext(patch.object(codex_client, "config", return_value="never-run"))
         cls.enterClassContext(patch.object(codex_client, "health", return_value=(True, "test-fixture")))
         cls.enterClassContext(
@@ -66,7 +67,8 @@ class CreativeSpace(unittest.TestCase):
             return self.reply(task)
 
         self.enterContext(patch("worklog.perform", side_effect=deliver))
-        self.draw = self.enterContext(patch.object(codex_client, "draw", return_value=sample(33)))
+        self.enterContext(patch.object(image_api, "config", return_value="offline-example"))
+        self.draw = self.enterContext(patch.object(image_api, "draw", return_value=sample(33)))
         self.review = self.enterContext(
             patch.object(codex_client, "ask", side_effect=AssertionError("禁止校对调用"))
         )
@@ -106,6 +108,7 @@ class CreativeSpace(unittest.TestCase):
             "revision": record["revision"],
             "token": secrets.token_hex(16),
             "confirmed": True,
+            "imageModel": image_api.MODEL,
             "n": 1,
             **more,
         }
@@ -460,7 +463,7 @@ class CreativeSpace(unittest.TestCase):
         self.draw.assert_called_once()
         self.review.assert_not_called()
         self.assertEqual(len(self.draw.call_args.args[1]), 1)
-        self.assertNotIn(p["intro"], self.draw.call_args.args[0])
+        self.assertNotIn(p["intro"], handoff.prompt(self.draw.call_args.args[0]))
         self.post("paint", {**req, "note": "不同请求"}, 409)
         self.post("paint", self.confirmed_input(self.request(p)), 409)
         self.post("painting", {**req, "action": "status"}, 404, self.b)
@@ -478,7 +481,7 @@ class CreativeSpace(unittest.TestCase):
         request2 = self.request(p, parent=job["token"], previous=job["token"], note="把标题放大")
         self.post("paint", self.confirmed_input(request2))
         self.assertTrue(self.wait(request2, "painting")["ready"])
-        self.assertIn("把标题放大", self.draw.call_args.args[0])
+        self.assertIn("把标题放大", handoff.prompt(self.draw.call_args.args[0]))
         self.assertEqual(len(self.draw.call_args.args[1]), 2)
         self.assertEqual(len(self.a.get("/api/plan/" + p["id"]).json()["art"]), 2)
         link = self.post("share", {**p, "publish": True})
@@ -681,7 +684,7 @@ class CreativeSpace(unittest.TestCase):
             self.assertEqual(self.wait(req)["result"]["ideas"], ideas)
             self.post("paint", self.confirmed_input(draw))
             self.assertTrue(self.wait(draw, "painting")["ready"])
-            self.assertIn(first["制作说明"], self.draw.call_args.args[0])
+            self.assertIn(first["制作说明"], handoff.prompt(self.draw.call_args.args[0]))
             adopted = self.post("adopt", {**req, "number": 1})
             self.assertEqual(adopted["project"]["picture"], first["创意"]["画面"])
         # 历史会话丢失新版画面轨迹时仍可只读已保存的交付，不虚构步骤。
@@ -721,6 +724,9 @@ class CreativeSpace(unittest.TestCase):
         self.post("paint", {**checked, "digest": "0" * 64}, 409)
         self.post("paint", {**checked, "note": "调整颜色"}, 409)
         self.post("paint", {**checked, "confirmed": False}, 400)
+        for model in (None, "codex", "wrong-model"):
+            self.post("paint", {**checked, "imageModel": model}, 409)
+        self.post("paint", {k: v for k, v in checked.items() if k != "imageModel"}, 409)
         self.draw.assert_not_called()
         self.post("paint", checked)
         result = self.wait(checked, "painting")
@@ -735,7 +741,57 @@ class CreativeSpace(unittest.TestCase):
             [c["role"] for c in self.post("traces", send)["calls"] if c.get("art")], ["paint"]
         )
 
-    def test_invalid_png_not_saved_and_no_followup(self):
+    def test_unavailable_image_service_preserves_stage_one_and_downloads(self):
+        with patch.object(image_api, "config", side_effect=image_api.ImageError("disabled")):
+            status = self.a.get("/api/info").json()
+            self.assertTrue(status["codex"])
+            self.assertEqual(
+                status["imageApi"], {"provider": "97API", "model": image_api.MODEL, "ready": False}
+            )
+            p = self.plan()
+            req = self.request(p)
+            self.post("generate", req)
+            self.assertTrue(self.wait(req)["result"]["ideas"])
+            send = self.request(p, source=req["token"], number=1)
+            preview = self.post("render-input", send)
+            self.check_file_pack(send, preview)
+            self.post("paint", self.confirmed_input(send), 503)
+            self.assertEqual(self.a.get("/api/plan/" + p["id"]).json()["art"], [])
+            self.draw.assert_not_called()
+
+    def test_manual_image_works_without_codex_and_retains_each_original_format(self):
+        with (
+            patch.object(codex_client, "health", return_value=(False, "Codex")),
+            patch.object(codex_client, "config", side_effect=AssertionError("生图不依赖 Codex 登录")),
+        ):
+            status = self.a.get("/api/info").json()
+            self.assertFalse(status["codex"])
+            self.assertTrue(status["imageApi"]["ready"])
+            for kind, ext in (("JPEG", "jpg"), ("WEBP", "webp"), ("PNG", "png")):
+                file = BytesIO()
+                Image.new("RGB", (420, 310), (15, 36, 66)).save(file, kind)
+                self.draw.return_value = file.getvalue()
+                p = self.plan(picture="一幅静物", products=[])
+                req = self.confirmed_input(self.request(p))
+                self.post("paint", req)
+                art = self.wait(req, "painting")
+                self.assertTrue(art["ready"])
+                res = self.a.get("/api/art/" + art["token"] + "?download=1")
+                self.assertEqual(res.content, file.getvalue())
+                self.assertEqual(res.headers["content-type"], "image/" + kind.lower())
+                self.assertTrue(res.headers["content-disposition"].endswith("." + ext + '"'))
+                query = {"id": p["id"]}
+                (call,) = self.post("traces", query)["calls"]
+                self.assertEqual(call["kind"], "api97")
+                self.assertEqual(call["model"], image_api.MODEL)
+                self.assertEqual(call["response"]["sha256"], recording.digest(res.content))
+                self.assertNotIn("offline-example", pack(call))
+                self.assertIn(image_api.MODEL, self.check_record_pack(query))
+        self.assertEqual(self.draw.call_count, 3)
+        self.review.assert_not_called()
+        self.assertFalse(self.calls)
+
+    def test_invalid_image_not_saved_and_no_followup(self):
         self.draw.return_value = b"not an image"
         p = self.plan(picture="一把钥匙")
         request = self.confirmed_input(self.request(p))
@@ -784,7 +840,10 @@ class CreativeSpace(unittest.TestCase):
             self.assertEqual(self.post("painting", {**req, "action": "stop"})["state"], "stopping")
         finally:
             wait.set()
-        self.assertEqual(self.wait(req, "painting")["state"], "stopped")
+        final = self.wait(req, "painting")
+        self.assertEqual(final["state"], "stopped")
+        self.assertIn("可能计费", final["error"])
+        self.draw.assert_called_once()
         self.review.assert_not_called()
         self.assertEqual(self.a.get("/api/art/" + req["token"]).status_code, 404)
         self.assertTrue(self.post("archive", {**p, "archived": True})["archived"])
@@ -870,19 +929,24 @@ class CreativeSpace(unittest.TestCase):
                         continue
                     self.assertEqual(variant["policy"]["skills"], [])
                     req = variant["request"]
+                    self.assertEqual(variant["policy"]["tools"], [])
+                    if key == "paint":
+                        self.assertEqual(role["kind"], "api97")
+                        self.assertEqual(variant["policy"], image_api.policy())
+                        self.assertEqual(req["fields"]["model"], "gpt-image-2.6-ext")
+                        self.assertEqual(req["contentType"], "application/json")
+                        self.assertEqual(variant["editRequest"]["files"][0]["field"], "image[]")
+                        self.assertEqual(variant["sizes"], image_api.SIZES)
+                        self.assertNotIn("thread/start", req)
+                        continue
                     session = req["thread/start"]
                     self.assertEqual(session["modelProvider"], "openai")
                     self.assertTrue(session["ephemeral"])
                     self.assertNotIn("cwd", session)
-                    if key == "paint":
-                        self.assertEqual(variant["policy"]["tools"], ["image_generation"])
-                        self.assertNotIn("outputSchema", req["turn/start"])
-                    else:
-                        self.assertTrue(
-                            session["developerInstructions"].startswith("本次岗位　" + role["name"])
-                        )
-                        self.assertEqual(variant["policy"]["tools"], [])
-                        jsonschema.Draft202012Validator.check_schema(req["turn/start"]["outputSchema"])
+                    self.assertTrue(
+                        session["developerInstructions"].startswith("本次岗位　" + role["name"])
+                    )
+                    jsonschema.Draft202012Validator.check_schema(req["turn/start"]["outputSchema"])
         self.assertEqual(self.a.get("/api/role/unknown").status_code, 404)
         self.assertEqual(self.calls, [])
         self.draw.assert_not_called()
@@ -948,7 +1012,7 @@ class CreativeSpace(unittest.TestCase):
             for item in manifest["images"]:
                 self.assertNotIn("key", item)
                 path = item["file"]
-                self.assertEqual(manifest["request"]["turn/start"]["input"][item["index"]]["path"], path)
+                self.assertEqual(manifest["request"]["files"][item["index"] - 1]["file"], path)
                 result.append(z.read(path))
                 self.assertEqual(hashlib.sha256(result[-1]).hexdigest(), item["sha256"])
             return result
@@ -995,7 +1059,10 @@ class CreativeSpace(unittest.TestCase):
                 for item, ref in zip(call["images"], entry["images"], strict=True):
                     self.assertEqual(ref["index"], item["index"])
                     self.assertEqual(
-                        ref["file"], call["request"]["turn/start"]["input"][item["index"]]["path"]
+                        ref["file"],
+                        call["request"]["files"][item["index"] - 1]["file"]
+                        if call["kind"] == "api97"
+                        else call["request"]["turn/start"]["input"][item["index"]]["path"],
                     )
                     paths.add(ref["path"])
                     self.assertEqual(recording.digest(z.read(ref["path"])), item["sha256"])
@@ -1055,7 +1122,8 @@ class CreativeSpace(unittest.TestCase):
         )
         pic = self.wait(body, "painting")
         self.assertEqual(pic["digest"], p["digest"])
-        self.assertEqual(self.draw.call_args.args, (handoff.prompt(p), photos))
+        self.assertEqual(self.draw.call_args.args[0]["request"], p["request"])
+        self.assertEqual(self.draw.call_args.args[1], photos)
         q = {"id": plan["id"], "art": pic["token"]}
         self.assertEqual(self.post("render-input", q)["request"], p["request"])
         self.post("render-files", q, 404, self.b)
@@ -1151,7 +1219,7 @@ class CreativeSpace(unittest.TestCase):
         self.assertEqual(modified["images"][1]["sha256"], saved["images"][2]["sha256"])
         self.assertEqual(modified["images"][1]["label"], "构图参考")
         self.assertEqual(self.check_file_pack(current, modified)[1], files[2])
-        self.draw.side_effect = codex_client.ProviderError(codex_client.LIMIT)
+        self.draw.side_effect = image_api.ImageError("limit")
         self.post("paint", {**current, "digest": modified["digest"]})
         failed = self.wait(current, "painting")
         self.assertEqual(failed["state"], "failed")
@@ -1162,7 +1230,7 @@ class CreativeSpace(unittest.TestCase):
         self.post("render-input", {**retry, "parent": ""}, 400)
         self.post("render-input", retry, 404, self.b)
         calls = self.post("traces", {"id": p["id"]})["calls"]
-        self.assertEqual(calls[-1]["issue"], codex_client.LIMIT)
+        self.assertEqual(calls[-1]["issue"], image_api.ISSUES["limit"])
         self.assertIsNone(calls[-1]["response"])
 
     def test_no_phantom_files_or_undelivered_copy(self):

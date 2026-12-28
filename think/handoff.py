@@ -1,4 +1,4 @@
-"""给人和 Codex 共用的生图输入。预览、归档、下载和发送都使用同一份结构。"""
+"""给人和 97API 共用的生图输入。预览、归档、下载和发送都使用同一份结构。"""
 
 import json
 import zipfile
@@ -6,6 +6,7 @@ from functools import lru_cache
 from io import BytesIO
 
 import finishing
+import image_api
 import recording
 from catalog import image_files
 from storage import Busy
@@ -96,11 +97,32 @@ def sections(spec, refs):
 def compose(spec, refs, files):
     rows = sections(spec, refs)
     text = finishing.render({"sections": rows})
-    payload = recording.packet("生成图片", "", text, None, refs, files)
-    return {**payload, "sections": rows, "ratio": spec["ratio"]}
+    ratio = spec["ratio"] or "1:1"
+    request = image_api.request_fields(text, ratio, len(refs))
+    images = []
+    for index, (ref, photo, entry) in enumerate(zip(refs, files, request["files"], strict=True), 1):
+        meta = recording.describe(photo)
+        if meta["mimeType"] != entry["mimeType"]:
+            raise Busy("附件格式已变化，请重新选择素材。")
+        images.append({"index": index, "file": entry["file"], **ref, **meta})
+    return {
+        "version": 2,
+        "kind": "api97",
+        "policy": image_api.policy(),
+        "request": request,
+        "images": images,
+        "digest": recording.fingerprint(request, images),
+        "methods": [],
+        "mapping": {},
+        "sections": rows,
+        "ratio": ratio,
+    }
 
 
 def prompt(packet):
+    if packet.get("kind") == "api97":
+        return packet["request"]["fields"]["prompt"]
+    # 早期成图按当时的真实请求回看下载，不能改写成 97API 的记录。
     return packet["request"]["turn/start"]["input"][0]["text"]
 
 
@@ -117,6 +139,8 @@ def archive(packet, files):
     ensure(packet, files)
     # 下载不含素材库键、项目号、会话号或本机路径。相对路径可直接用于逐图加载。
     manifest = {k: packet[k] for k in ("version", "digest", "request", "policy", "ratio", "sections")}
+    if packet.get("kind") == "api97":
+        manifest["kind"] = "api97"
     manifest["images"] = [{k: v for k, v in r.items() if k != "key"} for r in packet["images"]]
     out = BytesIO()
     with zipfile.ZipFile(out, "w") as z:

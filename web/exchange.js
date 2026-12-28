@@ -2,7 +2,7 @@
 import { escape as e, thumb, icon, copy, $, toast } from './ui.js'
 import { productUrl } from './materials.js'
 
-export const textOf = (packet) => packet.request['turn/start'].input[0].text
+export const textOf = (packet) => packet.request.fields?.prompt ?? packet.request['turn/start'].input[0].text
 export function asFile(data, filename) {
   const url = URL.createObjectURL(data)
   const a = document.createElement('a')
@@ -26,7 +26,7 @@ export function wireAction(btn) {
   const text = $('pre', btn.closest('.wire-block'))?.textContent
   if (!text) return toast('本次没有记录')
   if (btn.dataset.act === 'wire-copy') return copy(text, btn)
-  asFile(new Blob([text], { type: 'application/json;charset=utf-8' }), 'codex-record.json')
+  asFile(new Blob([text], { type: 'application/json;charset=utf-8' }), 'request-record.json')
 }
 
 export function outputPhoto(key, large = false) {
@@ -79,7 +79,23 @@ export function refs(packet, art = '', small = false) {
 
 export const nativeHint = `<p class="request-hint">按应用实际使用的 Codex 字段展示。附件路径简写为文件名，省略临时工作目录和会话号。登录信息和模型内部推理不在记录中。</p>`
 
+export const imageHint = `<p class="request-hint">显示 97API 的请求字段，已省略服务端密钥。有附件时，按图序将输入包里的文件逐一放入 image[]。</p>`
+
+export function imageParams(request) {
+  const { fields, files } = request
+  return [
+    files.length ? '带图生成' : '文生图',
+    fields.size.replace('x', ' × '),
+    '质量 ' + fields.quality,
+    '生成 ' + fields.n + ' 张',
+  ].join(' · ')
+}
+
 export function requestText(native) {
+  if (native.fields)
+    return `<div class="request-words">
+    <h4>生图提示词 <small>prompt</small></h4><p>${e(native.fields.prompt)}</p>
+    <h4>请求参数</h4><p>${e(imageParams(native))}</p></div>`
   const thread = native['thread/start'],
     turn = native['turn/start']
   return `<div class="request-words">
@@ -90,5 +106,7 @@ export function requestText(native) {
 
 export function requestSummary(policy, model) {
   if (!policy?.client) return ''
+  if (policy.client === '97API')
+    return `<div class="run-policy"><span>97API</span><span>${e(policy.model)}</span><span>确认后计费</span><span>最长 ${policy.timeoutSeconds} 秒</span></div>`
   return `<div class="run-policy"><span>${e(policy.client)}</span><span>${e(model || '客户端默认模型')}</span><span>只读</span><span>最长 ${policy.timeoutSeconds} 秒</span></div>`
 }

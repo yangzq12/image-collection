@@ -57,7 +57,9 @@ def verify(name, raw):
     if b"\x00" in raw or ENCODED.search(raw) or raw.startswith(b"version https://git-lfs.github.com/"):
         raise ValueError("检测到二进制内容、嵌入数据或 LFS 引用")
     text = raw.decode("utf-8")
-    if SECRET.search(raw) or re.search(r"(?m)^API97_EXPERT_KEY=\S", text):
+    if SECRET.search(raw) or re.search(
+        r"(?im)^[ \t]*(?:export[ \t]+)?API97_(?:IMAGE|EXPERT)_KEY[ \t]*=[ \t]*\S", text
+    ):
         raise ValueError("可能包含凭据")
     if name == "data/observe/library.json" and any(
         "restore_prompt" in v for v in json.loads(text).values()

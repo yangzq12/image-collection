@@ -1,4 +1,4 @@
-// 浏览示例不消耗 Codex 额度。任何意外生成请求即使在本机也会被拦住并使测试失败。
+// 浏览示例不消耗 Codex 或 97API 额度。任何意外生成请求即使在本机也会被拦住并使测试失败。
 const assert = require('node:assert/strict')
 const { readFile } = require('node:fs/promises')
 const sizes = [320, 360, 390, 480, 504, 600, 704, 768, 820, 881, 920, 1024, 1280, 1440, 1800]
@@ -61,7 +61,10 @@ module.exports = async function inspection(browser, host, { uploads = false } = 
     await p.goto(host + '/')
     await open('#start-form')
     const data = await p.evaluate(async () => (await fetch('/api/info')).json())
-    if (uploads) assert.equal(data.codex, false)
+    if (uploads) {
+      assert.equal(data.codex, false)
+      assert.equal(data.imageApi.ready, false)
+    }
     await p.fill('#request', '带着这一句进入手稿')
     await click('.add-intro')
     await p.fill('#description', '保留原来的介绍')

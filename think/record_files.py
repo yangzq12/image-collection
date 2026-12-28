@@ -82,6 +82,16 @@ def instructions(call):
         return escape("、".join(values)) if values else "无"
 
     tools = items(policy.get("tools"))
+    if call["kind"] == "api97":
+        request = call["request"]
+        fields = request["fields"]
+        return (
+            "<p>97API　·　"
+            + escape(fields["model"])
+            + "　·　"
+            + escape(fields["size"])
+            + "　·　1 张</p><p>已省略服务密钥。按下列顺序提交附件。</p>"
+        )
     if call["kind"] == "program":
         return f"<p>站内检索程序　{tools}</p>"
     rows = [f"可用工具　{tools}", f"外部 Skills　{items(policy.get('skills'))}"]
@@ -115,10 +125,13 @@ def article(num, call, files, *, step=None):
         "<h3>输入</h3>",
         instructions(call),
     ]
-    if call["kind"] == "codex":
+    if call["kind"] in ("codex", "api97"):
         for item, link in zip(call["images"], files["images"], strict=True):
             content.append(figure(link["path"], item))
-        content.append(code(call["request"]["turn/start"]["input"][0]["text"]))
+        if call["kind"] == "api97":
+            content.append(code(call["request"]["fields"]["prompt"]))
+        else:
+            content.append(code(call["request"]["turn/start"]["input"][0]["text"]))
     elif call["request"] is None:
         content.append("<p>这次执行早于完整归档，未保留输入。</p>")
     else:
@@ -232,7 +245,7 @@ def archive(records, read):
         with zipfile.ZipFile(out, "w") as z:
 
             def attach(call, info, position):
-                ext = {"image/png": "png", "image/webp": "webp"}[info["mimeType"]]
+                ext = recording.IMAGE_EXTENSIONS[info["mimeType"]]
                 ref = f"images/{info['sha256']}.{ext}"
                 if ref not in written:
                     data = read(call, info, position)

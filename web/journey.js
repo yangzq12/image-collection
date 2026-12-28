@@ -133,7 +133,9 @@ function progress(m) {
   const title = recording
     ? job.stage + ' · ' + (current?.selection?.agent?.name || '生成提示词')
     : phases[art.phase]
-  const note = recording ? question || '正在准备画面稿。' : '图片将保存在本方案中，可以离开后再回来。'
+  const note = recording
+    ? question || '正在准备画面稿。'
+    : '成图会保存在本方案中。停止仅结束本站等待，97API 已接收的请求仍可能计费。'
   const stopping = running.state === 'stopping'
   const previous = !recording && m.art?.token !== art.token
   return `<div class="work-progress"><span class="pulse">${icon('spark', 23)}</span><div class="live-brief">
@@ -213,7 +215,7 @@ function outcome(m) {
         }
         <button type="button" class="subtle" data-act="journey-export">${icon('download', 15)}导出提案</button>
         ${can && j && art ? `<button type="button" class="subtle" data-act="journey-base-paint">按提示词新生一张</button>` : ''}
-        ${m.demo ? '<span class="optional-demo">第二阶段 · 可按需生图</span>' : can ? `<button class="text-link optional-paint" data-act="journey-paint" type="button"><span>第二阶段 · 可选</span>${primary} ${icon('right', 14)}</button>` : ''}
+        ${m.demo ? `<a class="optional-demo" href="#roles/paint">第二阶段 · 查看 97API 生图设置 ${icon('right', 14)}</a>` : can ? `<button class="text-link optional-paint" data-act="journey-paint" type="button"><span>第二阶段 · 可选</span>${primary} ${icon('right', 14)}</button>` : ''}
       </div>
     </article>
   </div>`

@@ -11,7 +11,7 @@ from check_source import verify
 class SourceTest(unittest.TestCase):
     def test_plain_sources(self):
         verify("README.md", "按需求查看文字资料".encode())
-        verify(".env.example", b"API97_EXPERT_KEY=\n")
+        verify(".env.example", b"API97_EXPERT_KEY=\nAPI97_IMAGE_KEY=\n")
         verify("data/observe/library.json", b'{"sample":{"core":"illustration"}}')
 
     def test_block_media_and_private_inputs(self):
@@ -25,6 +25,8 @@ class SourceTest(unittest.TestCase):
             ("gallery.txt", b"v" * 600),
             ("x.json", b"version https://git-lfs.github.com/spec/v1"),
             (".env", b""),
+            (".env.example", b"API97_IMAGE_KEY=example"),
+            ("snippet.sh", b"  export API97_IMAGE_KEY = value"),
             ("notes.md", b"sk-" + b"a" * 30),
             ("data/think/cache/a.json", b"{}"),
             ("data/observe/library.json", b'{"a":{"restore_prompt":"raw"}}'),

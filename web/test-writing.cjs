@@ -12,6 +12,7 @@ const host = 'http://127.0.0.1:' + port
 
 async function main() {
   const info = await (await fetch(host + '/api/info', { redirect: 'error' })).json()
+  assert.deepEqual(info.imageApi, { ready: true, provider: '97API', model: 'gpt-image-2.6-ext' })
   assert.equal(info.model, 'offline-writing-example')
   assert(['chromium', 'firefox', 'webkit'].includes(browserType))
   const browser = await engine.launch()
@@ -213,6 +214,11 @@ async function main() {
     }
     await manualPreview()
     await open('.before-paint')
+    await open('#paint-form [type=submit]:enabled')
+    assert.match(await p.innerText('.preview-status'), /文生图.*生成 1 张/)
+    assert.match(await p.innerText('.paint-provider'), /97API.*gpt-image-2\.6-ext[\s\S]*计费/)
+    assert.doesNotMatch(await p.innerText('#paint-form'), /Codex|ChatGPT/)
+    await layout()
     assert.match(await p.innerText('.print-line'), /认领钥匙/)
     assert.match(await p.innerText('.before-paint'), /23 元/)
     await click('.print-preview summary')
@@ -232,6 +238,7 @@ async function main() {
     assert.equal(proofCount(), 0)
     assert.equal(await p.locator('.proof-card,[data-act=journey-proof]').count(), 0)
     assert.equal(count('paint'), 1)
+    assert.equal(submitted.findLast(([path]) => path === '/api/paint')[1].imageModel, info.imageApi.model)
     assert.equal(await p.textContent('.proposal h2'), copyLines)
     await click('.journey-tools a')
     await act('open-art')
@@ -448,7 +455,7 @@ async function main() {
         fresh.images.map((f) => f.kind),
         ['product', 'guide', 'guide', 'parent'],
       )
-      assert.equal(await p.textContent('.print-preview pre'), fresh.request['turn/start'].input[0].text)
+      assert.equal(await p.textContent('.print-preview pre'), fresh.request.fields.prompt)
       for (const [index, photo] of fresh.images.entries()) {
         const href = await refs.nth(index).getAttribute('href')
         const sent = await context.request.get(host + href)
@@ -472,6 +479,13 @@ async function main() {
       assert.equal(count('paint'), 3)
       const sent = submitted.findLast(([path]) => path === '/api/paint')[1]
       assert.equal(sent.digest, fresh.digest)
+      assert.equal(sent.imageModel, info.imageApi.model)
+      assert.equal(fresh.request.fields.model, info.imageApi.model)
+      assert.deepEqual(
+        fresh.request.files.map((f) => f.file),
+        fresh.images.map((f) => f.file),
+      )
+      assert(fresh.request.files.every((f) => f.field === 'image[]'))
       assert.deepEqual(
         sent.guides.map((g) => g.use),
         ['palette', 'texture'],
@@ -483,6 +497,16 @@ async function main() {
         fresh.sections.map((f) => f.text),
       )
       assert.equal(await p.locator('.packet-content .ref-file').count(), 4)
+      await click('.packet-links [data-key="paint"]')
+      await open('.delivered-photo')
+      assert.match(await p.innerText('.run-inside'), /97API/)
+      assert.match(await p.innerText('.delivered-photo'), /WEBP/)
+      await click('[data-act=role-tab][data-key=raw]')
+      await open('.raw-message')
+      const wire = await p.locator('.raw-message pre').allTextContents()
+      assert.deepEqual(JSON.parse(wire[0]), fresh.request)
+      assert.equal(JSON.parse(wire[1]).mimeType, 'image/webp')
+      assert(!wire.join('').includes('offline-testing'))
       await act('close')
       await act('journey-logs')
       await open('.run-list')
@@ -522,7 +546,7 @@ async function main() {
     await click('.art-versions button:nth-child(2)')
     const download = p.waitForEvent('download')
     await click('.art-caption [download]')
-    assert.match((await download).suggestedFilename(), /\.png$/i)
+    assert.match((await download).suggestedFilename(), /\.jpg$/i)
     await click('[data-tab=plans]')
     await open('.plan-card:first-child a')
     assert.match(await p.innerText('.plan-card:first-child h3'), /钥匙/)

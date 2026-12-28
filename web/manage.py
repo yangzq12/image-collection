@@ -37,6 +37,7 @@ class Service:
                 PORT="13395",
                 GALLERY_HOST="127.0.0.1",
                 THINK_DISABLE_CODEX="1",
+                THINK_DISABLE_97API="1",
                 THINK_DATABASE=str(self.folder / "platform.sqlite3"),
                 UPLOAD_DIR=str(self.folder / "collection"),
             )

@@ -7,6 +7,7 @@ import {
   refs,
   outputPhoto,
   nativeHint,
+  imageHint,
   asFile,
   pretty,
 } from './exchange.js'
@@ -92,7 +93,7 @@ function board(data, calls, small = false) {
           return `<button class="role-cell" type="button" data-act="role-design" data-key="${r.id}">
           <span><b>${e(r.name)}</b>${/^[EP]\d$/.test(r.id) ? `<small>${e(r.id)}</small>` : ''}${icon('right', 14)}</span>
           <span>${e(r.owns)}</span>
-          <small>${r.kind === 'program' ? '站内检索程序' : r.agents.length + ' 个 Agent'}${r.count ? ' · ' + r.count + ' 种方法' : ''}</small>
+          <small>${r.kind === 'program' ? '站内检索程序' : r.kind === 'api97' ? '97API · 确认后计费' : r.agents.length + ' 个 Agent'}${r.count ? ' · ' + r.count + ' 种方法' : ''}</small>
           ${r.id === 'concept' ? `<span class="concept-options">${r.agents.map((a) => `<em>${e(a.name)}</em>`).join('')}</span>` : ''}
           ${calls ? `<span class="role-count${count ? ' called' : ''}">${count ? '本次 ' + count + ' 条记录' : '本次未执行'}</span>` : ''}
         </button>`
@@ -117,7 +118,7 @@ export async function rosterPage() {
         <div class="roster-jump">${sample ? `<a class="btn plain" href="${sample.hash}">看一次实际分工</a>` : ''}
           <a class="btn accent" href="#create">开始创作 ${icon('next', 16)}</a></div>
       </div>${board(data)}
-      <p class="roster-note">第一阶段依次判断每个岗位，每个需要参与的岗位只派一名 Agent。交付提示词和素材后停止，第二阶段按需生图。</p>
+      <p class="roster-note">第一阶段依次判断每个岗位，每个需要参与的岗位只派一名 Agent。交付提示词和素材后停止，第二阶段单独确认后才由 97API 生图。</p>
     </div>`
   } catch (err) {
     if (page === id && state.view === 'roles')
@@ -303,6 +304,22 @@ function taskTemplate(design, i) {
   const sample = design.variants[i],
     { role } = design
   const native = sample.request
+  if (role.kind === 'api97') {
+    return `<h3>生图模型</h3>
+      ${requestSummary(sample.policy)}
+      ${attribute('执行方法', sample.how)}
+      ${attribute('附件顺序', '先放上传的素材，再放手动指定用途的图库图，修改底图放在最后。最多 ' + sample.maxImages + ' 张。')}
+      ${attribute('工具与技能', '只调用图片接口，未挂载外部 Skills。')}
+      ${attribute('输出', '保存一张原图。支持 PNG、JPEG、WebP。')}
+      <h3>提示词与接口模板</h3>
+      ${imageHint}
+      ${requestText(native)}
+      <details class="expander"><summary>完整请求模板与参数 ${icon('down', 15)}</summary>
+      ${nativeBlock(native, '文生图 · JSON')}
+      ${nativeBlock(sample.editRequest, '带图生成 · multipart/form-data')}
+      ${nativeBlock(sample.sizes, '画幅与尺寸')}
+      ${nativeBlock(sample.policy, '运行配置')}</details>`
+  }
   const schema = native['turn/start']?.outputSchema
   const fields = schema ? Object.keys(schema.properties) : []
   const policy = sample.policy
@@ -395,7 +412,7 @@ function result(s) {
   if (call.role === 'paint' && call.response.kind === 'image') {
     const img = call.response
     return `<a class="delivered-photo" href="${outputPhoto(img.key, true)}" target="_blank" rel="noopener noreferrer">
-     <img src="${outputPhoto(img.key)}" alt="该次实际成图"><span>查看 PNG 原图 ${icon('expand', 15)}<small>${img.width} × ${img.height}<br>SHA-256 ${e(img.sha256)}</small></span></a>`
+     <img src="${outputPhoto(img.key)}" alt="该次实际成图"><span>查看 ${e(img.mimeType?.split('/')[1]?.toUpperCase() || '')} 原图 ${icon('expand', 15)}<small>${img.width} × ${img.height}<br>SHA-256 ${e(img.sha256)}</small></span></a>`
   }
   if (call.kind === 'program') {
     const { sources, suggested } = call.response
@@ -450,8 +467,13 @@ function runContent(s) {
     ${
       c.kind === 'legacy'
         ? '<p class="team-note">这次执行早于完整归档功能，无法还原当时的全部请求。保留的交付如下。</p>'
-        : client
-          ? `${inputText(s)}
+        : c.kind === 'api97'
+          ? `${requestText(c.request)}
+           ${attribute('生图接口', '97API · ' + c.request.fields.model)}
+           ${attribute('请求地址', c.request.method + ' ' + c.request.url)}
+           ${attribute('附件字段', c.request.files.length ? c.request.files.map((f) => f.field + ' · ' + f.file).join('、') : '无附件')}`
+          : client
+            ? `${inputText(s)}
         <details class="expander"><summary>本次岗位指令与输出格式 ${icon('down', 15)}</summary>
           <div class="request-words"><h4>通用指令</h4><p>${e(c.request['thread/start'].baseInstructions)}</p>
            <h4>岗位提示词</h4><p>${e(c.request['thread/start'].developerInstructions)}</p></div>
@@ -460,7 +482,7 @@ function runContent(s) {
         ${attribute('传入方法', methodNames)}
         ${attribute('实际工具', c.tools.length ? c.tools.join('、') : '未记录工具调用')}
         ${attribute('外部 Skills', c.policy.skills.join('、') || '未挂载')}`
-          : `${readable(s, c.request)}${attribute('检索程序', c.policy.tools.join('、'))}`
+            : `${readable(s, c.request)}${attribute('检索程序', c.policy.tools.join('、'))}`
     }
     <div class="jump-heading"><h3 id="run-output" tabindex="-1">输出 <small>${e(title?.name)}</small></h3>
     <button type="button" class="text-link" data-act="role-jump" data-key="input">回到输入</button></div>${result(s)}
@@ -472,9 +494,9 @@ function runContent(s) {
 function rawContent(s) {
   const { request, response, ...log } = s.call
   return `<div class="raw-message">
-    ${s.call.kind === 'codex' ? nativeHint : ''}
-    ${request ? nativeBlock(request, '输入 · ' + (s.call.kind === 'codex' ? 'thread/start + turn/start' : '站内检索')) : '<p class="team-note">此历史岗位没有原始输入记录。</p>'}
-    ${nativeBlock(response, '输出 · ' + (s.call.role === 'paint' ? 'PNG 原图信息' : '完整交付'))}
+    ${s.call.kind === 'codex' ? nativeHint : s.call.kind === 'api97' ? imageHint : ''}
+    ${request ? nativeBlock(request, '输入 · ' + (s.call.kind === 'codex' ? 'thread/start + turn/start' : s.call.kind === 'api97' ? '97API 生图请求' : '站内检索')) : '<p class="team-note">此历史岗位没有原始输入记录。</p>'}
+    ${nativeBlock(response, '输出 · ' + (s.call.role === 'paint' ? '原图信息' : '完整交付'))}
     ${nativeBlock(log, '归档信息 · 附件、图序与执行参数' + (s.call.adjusted ? '、程序整理后的字段' : ''))}
     </div>`
 }

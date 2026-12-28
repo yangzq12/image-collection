@@ -1,7 +1,7 @@
 // 成图和修改版独立保存。预览不触发创作，只有确认的表单会发出生图请求。
 import { $, icon, escape as e, api, panel, show, close, toast, unique, state, panelClose } from './ui.js'
 import { entry, content } from './drafts.js'
-import { active, noClient } from './writing.js'
+import { active } from './writing.js'
 import { inspectArtwork } from './inspection.js'
 import { productUrl } from './materials.js'
 import { connectPreview, paintPreview } from './handoff.js'
@@ -19,7 +19,7 @@ export const phases = {
 }
 export const picture = outputPhoto
 const download = (art, cls = 'btn plain') =>
-  `<a class="${cls}" download="设计稿.png" href="${picture(art.token) + '?download=1'}">${icon('download', 16)}下载原图</a>`
+  `<a class="${cls}" download href="${picture(art.token) + '?download=1'}">${icon('download', 16)}下载原图</a>`
 export const artThumb = (item) => `<img src="${picture(item.token)}" loading="lazy" alt="生成的设计图">`
 const selectArt = (model) =>
   model.record.art.filter((a) => a.source === (model.job?.token || '') && a.number === model.selected)
@@ -124,7 +124,7 @@ function specifications(remarks, notes, unknown = []) {
 }
 
 export function paintForm(record, { job, selected = 0, parent, retry, guides, note = '', done } = {}) {
-  const online = state.info.codex
+  const online = state.info.imageApi?.ready
   const data = {
     ...entry(record),
     source: job?.token || '',
@@ -133,6 +133,7 @@ export function paintForm(record, { job, selected = 0, parent, retry, guides, no
     ...(retry ? { retry: retry.token } : {}),
   }
   const confirmation = {
+    imageModel: state.info.imageApi?.model,
     previous: record.art?.[0]?.token,
     token: unique(),
     confirmed: true,
@@ -161,10 +162,13 @@ export function paintForm(record, { job, selected = 0, parent, retry, guides, no
         <textarea rows="3" name="note" maxlength="600" ${parent ? 'required autofocus' : ''} placeholder="例如，保留瓶身和标签，标题再小一些。">${e(note)}</textarea>
       </label>
       ${paintPreview()}
-      <p class="muted">${online ? '单独确认后使用本站 ChatGPT 额度，由 Codex 生成一张图。图片保存后即结束。' : e(noClient) + ' 仍可复制提示词或下载完整输入包。'}</p>
       <p class="paint-error" role="alert" hidden></p>
-      <div class="dialog-foot"><button type="button" class="btn plain" data-act="close">取消</button>
-        <button type="submit" class="btn accent" disabled ${online ? '' : 'hidden'}>${icon('spark', 16)}${parent ? '生成修改版' : '确认生图'}</button>
+      <div class="dialog-foot">      <div class="paint-provider" id="image-cost">
+        <strong>97API · ${e(state.info.imageApi?.model || '生图服务')}</strong>
+        <p>${online ? '确认后发送提示词和所列附件，由 97API 计费。' : '本站暂未启用 97API 生图。仍可复制提示词或下载完整输入包。'}</p>
+      </div>
+<button type="button" class="btn plain" data-act="close">取消</button>
+        <button type="submit" class="btn accent" aria-describedby="image-cost" disabled ${online ? '' : 'hidden'}>${icon('spark', 16)}${parent ? '生成修改版' : '确认生图'}</button>
       </div>
     </form>`,
     'paint-window',

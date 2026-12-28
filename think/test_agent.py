@@ -103,6 +103,10 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
             ready = task["model_input"]
             self.assertEqual(ready["ratio"], "3:4")
             self.assertEqual(ready["images"], [])
+            self.assertEqual(ready["request"]["fields"]["prompt"], ready["text"])
+            self.assertEqual(ready["request"]["fields"]["model"], "gpt-image-2.6-ext")
+            self.assertEqual(ready["request"]["files"], [])
+            self.assertNotIn("headers", ready["request"])
             self.assertTrue(ready["text"].startswith("【制图任务】"))
             self.assertIn(task["ideas"][0]["制作说明"], ready["text"])
             for i in (1, 0):

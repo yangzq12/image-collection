@@ -110,6 +110,15 @@ module.exports = async function records(browser, host) {
           await act('role-mode', i)
           await wait(button('role-mode', i) + '[aria-pressed=true]')
         }
+        if (role.kind === 'api97') {
+          assert.equal(role.id, 'paint')
+          assert(text.includes('97API') && text.includes('gpt-image-2.6-ext'))
+          assert(!text.includes('Codex 客户端'))
+          assert.deepEqual(await raw('#role-template'), [v.request, v.editRequest, v.sizes, v.policy])
+          assert.equal(v.editRequest.files[0].field, 'image[]')
+          assert.equal(v.request.fields.n, 1)
+          continue
+        }
         assert((await page.textContent('.agent-method')).includes(v.label))
         if (role.kind === 'program') {
           assert(v.policy.tools.includes('references'))
@@ -118,9 +127,9 @@ module.exports = async function records(browser, host) {
         const native = await raw('#role-template')
         assert.deepEqual(native, [v.request, v.policy])
         assert(!JSON.stringify(native).includes('/home/'))
-        assert.equal(v.policy.tools.length, role.id === 'paint' ? 1 : 0)
+        assert.equal(v.policy.tools.length, 0)
       }
-      if (['sources', 'E5', 'compose', 'concept'].includes(role.id)) {
+      if (['sources', 'E5', 'compose', 'concept', 'paint'].includes(role.id)) {
         if (role.kind !== 'program') await click('#role-template .expander>summary')
         if (design.cards.length) await click('.role-cards summary')
         await fit('设计 ' + role.id)
@@ -152,10 +161,16 @@ module.exports = async function records(browser, host) {
       const inputs = await read('example/' + prefix + '-inputs.json')
       await page.goto(host + '/' + url)
       await wait('.input-summary .read-prompt')
+      assert.equal(await page.locator('.optional-demo').getAttribute('href'), '#roles/paint')
+      assert.equal(await page.locator('[data-act=journey-paint]').count(), 0)
       const key = '1'
       assert.deepEqual(Object.keys(inputs), ['1'])
       const p = inputs[key]
       assert.equal(p.images.length, prefix === 'book' ? 0 : 1)
+      assert.equal(p.kind, 'api97')
+      assert.equal(p.request.fields.model, 'gpt-image-2.6-ext')
+      assert.equal(p.request.files.length, p.images.length)
+      assert(p.request.url.endsWith(p.images.length ? '/images/edits' : '/images/generations'))
       assert(p.images.every((i) => i.kind === 'product'))
       const example = await read('example/' + prefix + '.json')
       assert.equal(example.record.art.length, 0)
@@ -168,7 +183,7 @@ module.exports = async function records(browser, host) {
       await act('journey-copy')
       await act('journey-input')
       await wait('.packet-content')
-      assert.equal(await page.evaluate(() => window.recordedText), p.request['turn/start'].input[0].text)
+      assert.equal(await page.evaluate(() => window.recordedText), p.request.fields.prompt)
       assert.deepEqual(
         await page.locator('.render-line p').allTextContents(),
         p.sections.map((r) => r.text),
@@ -190,7 +205,7 @@ module.exports = async function records(browser, host) {
       const source = Buffer.from(await (await fetch(host + '/api/example/' + p.archive)).arrayBuffer())
       assert.equal(hash(file), hash(source))
       assert(file.includes(Buffer.from('prompt.txt')) && file.includes(Buffer.from('request.json')))
-      assert(file.includes(Buffer.from(p.request['turn/start'].input[0].text)))
+      assert(file.includes(Buffer.from(p.request.fields.prompt)))
       await click('.packet-links ' + button('journey-log', 'compose'))
       await page.locator('.sent-text').waitFor({ state: 'attached' })
       const sent = await page.textContent('.sent-text')

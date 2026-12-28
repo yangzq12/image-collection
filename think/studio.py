@@ -7,6 +7,7 @@ import time
 from copy import copy
 
 import handoff
+import image_api
 import materials
 import record_files
 import recording
@@ -808,9 +809,11 @@ class Studio:
 
     def paint(self, body):
         if body.get("confirmed") is not True:
-            raise ValueError("请确认使用 Codex 生成图片")
+            raise ValueError("请确认使用 97API 生成图片")
         token = identifier(body.get("token"))
         record, source, number, spec, _, _, extras, parent = self._prepare(body, paint=True)
+        if body.get("imageModel") != image_api.MODEL:
+            raise Busy("生图服务已更新，请刷新页面并确认 97API 生图模型和费用。")
         with self.db.transaction():
             self._check(body)
             return self.rt.illustrations.start(
@@ -835,4 +838,4 @@ class Studio:
             return info
         if op == "stop":
             return self.rt.illustrations.stop(token, self.space)
-        raise ValueError("请检查图片操作并确认是否使用 Codex")
+        raise ValueError("请检查图片操作并确认是否使用 97API")

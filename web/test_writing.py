@@ -1,5 +1,7 @@
 """用手写的步骤样本验收写作界面。只在临时库中运行，禁止连接模型服务。"""
 
+import base64
+import json
 import os
 import socket
 import subprocess
@@ -7,15 +9,20 @@ import sys
 import tempfile
 import threading
 import time
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx2
 import uvicorn
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "think"))
 
 import codex_client
+import handoff
+import image_api
 from agent import current_studio
 from platform_server import create_app
 from runtime import Runtime
@@ -53,12 +60,34 @@ class Example(Runtime):
 
 
 def main():
+    responses = []
+
+    # 从确认表单一路跑到 HTTP 传输边界，响应分别覆盖 PNG、JPEG 和 WebP。
+    async def transport(request):
+        assert request.method == "POST"
+        assert request.headers["authorization"] == "Bearer offline-testing"
+        assert str(request.url) == image_api.BASE + (
+            "/images/edits" if responses else "/images/generations"
+        )
+        body = await request.aread()
+        assert b"gpt-image-2.6-ext" in body and b"offline-testing" not in body
+        assert body.count(b'name="image[]"') == (0, 3, 4)[len(responses)]
+        raw = BytesIO()
+        Image.new("RGB", (864, 384), (40, 82, 204)).save(raw, ("PNG", "JPEG", "WEBP")[len(responses)])
+        responses.append(raw.getvalue())
+        result = json.dumps({"data": [{"b64_json": base64.b64encode(raw.getvalue()).decode()}]}).encode()
+        return httpx2.Response(200, stream=httpx2.ByteStream(result))
+
     with (
         tempfile.TemporaryDirectory() as folder,
-        patch.dict(os.environ, {"THINK_DISABLE_CODEX": "1", "UPLOAD_DIR": folder}),
+        patch.dict(
+            os.environ, {"THINK_DISABLE_CODEX": "1", "THINK_DISABLE_97API": "1", "UPLOAD_DIR": folder}
+        ),
         patch.object(codex_client, "health", return_value=(True, "offline-writing-example")),
         patch.object(codex_client, "config", return_value="never-run"),
-        patch.object(codex_client, "draw", return_value=sample(43)) as paint,
+        patch.object(image_api, "config", return_value="offline-testing"),
+        patch.object(httpx2.AsyncHTTPTransport, "handle_async_request", side_effect=transport),
+        patch.object(image_api, "draw", wraps=image_api.draw) as paint,
         patch.object(
             codex_client,
             "ask",
@@ -101,13 +130,13 @@ def main():
                 provider.assert_not_called()
                 if not rt.written:
                     raise AssertionError("样本记录不符")
-                assert paint.call_count == 3
+                assert paint.call_count == 3 and len(responses) == 3
                 review.assert_not_called()
                 assert [len(c.args[1]) for c in paint.call_args_list] == [0, 3, 4]
                 for c in paint.call_args_list[1:]:
-                    assert "图 2 · 配色参考" in c.args[0]
-                    assert "图 3 · 质感参考" in c.args[0]
-                assert "图 4 · 修改底图" in paint.call_args.args[0]
+                    assert "图 2 · 配色参考" in handoff.prompt(c.args[0])
+                    assert "图 3 · 质感参考" in handoff.prompt(c.args[0])
+                assert "图 4 · 修改底图" in handoff.prompt(paint.call_args.args[0])
                 assert any(photos for task, _, photos in rt.written if task["id"] == "intake")
                 for task, _, photos in rt.written:
                     if photos:

@@ -63,7 +63,7 @@ function asDataURL(blob) {
   })
 }
 
-// 单文件仅有静态正文、本站提案样式与当前 PNG。没有脚本、项目链接、字体或外部请求。
+// 单文件仅有静态正文、本站提案样式与当前原图。没有脚本、项目链接、字体或外部请求。
 function downloadFile(sheet, image) {
   // 在不加载图片的模板文档中嵌入数据，页面本身仍只允许本站或 blob 图像。
   const copy = document.createElement('template').content
@@ -155,7 +155,7 @@ export async function previewProposal(model, idea) {
     if (!r.ok) throw new Error()
     const blob = await r.blob()
     if (!current()) return
-    if (blob.type !== 'image/png') throw new Error()
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(blob.type)) throw new Error()
     const image = $('img', sheet)
     objectUrl = URL.createObjectURL(blob)
     image.src = objectUrl

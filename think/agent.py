@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import handoff
 from catalog import Catalog
 from codex_client import ProviderError
+from image_api import ImageError
 from mcp.server import MCPServer
 from net import DATA
 from pydantic import StrictBool
@@ -19,7 +20,7 @@ from storage import pack
 from studio import Studio, identifier
 
 MAX_BODY = 256 * 1024
-ERRORS = (ValueError, KeyError, Busy, ProviderError)
+ERRORS = (ValueError, KeyError, Busy, ProviderError, ImageError)
 
 
 def database():
@@ -36,7 +37,7 @@ def describe(exc):
         return "没有找到对应记录", 404
     if isinstance(exc, Busy):
         return str(exc), 409
-    if isinstance(exc, ProviderError):
+    if isinstance(exc, (ProviderError, ImageError)):
         return str(exc), 503
     return str(exc)[:300], 400
 
@@ -51,7 +52,12 @@ def pack_result(value):
             )
             value = {
                 **value,
-                "model_input": {"text": handoff.prompt(packet), "images": [], "ratio": packet["ratio"]},
+                "model_input": {
+                    "text": handoff.prompt(packet),
+                    "images": [],
+                    "ratio": packet["ratio"],
+                    "request": packet["request"],
+                },
             }
     return pack(value)
 
@@ -92,7 +98,7 @@ def agent(studio):
         token: str = "",
         ratio: str = "",
     ) -> str:
-        """按需求逐岗完善同一张画面稿，交付可供生图使用的提示词，不生图。默认返回当前步骤，后续使用 think_step。完成后直接取 model_input 的 text。
+        """按需求逐岗完善同一张画面稿，交付可供生图使用的提示词，不生图。默认返回当前步骤，后续使用 think_step。完成后直接取 model_input 的 text。request 是供用户另行确认的无密钥 97API 请求，不自动发送。
         仅在用户同意后传 codex=true，以服务器已登录的 ChatGPT 运行独立岗位，使用其额度。此工具只发文字。
         ratio 为宽高比，可留空，也可填 1:1、3:4、16:9 等站点画幅。
         methods 最多指定三种优先方法。token 为 32 位小写十六进制幂等编号。"""

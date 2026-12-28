@@ -41,7 +41,7 @@ class ClientBoundary(unittest.TestCase):
             "art",
             "abc",
             {"stage": "校对", "id": "test"},
-            "proof" if schema else "paint",
+            "proof",
             "校对",
             packet,
         )
@@ -82,8 +82,8 @@ class ClientBoundary(unittest.TestCase):
             ]
         )
         with self.dispatch(schema) as dispatch:
-            tid = self.conn.start(client.role_instructions("校对", "核对字段"), False)
-            output = self.conn.run(tid, "核验", schema, self.photos, client.noop)
+            tid = self.conn.start(client.role_instructions("校对", "核对字段"))
+            output = self.conn.run(tid, "核验", schema, self.photos)
             dispatch.finish(output)
         log = recording.records(self.db, "art", "abc")[0]
         sent = {name: dict(payload) for (name, payload), kw in self.conn.send.call_args_list}
@@ -112,15 +112,12 @@ class ClientBoundary(unittest.TestCase):
                         client.role_instructions(
                             "校对", "用错指令" if invalid == "role" else "核对字段"
                         ),
-                        False,
                     )
                     if invalid == "schema":
                         schema["type"] = "string"
                     if invalid == "photos":
                         self.photos.reverse()
-                    self.conn.run(
-                        tid, "改动" if invalid == "input" else "核验", schema, self.photos, client.noop
-                    )
+                    self.conn.run(tid, "改动" if invalid == "input" else "核验", schema, self.photos)
                 self.assertEqual(self.conn.send.call_count, 0 if invalid == "role" else 1)
                 log = recording.records(self.db, "art", "abc")[0]
                 self.assertEqual(log["state"], "interrupted")
@@ -129,38 +126,23 @@ class ClientBoundary(unittest.TestCase):
                 self.assertIsNone(log["model"])
                 self.assertIsNone(log["response"])
 
-    def test_image_tool_receipt_contains_outputs_without_paths_or_service_errors(self):
-        self.client_fixture()
-        png = sample(67)
-        path = self.root / "generated_images" / self.tid / "photo.png"
-        path.parent.mkdir(parents=True)
-        path.write_bytes(png)
-        item = {"type": "imageGeneration", "savedPath": str(path), "status": "completed"}
-        self.conn.receive = Mock(
-            side_effect=[
-                {"method": "item/started", "params": {"item": item}},
-                {"method": "item/completed", "params": {"item": item}},
-                self.finished,
-            ]
-        )
-        with self.dispatch(None) as dispatch:
-            tid = self.conn.start(client.PAINTER, True)
-            output = self.conn.run(tid, "核验", None, self.photos, client.noop)
-            dispatch.finish({"kind": "image", **recording.describe(output)})
-        with self.assertRaises(client.ProviderError), self.dispatch(None):
-            raise client.ProviderError("未经过滤的异常与本机路径 " + str(path))
-        calls = recording.records(self.db, "art", "abc")
-        self.assertEqual(calls[0]["tools"], ["image_generation"])
-        self.assertEqual(calls[0]["response"]["sha256"], recording.digest(png))
-        self.assertEqual(calls[1]["issue"], client.INTERRUPTED)
-        self.assertNotIn(str(self.root), json.dumps(calls))
+    def test_client_never_exposes_image_generation_or_unstructured_turns(self):
+        with patch.object(client, "config", return_value="never-run"):
+            command = client.command()
+        self.assertEqual(command[command.index("image_generation") - 1], "--disable")
+        self.assertNotIn("--enable", command)
+        self.assertFalse(hasattr(client, "draw"))
+        self.assertEqual(client.policy()["tools"], [])
+        for missing in (None, {}):
+            with self.assertRaises(client.ProviderError):
+                self.conn.run(self.tid, "不能画图", missing, [])
+        self.conn.send.assert_not_called()
 
     def test_expired_healthy_cache_refreshes_once_without_blocking(self):
         started = threading.Event()
         finish = threading.Event()
 
-        def handshake(image):
-            self.assertFalse(image)
+        def handshake():
             started.set()
             finish.wait(4)
             return "new"
@@ -195,6 +177,7 @@ class ClientBoundary(unittest.TestCase):
             ({"type": "apiKey"}, {}),
             ({"type": "chatgpt"}, {"mcp_servers": {"external": {}}}),
             ({"type": "chatgpt"}, {"model_provider": "custom"}),
+            ({"type": "chatgpt"}, {"features": {"image_generation": True}}),
             ({"type": "chatgpt"}, {"features": {"image_generation": False, "shell_tool": True}}),
             ({"type": "chatgpt"}, {"chatgpt_base_url": "http://example.org/"}),
         ]:
@@ -206,14 +189,14 @@ class ClientBoundary(unittest.TestCase):
                     {"config": {**cfg, **option}},
                 ]
                 with self.assertRaises(client.ProviderError):
-                    self.conn.handshake(False)
+                    self.conn.handshake()
         self.conn.send.side_effect = [
             {"codexHome": str(self.root)},
             None,
             {"account": {"type": "chatgpt"}},
             {"config": cfg},
         ]
-        self.assertEqual(self.conn.handshake(False), "example")
+        self.assertEqual(self.conn.handshake(), "example")
         for opts in ({"networkAccess": True, "type": "readOnly"}, {"type": "workspaceWrite"}):
             self.conn.send.side_effect = [
                 {
@@ -224,7 +207,7 @@ class ClientBoundary(unittest.TestCase):
                 }
             ]
             with self.assertRaises(client.ProviderError):
-                self.conn.start("工作", False)
+                self.conn.start("工作")
 
     def test_matching_events_and_no_private_trace(self):
         def events(item):
@@ -244,7 +227,7 @@ class ClientBoundary(unittest.TestCase):
                 },
             ]
         )
-        out = self.conn.run(self.tid, "题目", {"type": "object"}, [b"abc"], client.noop)
+        out = self.conn.run(self.tid, "题目", {"type": "object"}, [b"abc"])
         self.assertEqual(out, {"picture": "作品"})
         args = self.conn.send.call_args.args[1]
         self.assertEqual(args["sandboxPolicy"], client.READ_ONLY)
@@ -254,43 +237,7 @@ class ClientBoundary(unittest.TestCase):
         for tool in ("commandExecution", "mcpToolCall", "imageGeneration", "webSearch", "fileChange"):
             self.conn.receive = Mock(return_value=events({"type": tool}))
             with self.assertRaises(client.ProviderError):
-                self.conn.run(self.tid, "题目", {"type": "object"}, [], client.noop)
-
-    def test_native_event_only_current_thread_and_regular_png(self):
-        folder = self.root / "generated_images" / self.tid
-        folder.mkdir(parents=True)
-        good = folder / "result.png"
-        good.write_bytes(sample())
-        other = self.root / "private.png"
-        other.write_bytes(good.read_bytes())
-        link = folder / "link.png"
-        link.symlink_to(other)
-        invalid = folder / "invalid.png"
-        invalid.write_bytes(b"not an image")
-
-        def read(path, status="completed"):
-            return client.read_png(self.root, self.tid, {"status": status, "savedPath": str(path)})
-
-        for bad in (link, other, invalid, folder / "missing.png"):
-            with self.assertRaises(client.ProviderError):
-                read(bad)
-        with self.assertRaises(client.ProviderError):
-            read(good, "failed")
-        self.assertEqual(read(good), good.read_bytes())
-        self.conn.receive = Mock(
-            side_effect=[
-                {
-                    "method": "item/completed",
-                    "params": {"item": {"type": "agentMessage", "text": str(good)}},
-                },
-                {
-                    "method": "turn/completed",
-                    "params": {"turn": {"id": "current", "status": "completed"}},
-                },
-            ]
-        )
-        with self.assertRaisesRegex(client.ProviderError, "未交付图片"):
-            self.conn.run(self.tid, "题目", None, [], client.noop)
+                self.conn.run(self.tid, "题目", {"type": "object"}, [])
 
     def test_environment_disabled_and_restricted(self):
         with patch.dict(os.environ, THINK_DISABLE_CODEX="1"):
@@ -307,13 +254,16 @@ for line in sys.stdin:
         command = [sys.executable, "-IB", "-c", script]
         with (
             patch.object(client, "command", return_value=command),
-            patch.dict(os.environ, OPENAI_API_KEY="private", DATABASE_URL="private"),
+            patch.dict(
+                os.environ, OPENAI_API_KEY="private", DATABASE_URL="private", API97_IMAGE_KEY="only-97"
+            ),
         ):
             with client.connect(timeout=4) as c:
                 cwd, env = c.send("example", {"data": "文" * 40000})
                 self.assertEqual(cwd, c.cwd)
                 self.assertNotIn("OPENAI_API_KEY", env)
                 self.assertNotIn("DATABASE_URL", env)
+                self.assertNotIn("API97_IMAGE_KEY", env)
             self.assertFalse(Path(cwd).exists())
             self.assertIsNotNone(c.proc.poll())
 

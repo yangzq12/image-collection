@@ -7,6 +7,7 @@ import time
 from io import BytesIO
 
 import codex_client
+import image_api
 from PIL import Image
 from storage import pack
 
@@ -29,6 +30,14 @@ CREATE TABLE IF NOT EXISTS rendered_views(
 );
 """
 APP_VERSION = 1
+IMAGE_EXTENSIONS = {"image/png": "png", "image/webp": "webp", "image/jpeg": "jpg"}
+
+
+def image_type(content):
+    with Image.open(BytesIO(content), formats=["PNG", "JPEG", "WEBP"]) as im:
+        return Image.MIME[im.format]
+
+
 FIELDS = "task,stage,pass,path,role,title,attempt,repair,started,finished,state,model,tools,packet,reply"
 
 
@@ -91,7 +100,7 @@ def packet(title, rules, text, schema, refs, photos, *, methods=(), mapping=None
     return {
         "version": APP_VERSION,
         "kind": "codex",
-        "policy": codex_client.policy(schema is None),
+        "policy": codex_client.policy(),
         "request": native,
         "images": files,
         "digest": fingerprint(native, files),
@@ -108,7 +117,6 @@ class Dispatch:
         # 固定在记录写入时，避免稍后在原对象上修改 schema 或图序时误以为与归档一致。
         raw = pack(request)
         self.request = json.loads(raw)
-        self.tools = []
         self.closed = False
         key = (scope, owner, task["stage"], cycle, task["id"])
         with db.transaction():
@@ -150,13 +158,12 @@ class Dispatch:
                 else "Codex"
             )
             self.db.rows("UPDATE dispatches SET model=? WHERE seq=?", (model, self.seq))
-        elif event == "tool" and value == "image_generation" and value not in self.tools:
-            self.tools.append(value)
-            self.db.rows("UPDATE dispatches SET tools=? WHERE seq=?", (pack(self.tools), self.seq))
 
     def __enter__(self):
-        self.observer = codex_client.observe(self.update)
-        self.observer.__enter__()
+        self.observer = None
+        if self.request.get("kind") == "codex":
+            self.observer = codex_client.observe(self.update)
+            self.observer.__enter__()
         return self
 
     def finish(self, reply, state="done", *, adjusted=None):
@@ -172,10 +179,16 @@ class Dispatch:
         self.closed = True
 
     def __exit__(self, *exc):
-        self.observer.__exit__(*exc)
+        if self.observer:
+            self.observer.__exit__(*exc)
         if not self.closed:
             with self.db.transaction():
-                if message := codex_client.issue(exc[1]):
+                message = (
+                    str(exc[1])
+                    if isinstance(exc[1], image_api.ImageError)
+                    else codex_client.issue(exc[1])
+                )
+                if message:
                     self.db.rows(
                         "UPDATE dispatches SET packet=json_set(packet,'$.issue',?) WHERE seq=?",
                         (message, self.seq),

@@ -16,7 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "think"))
 
 import codex_client
 import handoff
+import image_api
 import materials
+import recording
 import roster
 import uvicorn
 from agent import ERRORS, MAX_BODY, agent, current_studio, database, describe
@@ -165,6 +167,7 @@ def create_app(studio):
             "platform": "image-collection",
             "model": health["model"],
             "codex": health["ready"],
+            "imageApi": image_api.status(),
             **{key: example_available(group) for key, group in SHOWCASES.items()},
             "hasMaterials": materials.available(studio.db, space),
             "ratios": RATIOS,
@@ -232,9 +235,11 @@ def create_app(studio):
             small = not download and request.query_params.get("full") != "1"
             data = rt.illustrations.file(key, workspace(request), small)
             headers = {"Cache-Control": "private, no-store"}
+            mime = "image/webp" if small else recording.image_type(data)
             if download:
-                headers["Content-Disposition"] = f'attachment; filename="design-{key[:10]}.png"'
-            return Response(data, media_type="image/webp" if small else "image/png", headers=headers)
+                ext = recording.IMAGE_EXTENSIONS[mime]
+                headers["Content-Disposition"] = f'attachment; filename="design-{key[:10]}.{ext}"'
+            return Response(data, media_type=mime, headers=headers)
         if path.startswith("/api/material/"):
             data = materials.image(
                 studio.db,

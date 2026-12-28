@@ -97,9 +97,9 @@ def taxonomy():
     return axes
 
 
-def image_files(raw):
+def image_files(raw, *, limit=MAX_FILE):
     """解码后重新保存，去掉 EXIF、定位及附带数据。保留透明通道。"""
-    if not raw or len(raw) > MAX_FILE:
+    if not raw or len(raw) > limit:
         raise ValueError("请选择不超过 16 MB 的图片")
     try:
         with DECODERS, Image.open(BytesIO(raw), formats=["JPEG", "PNG", "WEBP"]) as im:

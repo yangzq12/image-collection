@@ -780,11 +780,30 @@
   position: sticky;
   bottom: 0;
   z-index: 1;
+  flex-wrap: wrap;
 }
-#paint-form .muted {
-  margin-top: 0;
+.paint-provider {
+  flex: 1 1 245px;
   font-size: 13px;
-  line-height: 1.65;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.paint-provider strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+.paint-provider p {
+  margin: 2px 0 0;
+}
+@media (max-width: 560px) {
+  .paint-provider {
+    flex-basis: 100%;
+  }
+}
+@media (max-height: 520px) {
+  #paint-form .dialog-foot {
+    position: static;
+  }
 }
 @media (max-width: 500px) {
   #paint-form {
@@ -905,6 +924,16 @@
 }
 .optional-paint span {
   padding-right: 6px;
+}
+.make-actions .optional-demo {
+  color: var(--accent-ink);
+  text-decoration: none;
+  min-height: 32px;
+}
+.optional-demo:hover,
+.optional-demo:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 .process {
   margin: 35px 0 0;

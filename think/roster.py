@@ -2,6 +2,7 @@
 
 import codex_client
 import handoff
+import image_api
 import team
 from flow import corrections
 from positions import ELEMENTS, EXPRESSION, NAMES, QUESTIONS, agent, agents, summary
@@ -53,7 +54,7 @@ INPUT_OUTPUT = {
     "paint": (
         "用户逐项确认的提示词和附件",
         "一张图片",
-        "用户在第二阶段单独确认时才会执行。完成后直接保存。",
+        "第二阶段单独确认后才会把输入发给 97API，按本站额度计费。",
     ),
 }
 
@@ -61,7 +62,12 @@ INPUT_OUTPUT = {
 def variants_for(net, key):
     if key == "paint":
         return [
-            agent("native", "Codex 生图", "已确认本次输入", "调用内置 image_generation 制作一幅图。")
+            agent(
+                image_api.MODEL,
+                "97API 生图",
+                "用户确认提示词、画幅和附件后",
+                "纯文字使用文生图接口，有附件使用图片编辑接口。每次请求一张，失败不重试、不更换模型。",
+            )
         ]
     return agents(net, key)
 
@@ -94,7 +100,7 @@ def describe(net, key, layer):
         "id": key,
         "name": NAMES[key],
         "layer": layer,
-        "kind": "program" if key == "sources" else "codex",
+        "kind": "program" if key == "sources" else "api97" if key == "paint" else "codex",
         "owns": QUESTIONS[key],
         "route": route,
         "input": inputs,
@@ -113,7 +119,7 @@ def overview(flow):
     return {
         "groups": groups,
         "positions": len(rows) - 1,
-        "agents": sum(len(r["agents"]) for r in rows if r["kind"] == "codex" and r["id"] != "paint"),
+        "agents": sum(len(r["agents"]) for r in rows if r["kind"] == "codex"),
         "programs": 1,
         "links": len(net.links),
         "methods": sum(r["count"] for r in rows),
@@ -136,7 +142,13 @@ def example(net, key, option):
     if key == "paint":
         sheet = {"sections": [{"title": "整体画面", "text": "〈已交付的各段提示词〉"}]}
         spec = {"sheet": sheet, "products": [], "ratio": "3:4", "note": ""}
-        return {**meta, **handoff.compose(spec, [], [])}
+        return {
+            **meta,
+            **handoff.compose(spec, [], []),
+            "editRequest": image_api.request_fields("〈含附件用途的完整提示词〉", "3:4", 1),
+            "sizes": image_api.SIZES,
+            "maxImages": image_api.MAX_INPUTS,
+        }
     sel = option["id"]
     info = sel in ("literal", "information", "print", "X", "E4-original")
     photo = sel in ("photo", "object", "D2") or key == "E1"
@@ -181,7 +193,7 @@ def example(net, key, option):
     repair = corrections([work], {key: "〈上次回答〉"}, ["〈字段或硬约束问题〉"])[0]["input"][
         len(work["input"]) :
     ]
-    return {**meta, "request": native, "policy": codex_client.policy(False), "repair": repair}
+    return {**meta, "request": native, "policy": codex_client.policy(), "repair": repair}
 
 
 def detail(flow, key):

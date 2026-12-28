@@ -4,14 +4,12 @@ import json
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
-from io import BytesIO
 
-import codex_client
 import handoff
+import image_api
 import materials
 import recording
 from catalog import image_files
-from PIL import Image
 from storage import Busy, pack
 
 LOG = logging.getLogger("image-collection")
@@ -29,7 +27,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS painting ON illustrations(project)
 """
 META = """a.token,a.project,a.revision,a.source,a.number,a.parent,a.state,a.phase,a.error,a.created,
           a.updated,a.width,a.height,json_extract(a.spec,'$.prepared.digest') AS digest,json_extract(a.spec,'$.note') AS note,
-          json_extract(a.spec,'$.ratio') AS ratio, a.content IS NOT NULL AS ready,
+          COALESCE(json_extract(a.spec,'$.prepared.ratio'),json_extract(a.spec,'$.ratio')) AS ratio, a.content IS NOT NULL AS ready,
           CASE WHEN a.source='' THEN a.spec END AS manuscript"""
 RUNNING = "state IN ('queued','running','stopping')"
 
@@ -57,7 +55,7 @@ class Illustrations:
         self.db = db
         self.owner = owner
         self.process = process
-        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="codex-image")
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="97api-image")
         with db.mutex:
             db.conn.executescript(TABLE)
         self.recover()
@@ -76,7 +74,9 @@ class Illustrations:
         with self.db.transaction():
             for row in self.active():
                 if row["owner"] != self.process(row["owner"].split("/")[0]):
-                    self._failed(row["token"], "此前服务中断，确认后可重新生图。")
+                    self._failed(
+                        row["token"], "此前生图中断，已提交的请求可能计费。请核对后再决定是否重新生图。"
+                    )
         return len(self.active())
 
     def list(self, project, space):
@@ -116,7 +116,7 @@ class Illustrations:
             raise Busy("上一次生图仍在进行，请等待或先停止")
         if len(self.active()) >= 4:
             raise Busy("当前等待生图的任务较多，请稍后再试")
-        codex_client.config()
+        image_api.config()
 
     def require_parent(self, parent, space, key, source, number, spec, *, retry_parent=None):
         original = self.status(parent, space)
@@ -218,7 +218,7 @@ class Illustrations:
         saved = self._find(token, space, "(SELECT content FROM rendered_views WHERE token=a.token)")[0]
         if saved:
             return saved
-        return image_files(self.file(token, space, False))[0]
+        return image_files(self.file(token, space, False), limit=image_api.MAX_IMAGE)[0]
 
     def inputs(self, token, space, spec, parent):
         photos = [materials.image(self.db, space, k) for k in spec["products"]]
@@ -233,31 +233,40 @@ class Illustrations:
     def _render(self, token, space, spec, number, photos, check, event):
         task = {"id": "paint", "stage": "生图", "path": number}
         packet = spec["prepared"]
-        with recording.Dispatch(self.db, "art", token, task, "paint", "生成图片", packet) as dispatch:
-            png = codex_client.draw(handoff.prompt(packet), photos, check=check, event=event)
-            with Image.open(BytesIO(png), formats=["PNG"]) as im:
-                width, height = im.size
-                im.verify()
-            view, thumb = image_files(png)
+        with recording.Dispatch(
+            self.db, "art", token, task, "paint", "按需生图 · 97API", packet
+        ) as dispatch:
+            dispatch.update("started", image_api.MODEL)
+            raw = image_api.draw(packet, photos, check=check, event=event)
+            check()
+            try:
+                view, thumb = image_files(raw, limit=image_api.MAX_IMAGE)
+                meta = recording.describe(raw)
+            except (ValueError, OSError):
+                raise image_api.ImageError("output") from None
             with self.db.transaction():
                 check()
                 self.db.rows(
                     "UPDATE illustrations SET content=?,thumb=?,width=?,height=? WHERE token=?",
-                    (png, thumb, width, height, token),
+                    (raw, thumb, meta["width"], meta["height"], token),
                 )
                 self.db.rows("INSERT INTO rendered_views VALUES(?,?)", (token, view))
-                dispatch.finish({"kind": "image", "key": token, **recording.describe(png)})
+                dispatch.finish({"kind": "image", "key": token, **meta})
                 self._set(token, "done")
 
     def _execute(self, token, space):
+        submitted = False
+
         def check():
             if self.db.first("SELECT state FROM illustrations WHERE token=?", (token,))[0] == "stopping":
                 raise Stopped()
 
         def event(phase):
+            nonlocal submitted
             with self.db.transaction():
                 check()
                 self._set(token, "running", phase=phase)
+                submitted = True
 
         try:
             with self.db.transaction():
@@ -270,8 +279,13 @@ class Illustrations:
             check()
             self._render(token, space, spec, row["number"], photos, check, event)
         except Stopped:
-            self._failed(token, "", "stopped")
-        except codex_client.ProviderError as exc:
+            message = (
+                "已停止本站等待。97API 已接收的请求仍可能计费，请核对后再决定是否重新生图。"
+                if submitted
+                else ""
+            )
+            self._failed(token, message, "stopped")
+        except image_api.ImageError as exc:
             self._failed(token, str(exc))
         except Exception as exc:
             LOG.error("生图中断 %s", type(exc).__name__)

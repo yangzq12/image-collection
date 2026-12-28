@@ -145,6 +145,11 @@ async function run() {
     if (!live) {
       const facts = await page.evaluate(() => fetch('/api/info').then((r) => r.json()))
       assert.equal(facts.codex, false, '写入检查仅在禁用 Codex 的预发布环境运行')
+      assert.deepEqual(
+        facts.imageApi,
+        { provider: '97API', model: 'gpt-image-2.6-ext', ready: false },
+        '写入检查须关闭 97API',
+      )
       assert.equal(facts.active, 0)
       assert.ok(facts.methods.length >= 96)
       await page.evaluate(() => localStorage.setItem('gallery.v2.saved', 'C07,wrong-method'))

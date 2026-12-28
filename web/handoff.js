@@ -14,7 +14,7 @@ import {
   toast,
   cut,
 } from './ui.js'
-import { asFile, textOf, nativeBlock, refs, nativeHint, galleryPreview } from './exchange.js'
+import { asFile, textOf, nativeBlock, refs, nativeHint, imageHint, galleryPreview } from './exchange.js'
 
 // 增补内容按任务和原稿隔离。只将选项保存在本标签页，原始交付与已发送的版本始终可读。
 const optionKey = (m) =>
@@ -115,6 +115,7 @@ function facts(packet, art) {
   return [
     art ? (art.ready ? '此版已提交' : '此版已保存') : '可直接提交',
     packet.ratio,
+    packet.request.fields?.size.replace('x', ' × '),
     n ? n + ' 张附件' : '纯文字',
   ]
     .filter(Boolean)
@@ -198,8 +199,9 @@ function formatted(p, story) {
   return `<div class="render-paragraphs">${p.sections.map(line).join('')}</div>`
 }
 function raw(p) {
-  return `<details class="expander"><summary>请求字段与附件校验 ${icon('down', 16)}</summary>${nativeHint}
-        ${nativeBlock({ version: p.version, digest: p.digest, ratio: p.ratio, request: p.request, images: p.images, policy: p.policy }, 'Codex 生图输入')}</details>`
+  const api97 = p.kind === 'api97'
+  return `<details class="expander"><summary>请求字段与附件校验 ${icon('down', 16)}</summary>${api97 ? imageHint : nativeHint}
+        ${nativeBlock({ kind: p.kind, version: p.version, digest: p.digest, ratio: p.ratio, request: p.request, images: p.images, policy: p.policy }, api97 ? '97API 生图输入' : 'Codex 生图输入')}</details>`
 }
 
 export async function inputAction(m, btn) {
@@ -367,7 +369,7 @@ export function connectPreview(form, base, initialGuides) {
   const valid = () => !!matches() && (!base.parent || !!note.value.trim())
   function sync() {
     const busy = form.dataset.busy
-    submit.disabled = !!busy || !valid()
+    submit.disabled = submit.hidden || !!busy || !valid()
     for (const b of $$('[data-send]', box)) b.disabled = !!busy || !matches()
     const chosenCount = guides().length
     for (const s of $$('[data-guide]', area)) s.disabled = !!busy || (!s.value && chosenCount >= 2)
@@ -405,15 +407,16 @@ export function connectPreview(form, base, initialGuides) {
       }
       last = { packet, query }
       if (!matches()) return changed(true)
-      ready.textContent =
-        '生图输入 · ' +
-        [
-          packet.ratio,
-          packet.images.length ? packet.images.length + ' 张参考图' : '无图片附件',
-          textOf(packet).length.toLocaleString('zh-CN') + ' 字符',
-        ]
-          .filter(Boolean)
-          .join(' · ')
+      ready.textContent = [
+        packet.ratio,
+        packet.request.fields && packet.request.fields.size.replace('x', ' × '),
+        form.id === 'paint-form' && (packet.images.length ? '带图生成' : '文生图'),
+        form.id === 'paint-form' && packet.request.fields && '生成 ' + packet.request.fields.n + ' 张',
+        packet.images.length ? packet.images.length + ' 张附件' : '无图片附件',
+        textOf(packet).length.toLocaleString('zh-CN') + ' 字符',
+      ]
+        .filter(Boolean)
+        .join(' · ')
       photos.innerHTML = refs(packet)
       text.hidden = false
       $('pre', text).textContent = textOf(packet)
