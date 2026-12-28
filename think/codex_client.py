@@ -33,6 +33,8 @@ CONFINED = "此客户端的工具或登录配置不适合处理方案，请检�
 NO_IMAGE = "Codex 未交付图片。请检查画面要求和生图权限后再试。"
 NOT_JSON = "岗位没有按要求交稿，已保留完成的步骤。可以继续。"
 LIMIT = "当前 Codex 用量受限，已保留本次进度。请等额度恢复后继续。"
+MISMATCH = "本次制图或岗位输入与预览不一致，请刷新重试。"
+TIMEOUT = "这一步等候过久，已中止本次调用。稍后可以继续。"
 FEATURES_OFF = (
     "shell_tool",
     "unified_exec",
@@ -220,7 +222,7 @@ class Connection:
                 self.check()
                 remaining = self.end - time.monotonic()
                 if remaining <= 0:
-                    raise ProviderError("这一步等候过久，已中止本次调用。稍后可以继续。")
+                    raise ProviderError(TIMEOUT)
                 if selector.select(min(remaining, 0.4)):
                     return
 
@@ -297,6 +299,8 @@ class Connection:
 
     def start(self, rules, image):
         self.thread_config = thread_options(rules, image)
+        if observer := _observer.get():
+            observer("thread", self.thread_config)
         response = self.send("thread/start", {**self.thread_config, "cwd": self.cwd})
         self.model = response.get("model") or getattr(self, "model", "Codex")
         if (
@@ -367,6 +371,14 @@ class Connection:
         except (ValueError, RecursionError):
             pass
         raise ProviderError(NOT_JSON)
+
+
+def issue(error):
+    """仅交出本模块维护的状态文案，不包含第三方消息、账户或机器信息。"""
+    allowed = (NO_LOGIN, OFFLINE, INTERRUPTED, CONFINED, NO_IMAGE, NOT_JSON, LIMIT, MISMATCH, TIMEOUT)
+    if isinstance(error, ProviderError):
+        return str(error) if str(error) in allowed else INTERRUPTED
+    return ""
 
 
 def shutdown(proc):

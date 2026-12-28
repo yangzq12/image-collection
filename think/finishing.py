@@ -64,7 +64,8 @@ def validate_copy(s, path, lines):
             allowed.extend(re.findall(r'[「“『"]([^」”』"\n]+)[」”』"]', a["slot"]["design"]))
     amounts = {(label, value) for label, value, _ in price_labels(original)}
     originals = set(claims(original))
-    seen = {compact(path["idea"]["line"])}
+    primary = path["idea"]["line"]
+    seen = {compact(primary), *(compact(line) for line in primary.splitlines())}
     for line in lines:
         if (
             compact(line) in seen

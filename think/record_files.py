@@ -79,7 +79,9 @@ def article(num, call, files):
     elif call["response"] is not None:
         content.append(code(pretty(call["response"])))
     else:
-        content.append("<p>本次没有已归档的交付。</p>")
+        content.append("<p>" + escape(call.get("issue") or "本次没有已归档的交付。") + "</p>")
+    if call.get("adjusted"):
+        content.append("<h3>程序整理后的字段</h3>" + code(pretty(call["adjusted"])))
     content.extend(
         [
             "<details><summary>完整记录与请求字段</summary>",

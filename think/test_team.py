@@ -271,6 +271,10 @@ class CreativeSpace(unittest.TestCase):
         done = self.wait(request)
         self.assertEqual(done["state"], "done", done["error"])
         self.assertEqual(done["network"]["intake"]["unknown"], ["领取时间"])
+        records = self.post("traces", {"id": request["id"], "source": request["token"]})["calls"]
+        for call in [c for c in records if c["role"] in ("intake", "read")]:
+            self.assertIn("领取时间？", call["response"]["facts"])
+            self.assertEqual(call["adjusted"], {"facts": ["失物招领", "领取时间在周末"]})
         for section in (done["network"]["intake"], done["read"]):
             self.assertEqual(section["facts"], ["失物招领", "领取时间在周末"])
         for task, _, _ in self.calls:
@@ -847,6 +851,38 @@ class CreativeSpace(unittest.TestCase):
         )
         self.assertEqual([t["post"] for t, _, _ in self.calls if "post" in t], ["E5", "P1"])
         self.draw.assert_not_called()
+
+    def test_direct_format_keeps_user_lines_and_logs_what_changed(self):
+        from team import original_lines
+
+        original = "NIVO 冷萃咖啡\n单瓶 18 元"
+        sentence = "NIVO 冷萃咖啡，单瓶 18 元。"
+        self.assertEqual(original_lines(original, sentence), original)
+        for different in ("NIVO 冷萃咖啡", "单瓶 18 元，NIVO 冷萃咖啡。", "NIVO 冷萃咖啡，单瓶 81 元。"):
+            self.assertEqual(original_lines(original, different), different)
+        self.assertEqual(original_lines("1\n800 元", "1,800 元"), "1,800 元")
+
+        def respond(t):
+            answer = example(t, plain=True)
+            if t["id"].startswith("I-"):
+                answer["line"] = sentence
+            return answer
+
+        self.reply = respond
+        p = self.plan(products=[], topic="给冷萃咖啡做张价签", intro=original)
+        req = self.request(p, n=1)
+        self.post("generate", req)
+        job = self.wait(req)
+        self.assertEqual(job["state"], "done", job.get("error"))
+        query = {"id": p["id"], "source": req["token"]}
+        calls = self.post("traces", query)["calls"]
+        c = next(entry for entry in calls if entry["role"] == "E5")
+        self.assertEqual(c["response"]["line"], sentence)
+        self.assertEqual(c["adjusted"], {"line": original})
+        self.assertEqual(job["result"]["ideas"][0]["创意"]["主要的一句字"], original)
+        packet = self.post("render-input", {**query, "number": 1})
+        self.assertEqual(next(v["text"] for v in packet["sections"] if v["key"] == "copy"), original)
+        self.assertIn("程序整理后的字段", self.check_record_pack(query))
 
     def test_complete_roster_matches_task_generator(self):
         info = self.a.get("/api/roles").json()

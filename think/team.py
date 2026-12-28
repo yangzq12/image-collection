@@ -1,5 +1,7 @@
 """把一次自动委托分给独立的岗位。分步手填仍沿用同一套选岗和验收规则。"""
 
+import re
+
 import finishing
 from flow import Flow, L, S, T, brief, evidence, task
 from quality import added_claims, compact
@@ -98,6 +100,37 @@ def separate_facts(data, unknown):
     return {**data, "facts": facts}
 
 
+def original_lines(original, line):
+    """信息题只在整份原文已经全部入选、顺序相同时，恢复被一句话合并的分行。"""
+    rows = [part.strip() for part in original.splitlines() if part.strip()]
+    if not (2 <= len(rows) <= 24) or not line.strip():
+        return line
+    # 不模糊匹配品牌和数字，不补入其他语句，保留行内的小数点与千位逗号。
+    if any(
+        left[-1].isdigit() and right[0].isdigit() for left, right in zip(rows, rows[1:], strict=False)
+    ):
+        return line
+    pieces = [re.sub(r"[ \t　]+", "", row) for row in rows]
+    value = re.sub(r"[ \t　]+", "", line.strip()).replace("\r\n", "\n")
+    if any(join.join(pieces) in (value, value.removesuffix("。")) for join in ",，、；;\n"):
+        return "\n".join(rows)
+    return line
+
+
+def adjusted_fields(s, key, data):
+    """只列程序会改动的字段。原始交付与交给后续岗位的内容可以分别核对。"""
+    if key in ("intake", "read"):
+        pending = data["unknown"] if key == "intake" else s["intake"]["unknown"]
+        values = separate_facts(data, pending)
+        if values["facts"] != data["facts"]:
+            return {"facts": values["facts"]}
+    elif key.startswith("I-"):
+        value = original_lines(s["materials"].get("intro", ""), data["line"])
+        if value != data["line"]:
+            return {"line": value}
+    return {}
+
+
 def validate_intake(s, data):
     if (
         not data["subject"].strip()
@@ -177,11 +210,12 @@ class TeamFlow(Flow):
         stage = s["stage"]
         if "materials" not in s:
             return super()._apply(s, answers)
+        answers = {key: {**data, **adjusted_fields(s, key, data)} for key, data in answers.items()}
         if stage == "资料":
             data = answers["intake"]
             if errors := validate_intake(s, data):
                 return errors
-            s.update(intake=separate_facts(data, data["unknown"]), stage="审题")
+            s.update(intake=data, stage="审题")
             return []
         if stage == "统稿":
             errors = []
@@ -196,9 +230,7 @@ class TeamFlow(Flow):
                 s["stage"] = "完成"
             return errors
         # 各岗独立交付，由程序按原先派工的编号归并。岗位无权更改分工。
-        if stage == "审题":
-            answers = {**answers, "read": separate_facts(answers["read"], s["intake"]["unknown"])}
-        elif stage == "创意":
+        if stage == "创意":
             result = {}
             for path in s["paths"]:
                 key = self._packet(path)

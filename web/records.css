@@ -1453,3 +1453,13 @@ dialog.paint-window {
     margin-bottom: 9px;
   }
 }
+
+.packet-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 18px;
+}
+.packet-links button {
+  min-height: 34px;
+}

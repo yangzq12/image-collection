@@ -264,9 +264,11 @@ export async function openTeam(m, view = 'all', key = '', path = m.selected, art
 }
 function preferred(s, key) {
   const entries = s.calls.filter((c) => c.role === key)
+  const relevant = (c) =>
+    c.path ? c.path === s.path : !c.mapping?.directions?.length || c.mapping.directions.includes(s.path)
   return (
-    entries.findLast((c) => (!c.path || c.path === s.path) && (!c.art || c.art === s.art)) ||
-    entries.findLast((c) => !c.path || c.path === s.path) ||
+    entries.findLast((c) => relevant(c) && (!c.art || c.art === s.art)) ||
+    entries.findLast(relevant) ||
     entries.at(-1)
   )
 }
@@ -386,6 +388,7 @@ function binding(call) {
   return ''
 }
 function result(call) {
+  if (call.issue) return `<p class="team-note">${e(call.issue)}</p>`
   if (!call.response)
     return `<p class="team-note">${call.state === 'running' ? '岗位仍在执行，可稍后刷新记录。' : '未收到可归档的输出。'}</p>`
   if (call.role === 'paint' && call.response.kind === 'image') {
@@ -414,6 +417,7 @@ function runContent(s) {
        ${c.started ? `<time datetime="${new Date(c.started).toISOString()}">${new Date(c.started).toLocaleString('zh-CN', { hour12: false })}</time>` : ''}
     </div>
     ${binding(c)}
+    ${client && !c.model && !c.response ? '<p class="team-note">以下是本次准备的输入，尚未收到客户端的提交确认。</p>' : ''}
     <div class="jump-heading"><h3 id="run-input" tabindex="-1">输入 ${c.images.length ? `<small>按发送顺序 · ${c.images.length} 张附件</small>` : ''}</h3>
     <button type="button" class="text-link" data-act="role-jump" data-key="output">跳到输出 ${icon('down', 14)}</button></div>
     ${refs(c, c.art)}
@@ -434,6 +438,7 @@ function runContent(s) {
     }
     <div class="jump-heading"><h3 id="run-output" tabindex="-1">输出 <small>${e(title?.name)}</small></h3>
     <button type="button" class="text-link" data-act="role-jump" data-key="input">回到输入</button></div>${result(c)}
+    ${c.adjusted ? `<h3>程序整理后</h3><p class="team-note">${c.adjusted.line ? '岗位选用了整段原文。按原介绍恢复分行，保留原字样。' : '从事实清单中移除了仍待核对的提问。'}其余字段不变。</p>${readable(c.adjusted)}` : ''}
     <button type="button" class="text-link see-native" data-act="role-tab" data-key="raw">查看完整原始字段 ${icon('next', 15)}</button>
     </div>`
 }
@@ -444,7 +449,7 @@ function rawContent(s) {
     ${s.call.kind === 'codex' ? nativeHint : ''}
     ${request ? nativeBlock(request, '输入 · ' + (s.call.kind === 'codex' ? 'thread/start + turn/start' : '站内检索')) : '<p class="team-note">此历史岗位没有原始输入记录。</p>'}
     ${nativeBlock(response, '输出 · ' + (s.call.role === 'paint' ? 'PNG 原图信息' : '完整交付'))}
-    ${nativeBlock(log, '归档信息 · 附件、图序与执行参数')}
+    ${nativeBlock(log, '归档信息 · 附件、图序与执行参数' + (s.call.adjusted ? '、程序整理后的字段' : ''))}
     </div>`
 }
 

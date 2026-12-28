@@ -16,9 +16,15 @@ import {
 } from './ui.js'
 import { asFile, textOf, nativeBlock, refs, nativeHint } from './exchange.js'
 
-function lookup(m, base = false) {
-  const art = !base && m.art?.digest ? m.art : null
+function lookup(m, version = '') {
   const task = m.job?.token || ''
+  const item = !version
+    ? m.art
+    : version === 'base'
+      ? null
+      : m.record.art.find((a) => a.token === version && a.number === m.selected && a.source === task)
+  if (version && version !== 'base' && !item?.digest) throw new Error('这一版没有归档完整的请求。')
+  const art = item?.digest ? item : null
   const query = art
     ? { id: m.record.id, art: art.token }
     : { id: m.record.id, source: task, number: m.selected, revision: m.record.revision }
@@ -79,7 +85,7 @@ export function previewInput(m) {
       const excerpt =
         p.sections.find((r) => r.key === 'layout') || p.sections.find((r) => r.key === 'manuscript')
       target.innerHTML = `<div class="input-title">
-       <h3>生图输入</h3><small>${e(facts(p, art))}</small></div>
+       <h3>生图输入</h3><small>${e(m.art && !art ? '旧稿重整 · 未保存当时的完整输入' : facts(p, art))}</small></div>
        <div class="input-peek">${refs(p, art?.token, true)}
        <p>${e(cut(excerpt?.text || textOf(p), 106))}</p></div>
        <div class="input-links">
@@ -130,25 +136,46 @@ function formatted(p) {
 }
 function raw(p) {
   return `<details class="expander"><summary>请求字段与附件校验 ${icon('down', 16)}</summary>${nativeHint}
-        ${nativeBlock({ digest: p.digest, request: p.request, images: p.images }, 'Codex 生图输入')}</details>`
+        ${nativeBlock({ version: p.version, digest: p.digest, ratio: p.ratio, request: p.request, images: p.images, policy: p.policy }, 'Codex 生图输入')}</details>`
 }
 
 export async function inputAction(m, btn) {
   const { act, key } = btn.dataset
   const selected = m.selected
-  const preview = await lookup(m, key === 'base')
+  const preview = await lookup(m, key)
   if (!btn.isConnected || m.selected !== selected) return
   const { packet: p, query, art } = preview
   if (act === 'journey-copy') return copy(textOf(p), btn)
   if (act === 'journey-zip') return transfer(p, query)
-  const label = [selected ? '方向 ' + selected : '手稿', facts(p, art)].join(' · ')
-  const older = art?.parent && m.job
+  const list = m.record.art.filter((a) => a.number === selected && a.source === (m.job?.token || '') && a.ready)
+  const edition =
+    art?.ready && list.length > 1
+      ? '第 ' + (list.length - list.findIndex((a) => a.token === art.token)) + ' 版'
+      : ''
+  const label = [selected ? '方向 ' + selected : '手稿', edition, facts(p, art)].filter(Boolean).join(' · ')
+  const previous = art?.parent && list.find((a) => a.token === art.parent && a.digest)
+  const returnToCurrent = key && m.art?.digest && m.art.token !== art?.token
+  const compose = m.job?.network.calls.some((c) => c.stage === '统稿' && c.path === selected)
+  const links = [
+    previous
+      ? `<button type="button" class="text-link" data-act="journey-input" data-key="${e(previous.token)}">${icon('back', 14)}修改前的输入</button>`
+      : '',
+    returnToCurrent
+      ? `<button type="button" class="text-link" data-act="journey-input">回到当前版 ${icon('next', 14)}</button>`
+      : '',
+    compose
+      ? '<button type="button" class="text-link" data-act="journey-log" data-key="compose">统稿记录</button>'
+      : '',
+    art?.ready
+      ? `<button type="button" class="text-link" data-act="journey-log" data-key="paint" data-art="${e(art.token)}">该版生图记录</button>`
+      : '',
+  ].join('')
   show(
     `<div class="dialog-bar inspector-bar"><h2 id="panel-name">生图输入</h2>${panelClose}</div>
     <div class="packet-content">
      <div class="packet-intro"><b>${e(label)}</b>
      <p>${help}</p>
-     ${older ? '<button type="button" class="text-link" data-act="journey-input" data-key="base">看调整前的方案输入</button>' : ''}</div>
+     ${links ? `<div class="packet-links">${links}</div>` : ''}</div>
      ${p.images.length ? `<h3>图片附件 <small>按实际图序排列</small></h3>${refs(p, art?.token)}` : ''}
      <h3>完整提示词 <small>${textOf(p).length.toLocaleString('zh-CN')} 字符</small></h3>
      ${formatted(p)}${raw(p)}

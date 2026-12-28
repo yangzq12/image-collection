@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import sqlite3
+import sys
 import tempfile
 from contextlib import closing
 from datetime import UTC, datetime
@@ -15,6 +16,9 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "think"))
+from showcase_files import BOOK_FILES, EXAMPLE_FILES  # noqa: E402
+
 DB = "data/think/platform.sqlite3"
 LEDGER = "data/think/calls.jsonl"
 TEXT = {"data/observe/restore-prompts.json", "data/pictures.json", "data/marks.json"}
@@ -23,21 +27,7 @@ MEDIA = re.compile(
     r"|library/[a-z][a-z-]*/[0-9a-f]{2}/[0-9a-f]{8,64})\.jpg"
 )
 LOCAL = re.compile(r"data/(?:think/cache/[0-9a-f]{64}\.json|collection/[0-9a-f]{64}(?:\.small)?\.webp)")
-EXAMPLE = {
-    "data/think/showcase/" + k
-    for k in (
-        "case.json",
-        "product.webp",
-        "product-full.webp",
-        "poster.webp",
-        "poster.png",
-        "revision.webp",
-        "revision.png",
-        "book.json",
-        "book.webp",
-        "book.png",
-    )
-}
+EXAMPLE = {"data/think/showcase/" + k for k in EXAMPLE_FILES | BOOK_FILES}
 MANIFEST = "manifest.json"
 
 

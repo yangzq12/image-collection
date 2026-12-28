@@ -16,6 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from catalog import ASSETS
 from illustrations import TABLE as PAINT
 from materials import SCHEMA as MATERIALS
+from recording import SCHEMA as RECORDS
+from recording import Dispatch, records
 from runtime import TABLE
 from snapshot import DB, EXAMPLE, LEDGER, MANIFEST, create, verify
 from storage import Store
@@ -75,7 +77,7 @@ class Snapshot(unittest.TestCase):
 
     def test_private_material_and_finished_drawing_in_database(self):
         with closing(Store(self.root / DB)) as db:
-            db.conn.executescript(MATERIALS + PAINT)
+            db.conn.executescript(MATERIALS + PAINT + RECORDS)
             db.rows(
                 "INSERT INTO materials VALUES(?,?,?,?,?,?,?,?)",
                 ("photo", "space", "digest", 1, 1, 0, b"private photo", b"thumb"),
@@ -89,7 +91,25 @@ class Snapshot(unittest.TestCase):
                 "UPDATE illustrations SET state='done',phase='done',content=?,thumb=?",
                 (b"private artwork", b"thumb"),
             )
+            db.rows("INSERT INTO art_guides VALUES('image',1,?)", (b"private reference",))
+            db.rows("INSERT INTO rendered_views VALUES('image',?)", (b"private review",))
+            with Dispatch(
+                db,
+                "art",
+                "image",
+                {"id": "proof", "stage": "校对"},
+                "proof",
+                "成图校对",
+                {"request": {"test": "原文"}},
+            ) as d:
+                d.finish({"check": "已收到"})
             verify(create(self.root), restore=self.out)
+        with closing(Store(self.out / DB)) as restored:
+            logged = records(restored, "art", "image")
+            self.assertEqual(logged[0]["request"]["test"], "原文")
+            self.assertEqual(logged[0]["response"]["check"], "已收到")
+            self.assertEqual(restored.first("SELECT content FROM rendered_views")[0], b"private review")
+            self.assertEqual(restored.first("SELECT content FROM art_guides")[0], b"private reference")
         with closing(sqlite3.connect(self.out / DB)) as saved:
             self.assertEqual(
                 saved.execute("SELECT content FROM materials").fetchone()[0], b"private photo"

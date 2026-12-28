@@ -580,6 +580,7 @@ export async function action(btn, navigate) {
       { 'journey-team': 'all', 'journey-logs': 'logs', 'journey-log': 'run', 'journey-design': 'design' }[act],
       key,
       Number(btn.dataset.route) || m.selected,
+      btn.dataset.art || m.art?.token,
     )
   }
   if (act === 'journey-original') return inspectPhoto(key)

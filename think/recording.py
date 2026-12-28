@@ -105,7 +105,9 @@ class Dispatch:
 
     def __init__(self, db, scope, owner, task, role, title, request, *, cycle=1):
         self.db = db
-        self.request = request
+        # 固定在记录写入时，避免稍后在原对象上修改 schema 或图序时误以为与归档一致。
+        raw = pack(request)
+        self.request = json.loads(raw)
         self.tools = []
         self.closed = False
         key = (scope, owner, task["stage"], cycle, task["id"])
@@ -127,17 +129,20 @@ class Dispatch:
                     title,
                     int(bool(task.get("repair_of"))),
                     now(),
-                    pack(request),
+                    raw,
                 ),
             )[0]
 
     def update(self, event, value):
-        if event == "prepared":
+        if event == "thread":
+            if self.request["request"]["thread/start"] != value:
+                raise codex_client.ProviderError(codex_client.MISMATCH)
+        elif event == "prepared":
             thread, turn, photos = value
             if self.request["request"] != {"thread/start": thread, "turn/start": turn} or [
                 digest(p) for p in photos
             ] != [r["sha256"] for r in self.request["images"]]:
-                raise codex_client.ProviderError("本次制图或岗位输入与预览不一致，请刷新重试。")
+                raise codex_client.ProviderError(codex_client.MISMATCH)
         elif event == "started":
             model = (
                 value
@@ -145,7 +150,7 @@ class Dispatch:
                 else "Codex"
             )
             self.db.rows("UPDATE dispatches SET model=? WHERE seq=?", (model, self.seq))
-        elif event == "tool" and value not in self.tools:
+        elif event == "tool" and value == "image_generation" and value not in self.tools:
             self.tools.append(value)
             self.db.rows("UPDATE dispatches SET tools=? WHERE seq=?", (pack(self.tools), self.seq))
 
@@ -154,7 +159,12 @@ class Dispatch:
         self.observer.__enter__()
         return self
 
-    def finish(self, reply, state="done"):
+    def finish(self, reply, state="done", *, adjusted=None):
+        if adjusted:
+            self.db.rows(
+                "UPDATE dispatches SET packet=json_set(packet,'$.adjusted',json(?)) WHERE seq=?",
+                (pack(adjusted), self.seq),
+            )
         self.db.rows(
             "UPDATE dispatches SET state=?,finished=?,reply=? WHERE seq=?",
             (state, now(), pack(reply) if reply is not None else None, self.seq),
@@ -164,7 +174,13 @@ class Dispatch:
     def __exit__(self, *exc):
         self.observer.__exit__(*exc)
         if not self.closed:
-            self.finish(None, "interrupted")
+            with self.db.transaction():
+                if message := codex_client.issue(exc[1]):
+                    self.db.rows(
+                        "UPDATE dispatches SET packet=json_set(packet,'$.issue',?) WHERE seq=?",
+                        (message, self.seq),
+                    )
+                self.finish(None, "interrupted")
 
 
 def records(db, scope, owner, *, active=False):

@@ -9,7 +9,7 @@ import materials
 import recording
 from flow import Flow, panel, task_signature
 from storage import pack
-from team import TITLES, collect
+from team import TITLES, adjusted_fields, collect
 
 TABLE = """
 CREATE TABLE IF NOT EXISTS role_calls (
@@ -196,7 +196,8 @@ class Assignments:
                 reply = perform(task, row["title"], check, photos)
                 good = not Flow._check_schema([task], {task["id"]: reply})
                 with self.db.transaction():
-                    dispatch.finish(reply, "done" if good else "invalid")
+                    adjusted = adjusted_fields(s, task["id"], reply) if good else {}
+                    dispatch.finish(reply, "done" if good else "invalid", adjusted=adjusted)
                     self.db.rows(
                         "UPDATE role_calls SET state=?,finished=?,answer=?" + where,
                         ("done" if good else "failed", millis(), pack(reply) if good else None, *key),

@@ -25,6 +25,7 @@ from lookup_rank import resources
 from picture_search import split_query
 from revision import RATIOS
 from runtime import Runtime
+from showcase_files import BOOK_FILES, EXAMPLE_FILES
 from starlette.applications import Starlette
 from starlette.background import BackgroundTask
 from starlette.datastructures import Headers, MutableHeaders, UploadFile
@@ -48,35 +49,6 @@ CSP = (
     "img-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'"
 )
 UPLOAD_LIMIT = MAX_FILE + 48 * 1024
-# 只公开人工安装的虚构产品演示。不能用这个入口读取会话、项目或任意本机文件。
-EXAMPLE_FILES = {
-    "case.json",
-    "case-log.json",
-    "case-records.zip",
-    "case-inputs.json",
-    "case-1.zip",
-    "case-2.zip",
-    "case-revision.zip",
-    "poster-sent.webp",
-    "revision-sent.webp",
-    "product.webp",
-    "product-full.webp",
-    "poster.webp",
-    "poster.png",
-    "revision.webp",
-    "revision.png",
-}
-BOOK_FILES = {
-    "book.json",
-    "book.webp",
-    "book.png",
-    "book-log.json",
-    "book-records.zip",
-    "book-inputs.json",
-    "book-1.zip",
-    "book-2.zip",
-    "book-sent.webp",
-}
 
 
 def workspace(request):
