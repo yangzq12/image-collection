@@ -40,6 +40,29 @@ async function main() {
     await closed()
     assert.equal(submitted.filter(([s]) => s === '/api/save').length, 0)
     assert.equal(paid().length, 0)
+    // 即使点击了确认，若在保存阶段关掉对话框，也只保存手稿。
+    let resume
+    const wait = new Promise((resolve) => {
+      resume = resolve
+    })
+    await p.route(
+      '**/api/save',
+      async (route) => {
+        await wait
+        await route.continue()
+      },
+      { times: 1 },
+    )
+    await act('generate')
+    const saving = p.waitForRequest('**/api/save')
+    await confirm()
+    await saving
+    await p.keyboard.press('Escape')
+    await closed()
+    resume()
+    await p.locator('[data-act=save]').first().waitFor({ state: 'hidden' })
+    assert.equal(submitted.filter(([s]) => s === '/api/save').length, 1)
+    assert.equal(paid().length, 0)
     await act('generate')
     await p.selectOption('#paid-form [name=n]', '3')
     await confirm()

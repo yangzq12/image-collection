@@ -88,7 +88,7 @@ panel.addEventListener('close', () => {
   }
 })
 const volatile = new Map()
-export function persist(k, v) {
+export function persist(k, v, warning = '此页无法暂存，刷新前请保存或导出方案') {
   const json = JSON.stringify(v)
   try {
     if (v == null) localStorage.removeItem('ic.' + k)
@@ -97,7 +97,7 @@ export function persist(k, v) {
     return true
   } catch {
     volatile.set(k, json)
-    toast('此页无法暂存，刷新前请保存或导出方案')
+    toast(warning)
     return false
   }
 }
@@ -118,26 +118,32 @@ export function storageKeys(prefix) {
   return [...keys].filter((key) => key.startsWith(prefix))
 }
 export function saved(kind) {
-  return read('saved.' + kind, [])
+  const items = read('saved.' + kind, [])
+  return Array.isArray(items) ? [...new Set(items.filter((id) => typeof id === 'string' && id))] : []
 }
 export function heart(k, kind = 'image') {
   const on = saved(kind).includes(k)
   const label = on ? '取消收藏' : '收藏'
   return `<button type="button" class="heart icon" title="${label}" aria-label="${label}" aria-pressed="${on}" data-act="favorite" data-kind="${kind}" data-key="${escape(k)}">${icon('heart', 18)}</button>`
 }
+export function syncHearts(kind) {
+  const keys = new Set(saved(kind))
+  for (const el of $$('[data-act=favorite]')) {
+    if (el.dataset.kind !== kind) continue
+    const on = keys.has(el.dataset.key)
+    if (el.getAttribute('aria-pressed') === String(on)) continue
+    el.setAttribute('aria-pressed', String(on))
+    el.title = on ? '取消收藏' : '收藏'
+    el.setAttribute('aria-label', el.title)
+  }
+}
 export function toggleFavorite(btn) {
   const { key, kind } = btn.dataset,
     all = saved(kind),
     add = !all.includes(key)
-  persist('saved.' + kind, add ? [key, ...all] : all.filter((v) => v !== key))
-  for (const el of $$('[data-act=favorite]')) {
-    if (el.dataset.key === key && el.dataset.kind === kind) {
-      el.setAttribute('aria-pressed', String(add))
-      el.title = add ? '取消收藏' : '收藏'
-      el.setAttribute('aria-label', el.title)
-    }
-  }
-  toast(add ? '已收藏' : '已取消收藏')
+  const next = add ? [key, ...all] : all.filter((v) => v !== key)
+  const stored = persist('saved.' + kind, next, '浏览器空间不足或已禁用存储，收藏变更仅在此页有效')
+  if (stored) toast(add ? '已收藏' : '已取消收藏')
 }
 export async function api(path, payload, signal) {
   const form = payload instanceof FormData

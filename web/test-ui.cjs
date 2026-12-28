@@ -462,6 +462,7 @@ async function run() {
       assert.equal(await find('.local-draft').count(), 0)
       await sharedPlan(browser)
       await require('./test-browse.cjs')(browser, host)
+      await require('./test-favorites.cjs')(browser, host)
       await require('./test-viewer.cjs')(browser, host)
       await require('./test-knowledge.cjs')(browser, host, tag)
       await require('./test-notes.cjs')(browser, host, tag)

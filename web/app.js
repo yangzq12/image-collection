@@ -34,6 +34,7 @@ import {
   saved,
   heart,
   toggleFavorite,
+  syncHearts,
   number,
   read,
   persist,
@@ -45,8 +46,13 @@ import {
 // 只有打开方案或调用创作动作时才载入编辑、写作和交付模块。
 let studio
 async function loadStudio() {
-  if (!studio) studio = await import('./studio.js')
-  return studio
+  if (studio) return studio
+  try {
+    studio = await import('./studio.js')
+    return studio
+  } catch {
+    throw new Error('创作工具加载失败，请检查网络并刷新页面')
+  }
 }
 async function useStudio(button, action) {
   const page = routing
@@ -68,6 +74,8 @@ let searchTimer,
   layout = read('layout', 'natural'),
   editing = null
 let selection = null
+let savedDirty = false,
+  listedFavorites
 let photoPointer = -1,
   totalPictures = 0
 const siblings = () => stack.at(-1)?.group || state.images.map((p) => p.id)
@@ -206,12 +214,37 @@ async function renderBrowser(restoreCount = 0, firstPage) {
       updateQuery('', 0)
     }
   })
-  await loadPage(false, firstPage)
-  while (input.isConnected && !isMethods() && more && !loading && state.images.length < restoreCount) {
+  await restoreListing(restoreCount, firstPage)
+}
+async function restoreListing(count, firstPage) {
+  let loaded = await loadPage(false, firstPage)
+  while (loaded && more && state.images.length < count) {
     const size = state.images.length
-    await loadPage(true)
+    loaded = await loadPage(true)
     if (size >= state.images.length) break
   }
+  return loaded
+}
+// 在详情里取消收藏时，先保持翻页顺序。关闭详情后再更新收藏页。
+async function refreshSaved() {
+  if (!savedDirty || panel.open || state.view !== 'saved') return
+  savedDirty = false
+  const top = window.scrollY
+  if (await restoreListing(state.images.length)) window.scrollTo({ top, behavior: 'instant' })
+}
+function favoritesChanged(kind) {
+  syncHearts(kind)
+  if (state.view !== 'saved') return
+  if (selection) {
+    const items = kind === 'image' ? 'images' : 'methods'
+    const keep = new Set(saved(kind))
+    selection[items] = selection[items].filter((id) => keep.has(id))
+    if (!keep.size && !saved(kind === 'image' ? 'method' : 'image').length) selection = null
+  }
+  syncSelection()
+  if (kind !== (isMethods() ? 'method' : 'image')) return
+  savedDirty = true
+  refreshSaved().catch(report)
 }
 function saveBrowse() {
   remember({ current, layer, savedMethods, count: state.images.length })
@@ -328,6 +361,15 @@ const resize = new ResizeObserver(([entry]) => {
   resizeFrame = requestAnimationFrame(() => arrange())
 })
 resize.observe(main)
+function requestListing(methods, offset, related, signal) {
+  const filter = listedFavorites ? { favorite: listedFavorites } : {}
+  if (methods) {
+    const category = layer === 'mine' ? { mine: true } : { layer }
+    return api('methods', { query: current.query, ...category, ...filter }, signal)
+  }
+  const query = current.way === 'mine' ? { ...current, way: '', mine: true } : current
+  return api('search', { ...query, offset, limit: 36, related, ...filter }, signal)
+}
 async function loadPage(append = false, firstPage) {
   if (!isGallery() || (append && (!more || loading))) return
   clearTimeout(searchTimer)
@@ -345,30 +387,11 @@ async function loadPage(append = false, firstPage) {
   try {
     const offset = append ? state.images.length : 0
     const related = !!(current.query && !methods && !bookmarks && !append)
-    const page =
-      firstPage ||
-      (await (methods
-        ? api(
-            'methods',
-            {
-              query: current.query,
-              ...(layer === 'mine' ? { mine: true } : { layer }),
-              ...(bookmarks ? { favorite: saved('method') } : {}),
-            },
-            signal,
-          )
-        : api(
-            'search',
-            {
-              ...current,
-              ...(current.way === 'mine' ? { way: '', mine: true } : {}),
-              offset,
-              limit: 36,
-              related,
-              ...(bookmarks ? { favorite: saved('image') } : {}),
-            },
-            signal,
-          )))
+    if (!append) {
+      savedDirty = false
+      listedFavorites = bookmarks ? saved(methods ? 'method' : 'image') : null
+    }
+    const page = firstPage || (await requestListing(methods, offset, related, signal))
     if (signal.aborted) return
     more = !!page.more
     const total = methods ? page.methods.length : page.total
@@ -411,6 +434,7 @@ async function loadPage(append = false, firstPage) {
       : total > 12
         ? '已经到底了'
         : ''
+    return true
   } catch (err) {
     if (signal.aborted) return
     if (append) {
@@ -728,7 +752,7 @@ async function runAction(btn) {
   }
   if (act === 'favorite') {
     toggleFavorite(btn)
-    if (state.view === 'saved') loadPage()
+    favoritesChanged(btn.dataset.kind)
     return
   }
   if (act === 'photo' || act === 'method')
@@ -856,6 +880,7 @@ panel.addEventListener('close', () => {
     stack = []
     clearUpload()
     leaveDetails()
+    refreshSaved().catch(report)
   }
 })
 document.addEventListener('keydown', (ev) => {
@@ -913,6 +938,8 @@ async function route(firstPage) {
     resetQuery()
     studio?.leaveWorkspace()
     state.view = view
+    savedDirty = false
+    listedFavorites = null
     state.images = []
     selection = null
     syncSelection()
@@ -969,6 +996,8 @@ window.addEventListener('hashchange', () => {
   if (state.info) route().catch(report)
 })
 window.addEventListener('storage', (event) => {
-  if (event.key?.startsWith('ic.saved.') && isGallery()) loadPage()
+  for (const kind of ['image', 'method']) {
+    if (event.key === 'ic.saved.' + kind || event.key === null) favoritesChanged(kind)
+  }
 })
 init()
