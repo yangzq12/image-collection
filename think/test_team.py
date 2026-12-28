@@ -966,6 +966,22 @@ class CreativeSpace(unittest.TestCase):
             self.assertEqual(json.loads(z.read("records.json")), expected)
             index = z.read("index.html").decode()
             self.assertNotIn("<script", index)
+            self.assertEqual(index.count("<main>"), 1)
+            self.assertEqual(index.count("</main>"), 1)
+            self.assertIn('<nav aria-labelledby="calls">', index)
+            positions = {
+                s["role"]: n for n, s in enumerate((expected["story"] or {}).get("steps", ()), 1)
+            }
+            for number, call in enumerate(expected["calls"], 1):
+                record = index.split(f'<article id="r{number}">', 1)[1].split("</article>", 1)[0]
+                if pos := positions.get(call["role"]):
+                    self.assertIn(f'href="#s{pos}"', record)
+                else:
+                    self.assertNotIn('href="#s', record)
+                if call["kind"] == "codex":
+                    self.assertIn("执行时的提示词", record)
+                    self.assertIn("外部 Skills", record)
+                    self.assertIn("实际调用工具", record)
             self.assertNotIn("/home/", index)
             self.assertEqual(
                 index.count("<article "), len(expected["calls"]) + int(bool(expected["story"]))

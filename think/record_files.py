@@ -47,7 +47,7 @@ nav.timeline{grid-template-columns:repeat(2,minmax(0,1fr))}.timeline small{margi
 .replay:not(:has(:target))>.moment:last-child{display:block}
 }}
 </style>
-<body id="top"><small>图片知识库　/　离线存档</small><h1>创作记录</h1>
+<body id="top"><main><small>图片知识库　/　离线存档</small><h1>创作记录</h1>
 <p>按派工顺序列出。本页包含此次提交的资料与图片，请谨慎转发。图片可点开查看原文件。</p>
 <p><a href="records.json">完整记录</a>　<a href="files.json">附件对应表</a>　
 按两份文件内相同的 calls 数组下标核对。临时会话号和机器目录已省略，文件名按发送顺序列出。</p>
@@ -72,7 +72,33 @@ def figure(path, info, *, output=False):
     )
 
 
-def article(num, call, files):
+def instructions(call):
+    """展示当时保存的岗位配置与使用情况。旧记录缺失的字段保持缺失。"""
+    policy = call.get("policy") or {}
+    if not policy:
+        return ""
+
+    def items(values):
+        return escape("、".join(values)) if values else "无"
+
+    tools = items(policy.get("tools"))
+    if call["kind"] == "program":
+        return f"<p>站内检索程序　{tools}</p>"
+    rows = [f"可用工具　{tools}", f"外部 Skills　{items(policy.get('skills'))}"]
+    if "tools" in call:
+        rows.append(f"实际调用工具　{items(call['tools'])}")
+    result = "<p><small>" + "　·　".join(rows) + "</small></p>"
+    thread = (call.get("request") or {}).get("thread/start") or {}
+    parts = []
+    for key, title in (("baseInstructions", "通用约束"), ("developerInstructions", "岗位指令")):
+        if thread.get(key):
+            parts.append("<h4>" + title + "</h4>" + code(thread[key]))
+    if parts:
+        result += "<details><summary>执行时的提示词</summary>" + "".join(parts) + "</details>"
+    return result
+
+
+def article(num, call, files, *, step=None):
     name = f"{num:02d}　{call['title']}"
     model = call.get("model") or ("站内程序" if call["kind"] == "program" else "未记录模型")
     status = {
@@ -84,7 +110,10 @@ def article(num, call, files):
     }.get(call["state"], "未完成")
     stamp = f"{model}　·　第 {call['pass']} 轮　第 {call['attempt']} 次　·　{status}"
     content = [
-        f'<article id="r{num}"><small>{escape(stamp)}</small><h2>{escape(name)}</h2><h3>输入</h3>'
+        f'<article id="r{num}"><small>{escape(stamp)}</small><h2>{escape(name)}</h2>',
+        f'<a href="#s{step}">查看第 {step} 步的画面稿 →</a>' if step else "",
+        "<h3>输入</h3>",
+        instructions(call),
     ]
     if call["kind"] == "codex":
         for item, link in zip(call["images"], files["images"], strict=True):
@@ -196,6 +225,8 @@ def archive(records, read):
     out = SpooledTemporaryFile(max_size=8 * 1024**2)
     written = set()
     links, contents, mapping = [], [], []
+    story = records.get("story")
+    steps = {s["role"]: i for i, s in enumerate((story or {}).get("steps", ()), 1)}
 
     try:
         with zipfile.ZipFile(out, "w") as z:
@@ -224,17 +255,17 @@ def archive(records, read):
                 if call["role"] == "paint" and (call["response"] or {}).get("kind") == "image":
                     files["output"] = attach(call, call["response"], 0)
                 mapping.append(files)
-                link, content = article(number, call, files)
+                link, content = article(number, call, files, step=steps.get(call["role"]))
                 links.append(link)
                 contents.append(content)
             page = (
                 HEAD
-                + progression(records.get("story"), records["calls"])
-                + '<h2 id="calls">按执行顺序查看</h2><nav>'
+                + progression(story, records["calls"])
+                + '<h2 id="calls">按执行顺序查看</h2><nav aria-labelledby="calls">'
                 + "".join(links)
                 + "</nav>"
                 + "".join(contents)
-                + "</body></html>"
+                + "</main></body></html>"
             )
             for name, text in (
                 ("records.json", pretty(records)),
