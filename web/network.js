@@ -1,5 +1,5 @@
 // 只画本次派工的连接。展示岗位对用户的交付与依据，输入提示和模型内部事件不上屏。
-import { $, $$, icon, state, escape as e, media, cut } from './ui.js'
+import { $, $$, icon, state, escape as e, media, cut, api } from './ui.js'
 import { productUrl } from './materials.js'
 
 const layers = ['理解需求', '创意', '盲读核对', '元素', '表现', '交付']
@@ -24,9 +24,10 @@ const list = (title, entries) =>
     ? `<div class="detail-point"><b>${e(title)}</b>
   <ul>${entries.map((x) => `<li>${e(x)}</li>`).join('')}</ul></div>`
     : ''
-function cases(rows, shared = '') {
+function cases(rows, shared = '', used = []) {
   if (!rows?.length) return ''
-  return `<div class="evidence-photos">${rows
+  const priority = row=> row.selected?2:used.some(item=>row.methods?.includes(item.key))?1:0
+  return `<div class="evidence-photos">${[...rows].sort((a,b)=>priority(b)-priority(a))
     .map((row) => {
       const words = row.matched
         ?.filter((t) => t.length < 20)
@@ -40,17 +41,85 @@ function cases(rows, shared = '') {
             ? (row.link === '画面' ? '画面线索 ' : '匹配 ') + words
             : '图库匹配'
       const note = row.excerpt || row.clue
+      const same = used.filter((item) => row.methods?.includes(item.key))
+      const match = same.map(({ key }) => state.named.get(key)?.name).filter(Boolean)
       return `<button type="button" data-act="photo" data-key="${e(row.id)}">${media(row, { decorative: true })}
-      <span><em>${e(label)}</em><b>${e(row.title)}</b>${note ? `<small>${e(cut(note, 75))}</small>` : ''}</span></button>`
+      <span><em>${e(label)}</em><b>${e(row.title)}</b>${match.length ? `<strong>本稿也用到「${e(match[0])}」</strong>` : ''}${note ? `<small>${e(cut(note, 75))}</small>` : ''}</span></button>`
     })
     .join('')}</div>`
 }
-function linkedCases(net, methodId) {
-  if (!methodId) return ''
-  return cases(
-    net.sources.filter((row) => row.methods?.includes(methodId)),
-    '同一方法的案例',
+function applied(path) {
+  if (!path) return []
+  const picked = [
+    { id: path.post, key: path.idea?.item },
+    ...['元素', '表现'].flatMap((layer) =>
+      (path[layer] || []).map((slot) => ({ id: slot.post, key: slot.slot?.item })),
+    ),
+  ]
+  return picked.filter((item) => item.key && state.named.has(item.key))
+}
+
+function materialMethods(net, used, number, hasResult) {
+  const more = net.suggested.filter((id) => !used.some((item) => item.key === id))
+  const title = hasResult ? '方向 ' + number + ' 实际用到的方法' : '本方向目前用到的方法'
+  const decisions = used.map(({ key, id }) => method(key, position(id))).join('')
+  const group = decisions
+    ? `<div class="detail-point"><b>${e(title)}</b><div class="role-methods">${decisions}</div></div>`
+    : hasResult
+      ? word('本方向的依据', '岗位直接根据题目和素材做了决定，没有引用具体方法。')
+      : ''
+  if (!more.length) return group
+  const choices = `<div class="role-methods">${more.map((id) => method(id)).join('')}</div>`
+  return (
+    group +
+    (hasResult
+      ? `<details class="considered other-matches"><summary>检索还推荐了 ${more.length} 种方法 ${icon('down', 14)}</summary>${choices}</details>`
+      : `<div class="detail-point"><b>优先考虑的方法</b>${choices}</div>`)
   )
+}
+
+function linkedCases(net, methodId) {
+  const item = methodId && state.named.get(methodId)
+  if (!item) return ''
+  const related = net.sources.filter((row) => row.methods?.includes(methodId))
+  const reason = word('为什么有效', item.why)
+  if (related.length) return reason + cases(related, '检索到的同方法案例')
+  return (
+    reason +
+    `<details class="method-proof" data-method="${e(methodId)}">
+    <summary>看「${e(item.name)}」的图库例证 ${icon('down', 14)}</summary>
+    <div class="method-evidence" aria-live="polite"></div>
+  </details>`
+  )
+}
+
+function methodEvidence(model) {
+  const box = $('.method-proof')
+  if (!box) return
+  const output = $('.method-evidence', box)
+  const id = box.dataset.method
+  const cache = (model.examples ??= new Map())
+  const load = async () => {
+    if (!box.open || output.dataset.request) return
+    output.dataset.request = '1'
+    output.textContent = '正在查找方法例证…'
+    try {
+      if (!cache.has(id)) cache.set(id, api('method/' + encodeURIComponent(id)))
+      const data = await cache.get(id)
+      if (!box.isConnected) return
+      const examples = new Map(data.examples.map((x) => [x.pic, x.see]))
+      const cards = data.cases.slice(0, 3).map((x) => ({ ...x, clue: examples.get(x.id) }))
+      output.innerHTML = cards.length
+        ? `<p>供对照这条方法的用法，与本次按需求检索的案例分开列出。</p>${cases(cards, '方法例证')}`
+        : '这条方法暂时没有可打开的例证。'
+    } catch {
+      cache.delete(id)
+      delete output.dataset.request
+      if (box.isConnected) output.textContent = '暂时无法读取例证，重新展开可重试。'
+    }
+  }
+  box.ontoggle = load
+  if (box.open) void load()
 }
 
 const method = (id, label) => {
@@ -108,14 +177,12 @@ function build(model) {
     status: net.sources?.length || job.read || read ? 'done' : net.intake ? 'running' : 'pending',
   })
   add(0, 'read', '需求分析', all, { status: job.read ? 'done' : read?.state, call: read })
-  const underReview = job.read?.plain
-  const team = underReview
-    ? [{ id: 'X', name: '信息设计' }]
-    : state.info.posts.filter((p) => p.layer === '创意')
+  const plain = !!job.read?.plain
+  const team = state.info.posts.filter((p) => p.layer === '创意')
   for (const p of team) {
     const routes = assigned.filter((a) => a.post === p.id).map(routeId)
     const no = routes.includes(selected) ? selected : routes[0]
-    const work = call(underReview ? '信息' : '创意', no)
+    const work = call('创意', no)
     const data = paths.get(no)
     const status = !no
       ? job.read
@@ -156,12 +223,15 @@ function build(model) {
     [4, '表现'],
   ]) {
     for (const p of state.info.posts.filter((p) => p.layer === layer)) {
-      const routes = net.paths
-        .filter((b) => b[layer]?.some((t) => t.post === p.id) || b.idea?.needs.some((t) => t.post === p.id))
-        .map(routeId)
+      const direct = plain && p.id === 'E5'
+      const routes = direct
+        ? all
+        : net.paths
+            .filter((b) => b[layer]?.some((t) => t.post === p.id) || b.idea?.needs.some((t) => t.post === p.id))
+            .map(routeId)
       const no = routes.includes(selected) ? selected : routes[0]
       const data = paths.get(no)
-      const work = no && call(underReview && p.id === 'E5' ? '信息' : layer, no, p.id)
+      const work = no && call(direct ? '信息' : layer, no, p.id)
       const slot = data?.[layer].find((t) => t.post === p.id)?.slot
       const status = !no
         ? net.paths.some((r) => r.idea) || finished
@@ -203,7 +273,7 @@ function build(model) {
   }
   for (const a of assigned) {
     const no = a.no,
-      id = a.post,
+      id = plain ? 'E5' : a.post,
       gate = 'blind-' + no,
       p = paths.get(no)
     link('read', id, no)
@@ -211,7 +281,7 @@ function build(model) {
     link(id, gate, no)
     if (!p) continue
     let before = [gate]
-    for (const col of [3, 4]) {
+    for (const col of plain ? [4] : [3, 4]) {
       const layer = columns[col].filter((t) => t.routes.includes(no))
       if (!layer.length) continue
       for (const cur of layer) for (const prev of before) link(prev, cur.id, no)
@@ -225,7 +295,9 @@ function build(model) {
       node.status = 'interrupted'
     if (finished && node.col < 5 && node.status === 'pending') node.status = 'idle'
   }
-  return { columns, edges, byId, assigned, paths }
+  // 说明题直接由 E5 交付画面，然后盲读。X 是分流标识，不再额外算作一个岗位。
+  const order = plain ? [0, 3, 2, 4, 5] : [0, 1, 2, 3, 4, 5]
+  return { columns, edges, byId, assigned, paths, order, plain }
 }
 
 function detail(model, data, node) {
@@ -254,19 +326,21 @@ function detail(model, data, node) {
     )
   }
   if (node.id === 'sources') {
+    const used = applied(path)
     return (
       word('检索线索', q?.search?.join('、') || '整理资料后，会在图库里查找相关案例。') +
       (net.sources.length
-        ? word('如何使用', '案例中对应的方法会优先参与选岗。案例里的商品和宣传内容不会当成你的资料。')
+        ? word(
+            '如何使用',
+            '检索到的案例帮助筛选方法，各岗也会考虑自己的其他方法。案例里的商品和宣传内容不会当成你的资料。',
+          )
         : '') +
       (net.sources.length
-        ? cases(net.sources)
+        ? cases(net.sources, '', used)
         : read
           ? word('匹配结果', '没有直接匹配的案例，仍可从岗位方法中选用。')
           : '') +
-      (net.suggested.length
-        ? `<div class="detail-point"><b>优先考虑的方法</b><div class="role-methods">${net.suggested.map((id) => method(id)).join('')}</div></div>`
-        : '')
+      materialMethods(net, used, no, job.state === 'done' && !!path?.idea)
     )
   }
   if (node.id === 'read') {
@@ -341,7 +415,7 @@ function detail(model, data, node) {
       word('创意切入点', ideas?.truth) +
       word('主画面', ideas?.picture) +
       word('图上文字', ideas?.line) +
-      word('方法依据', ideas?.basis) +
+      word(item ? '为什么用这条方法' : '岗位判断', ideas?.basis) +
       methods(choice?.items, item) +
       list(
         '交给下一个岗位',
@@ -354,10 +428,11 @@ function detail(model, data, node) {
   const step = path?.[role.layer]?.find((a) => a.post === node.id)
   const target = ideas?.needs.find((t) => t.post === node.id)
   return (
+    (data.plain && node.id === 'E5' ? word('信息安排', ideas?.picture) + word('图上文字', ideas?.line) : '') +
     word('需要解决', target?.why || step?.why?.[0]) +
     word('制作决定', step?.slot?.design) +
     word('为什么', step?.slot?.why) +
-    word('方法依据', step?.slot?.basis) +
+    word(step?.slot?.item ? '为什么用这条方法' : '岗位判断', step?.slot?.basis) +
     methods(step?.items, step?.slot?.item) +
     linkedCases(net, step?.slot?.item)
   )
@@ -369,7 +444,7 @@ function defaultNode(model, data) {
     list.find((t) => t.status === 'running')
   if (current) return current
   const active = data.assigned.find((a) => a.no === model.selected)
-  if (model.job.state === 'done' && active) return data.byId.get(active.post)
+  if (model.job.state === 'done' && active) return data.byId.get(data.plain ? 'E5' : active.post)
   return list.filter((t) => t.status === 'done').at(-1) || list[0]
 }
 
@@ -381,7 +456,9 @@ function status(node) {
 
 // 只串起当前方向已完成的交付。并行岗位在同一层并列，切换方向后重新计算。
 function walkthrough(model, data, node) {
-  const path = data.columns.flat().filter((t) => t.routes.includes(model.selected) && t.status === 'done')
+  const path = data.order
+    .flatMap((i) => data.columns[i])
+    .filter((t) => t.routes.includes(model.selected) && t.status === 'done')
   const i = path.indexOf(node)
   if (i < 0 || path.length < 2 || model.job.state !== 'done') return ''
   const prev = path[i - 1],
@@ -403,7 +480,8 @@ function walkthrough(model, data, node) {
 
 export function network(model) {
   const data = build(model)
-  const selected = data.byId.get(model.focus) || defaultNode(model, data)
+  const selected =
+    data.byId.get(data.plain && model.focus === 'X' ? 'E5' : model.focus) || defaultNode(model, data)
   const route = branch(selected, model.selected)
   const detailed = model.all
   const used = new Set(
@@ -412,39 +490,43 @@ export function network(model) {
       .map((t) => t.id),
   ).size
   const count = state.info.posts.length
-  const layout = data.columns
-    .map((column, i) => {
-      let shown = column
-      if (!detailed && [1, 3, 4].includes(i)) {
-        shown = column.filter((t) => t.routes.length)
-      }
-      const cards = shown
-        .map((t) => {
-          const on = !t.routes.length || t.routes.includes(model.selected)
-          const disabled = ['idle', 'pending'].includes(t.status) && !t.routes.length && post(t.id)
-          return `<button type="button" data-node="${e(t.id)}" data-route="${t.routes.length ? branch(t, model.selected) : ''}" data-act="journey-node" data-key="${e(t.id)}"
+  const renderColumn = (i) => {
+    const column = data.columns[i]
+    let shown = column
+    if (!detailed && [1, 3, 4].includes(i)) {
+      shown = column.filter((t) => t.routes.length)
+    }
+    const cards = shown
+      .map((t) => {
+        const on = !t.routes.length || t.routes.includes(model.selected)
+        const disabled = ['idle', 'pending'].includes(t.status) && !t.routes.length && post(t.id)
+        return `<button type="button" data-node="${e(t.id)}" data-route="${t.routes.length ? branch(t, model.selected) : ''}" data-act="journey-node" data-key="${e(t.id)}"
         data-status="${t.status}" class="net-post ${on ? 'on-route' : ''} ${disabled ? 'unused' : ''}" aria-pressed="${selected === t}"
         aria-controls="role-detail">
         <span class="net-mark">${status(t)}</span><span>${e(t.name)}</span>${t.routes.length === 1 && [1, 2].includes(i) ? `<small aria-hidden="true">${t.routes[0]}</small>` : ''}
         <span class="sr-only">${labels[t.status] || '等待'}${t.routes.length ? '，方向 ' + t.routes.join('、') : ''}</span></button>`
-        })
-        .join('')
-      return `<div class="net-column" data-layer="${i}">
+      })
+      .join('')
+    return `<div class="net-column" data-layer="${i}">
        <h3>${layers[i]}${[1, 3, 4].includes(i) ? '<small>层</small>' : ''}</h3>
        <div class="net-posts">${cards || `<span class="net-placeholder">${model.job.state === 'done' ? '无需分工' : '待分配'}</span>`}</div>
       </div>`
-    })
-    .join('')
+  }
+  const layout = data.order.map(renderColumn).join('')
   const call = selected.call
   const elapsed =
     call?.finished && call.started ? Math.max(1, Math.round((call.finished - call.started) / 1000)) : 0
   const remaining = selected.col === 1 || selected.col === 3 || selected.col === 4
   const explanation = detail(model, data, selected)
   const finished = model.job.state === 'done' && model.job.result?.ideas.length
-  const peek = finished && !model.focus && selected.col === 1 && data.paths.get(route)?.idea
+  const peek =
+    finished &&
+    !model.focus &&
+    (selected.col === 1 || (data.plain && selected.id === 'E5')) &&
+    data.paths.get(route)?.idea
   const tour = finished && data.byId.get('intake')?.status === 'done'
   return `<section class="process" aria-labelledby="process-title">
-    <div class="process-head"><div><h2 id="process-title">创作过程</h2><p>${used ? '已分配 ' + used + ' 个设计岗位。' : ''}点选岗位看交付和依据。</p></div>
+    <div class="process-head"><div><h2 id="process-title">创作过程</h2><p>${data.plain ? '这题只需讲清信息，直接从图形标注开始。' : (used ? '已分配 ' + used + ' 个设计岗位。' : '') + '点选岗位看交付和依据。'}</p></div>
       <div class="process-tools">
       ${tour ? `<button type="button" class="net-switch from-start" data-act="journey-step" data-key="intake">从头看 ${icon('next', 15)}</button>` : ''}
       <button type="button" class="net-switch" aria-pressed="${detailed}" data-act="journey-all">${icon('grid', 15)}${detailed ? '只看已分配' : '全部 ' + count + ' 岗'}</button>
@@ -453,6 +535,7 @@ export function network(model) {
     <div class="diagram" aria-label="从整理资料到交付的岗位协作图">
       <svg class="net-lines" aria-hidden="true"></svg>${layout}
     </div>
+    ${data.plain && detailed ? `<div class="skipped-roles"><span>本题跳过的创意岗位</span>${renderColumn(1)}</div>` : ''}
     <div class="node-detail ${peek ? 'role-preview' : ''}" id="role-detail" tabindex="-1" aria-labelledby="role-name">
       <div class="detail-head"><h3 id="role-name">${e(selected.name)}</h3>
         ${route && selected.routes.length && [1, 2, 3, 4, 5].includes(selected.col) ? `<span>方向 ${route}</span>` : ''}
@@ -461,7 +544,7 @@ export function network(model) {
       </div>
       ${
         peek
-          ? `<p>${e(peek.truth)}</p>${peek.item ? method(peek.item) : ''}<button type="button" class="text-link" data-act="journey-node" data-key="${e(selected.id)}">看交付依据 ${icon('down', 15)}</button>`
+          ? `<p>${e(peek.truth)}</p>${data.plain ? method(data.paths.get(route)?.['元素']?.[0]?.slot?.item) : peek.item ? method(peek.item) : ''}<button type="button" class="text-link" data-act="journey-node" data-key="${e(selected.id)}">看交付依据 ${icon('down', 15)}</button>`
           : `<div class="node-copy">${explanation || (remaining ? '正在等待这一层的制作决定。' : '等待前一步完成。')}</div>${walkthrough(model, data, selected)}`
       }
     </div>
@@ -475,6 +558,7 @@ export function disconnect() {
 }
 export function connect(model) {
   disconnect()
+  methodEvidence(model)
   const diagram = $('.diagram')
   if (!diagram) return
   const svg = $('.net-lines', diagram)

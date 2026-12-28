@@ -38,7 +38,7 @@ class Example(Runtime):
             raise ValueError("验收步骤未按时停止任务")
         check()
         self.written.append((task, name, photos))
-        return example(task)
+        return example(task,plain=task["stage"]=="审题" and "价目表" in task["input"])
 
     def stop(self, token):
         response = super().stop(token)

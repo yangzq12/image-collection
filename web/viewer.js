@@ -175,6 +175,7 @@ document.addEventListener(
     const img = ev.target
     if (img.tagName !== 'IMG' || img.src.startsWith('blob:') || !img.isConnected) return
     const original = img.closest('.photo-main') && img.src.endsWith('?full=1')
+    if (img.closest('.art-port')) return
     if (!original) return failed(img)
     if (magnified()) scalePhoto()
     img.src = img.src.split('?')[0]

@@ -38,7 +38,7 @@ module.exports = async function inspection(browser, host, { uploads = false } = 
       const bad = await p.evaluate(async () => {
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
         const list = document.querySelectorAll(
-          'html,.bar,.journey-panel,.journey-title,.directions,.journey-toolbar,.node-walk,.case-wrap,.case-origin b,.diagram,.net-post,.net-posts,.result-sheet,.art-caption,.node-detail,.process-head,dialog[open],dialog[open] .idea-column',
+          'html,.bar,.journey-panel,.journey-title,.directions,.journey-toolbar,.node-walk,.case-wrap,.case-origin b,.diagram,.net-post,.net-posts,.inspect-controls,.art-compare,.result-sheet,.art-caption,.node-detail,.process-head,dialog[open],dialog[open] .idea-column',
         )
         const issues = [...list]
           .filter((x) => x.clientWidth > 0 && x.scrollWidth > x.clientWidth + 2)
@@ -95,6 +95,11 @@ module.exports = async function inspection(browser, host, { uploads = false } = 
       await click('.showcase')
       await open('.diagram')
       assert.match(p.url(), /#example\/book$/)
+      await click('[data-node=D4]')
+      await click('.method-proof summary')
+      await open('.method-evidence .evidence-photos button')
+      assert.match(await p.innerText('.method-evidence'), /方法例证/)
+      await dimensions('方法例证',[320,390,560,768,1024])
       await click('.switch-link')
       await p.waitForFunction(
         () =>
@@ -135,6 +140,8 @@ module.exports = async function inspection(browser, host, { uploads = false } = 
     await click('[data-node=sources]')
     await open('.evidence-photos button')
     assert.match(await p.innerText('#role-detail'), /匹配/)
+    assert.match(await p.innerText('#role-detail'), /实际用到的方法/)
+    assert.match(await p.innerText('.evidence-photos button:first-child'), /本稿也用到.*外号/)
     await click('.evidence-photos button')
     await open('#panel[open]')
     assert.match(p.url(), /#photo\//)
@@ -168,6 +175,43 @@ module.exports = async function inspection(browser, host, { uploads = false } = 
     await p.evaluate(() =>
       Promise.all([...document.querySelectorAll('.art-compare img')].map((im) => im.decode())),
     )
+    const sources = p.locator('.compare-source select')
+    assert.equal(await sources.locator('option').count(), 2)
+    await sources.selectOption('1')
+    await p.waitForFunction(
+      () =>
+        document.querySelector('.art-port img')?.src.endsWith('product-full.webp') &&
+        document.querySelector('.art-port img').naturalWidth > 0,
+    )
+    await dimensions('成图对照', [320, 390, 505, 546, 650, 768, 1024, 1440])
+    assert.match(await p.innerText('.paired'), /原始素材/)
+    await size(390)
+    await click('.art-port img')
+    await open('.magnified')
+    assert.equal(await p.innerText('.inspect-zoom .fit'), '2×')
+    await click('.inspect-zoom .grow')
+    assert.equal(await p.innerText('.inspect-zoom .fit'), '3×')
+    const offset = () => p.evaluate(() => [...document.querySelectorAll('.art-port')].map((el) => el.scrollTop))
+    const before = await offset()
+    assert(before.every((v) => v > 0))
+    const viewport = await p.locator('.art-port').first().boundingBox()
+    const pointer = [viewport.x + viewport.width / 2, viewport.y + viewport.height / 2]
+    await p.mouse.move(...pointer)
+    await p.mouse.down()
+    await p.mouse.move(pointer[0], pointer[1] + 50, { steps: 4 })
+    await p.mouse.up()
+    const moved = await offset()
+    assert(moved[0] < before[0] && Math.abs(moved[1] - before[1]) < 2, '拖动左图不应移动另一张')
+    await p.locator('.art-port').first().press('0')
+    assert.equal(await p.innerText('.inspect-zoom .fit'), '全图')
+    await p.keyboard.press('Escape')
+    await closed()
+    await act('journey-enlarge')
+    await open('.art-compare:not(.paired) img')
+    await p.locator('.art-port').first().press('+')
+    assert.equal(await p.innerText('.inspect-zoom .fit'), '1.5×')
+    await click('.inspect-zoom .shrink')
+    await dimensions('成图预览', [320, 390, 650, 980, 1320])
     await p.keyboard.press('Escape')
     await closed()
     assert.equal(await p.locator('.art-versions button').count(), 2)

@@ -2,6 +2,7 @@
 import { $, icon, escape as e, api, panel, show, close, toast, unique, state, panelClose } from './ui.js'
 import { entry } from './drafts.js'
 import { active, noClient } from './writing.js'
+import { inspectArtwork } from './inspection.js'
 import { productUrl } from './materials.js'
 
 export const phases = {
@@ -89,20 +90,26 @@ export function proofCard(art, allowEdit) {
 export function enlarge(model, compare = false) {
   const { art } = model
   if (!art?.ready) return
-  const list = selectArt(model).filter((v) => v.token !== art.token && v.ready)
-  const before = list.find((v) => v.token === art.parent) || list[0]
-  const original = (model.job?.materials || art.manual || model.record).products?.[0]
-  const src = before ? picture(before.token, true) : original ? productUrl(original, true) : ''
-  const frame = (url, caption) =>
-    `<figure><img src="${url}" alt="${caption}"><figcaption>${caption}</figcaption></figure>`
-  const paired = compare && !!src
-  show(
-    `<div class="dialog-bar"><h2 id="panel-name">${paired ? '对比画面' : '成图预览'}</h2>${download(art, 'text-link')}${panelClose}</div>
-    <div class="art-compare ${paired ? 'paired' : ''}">
-      ${paired ? frame(src, before ? (before.token === art.parent ? '调整前' : '另一版') : '原始素材') : ''}
-      ${frame(picture(art.token, true), paired ? '当前版本' : art.width + ' × ' + art.height)}
-    </div>`,
-    'image-view',
+  const versions = selectArt(model).filter((v) => v.ready)
+  const photos = (model.job?.materials || art.manual || model.record).products || []
+  const items = versions.map((v, i) => ({
+    token: v.token,
+    url: picture(v.token, true),
+    label: versionLabel(v, i, versions.length),
+  }))
+  const previous = items.find((v) => v.token === art.parent)
+  const sources = [
+    ...(previous ? [{ ...previous, label: '调整前 · ' + previous.label }] : []),
+    ...photos.map((id, i) => ({
+      url: productUrl(id, true),
+      label: photos.length === 1 ? '原始素材' : i === 0 ? '素材 1 · 主图' : '素材 ' + (i + 1),
+    })),
+    ...items.filter((v) => v.token !== art.token && v.token !== art.parent),
+  ]
+  inspectArtwork(
+    { ...items.find((v) => v.token === art.token), width: art.width, height: art.height },
+    compare ? sources : [],
+    download(art, 'text-link'),
   )
 }
 

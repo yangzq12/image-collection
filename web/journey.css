@@ -450,10 +450,153 @@
   min-width: 0;
   text-align: center;
 }
-.art-compare img {
-  height: min(75dvh, 900px);
+.inspect-controls,
+.inspect-zoom,
+.compare-source {
+  display: flex;
+  align-items: center;
+}
+.inspect-controls {
+  padding: 12px 20px;
+  gap: 15px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.compare-source {
+  color: var(--text);
+  white-space: nowrap;
+  position: relative;
+  gap: 9px;
+  flex: none;
+}
+.compare-source select {
+  margin: 0;
+  width: auto;
+  appearance: none;
+  height: 36px;
+  padding: 0 29px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink);
+  background: white;
+  font-size: 14px;
+}
+.compare-source svg {
+  position: absolute;
+  right: 8px;
+  pointer-events: none;
+}
+.inspect-hint {
+  color: var(--muted);
+}
+.inspect-zoom {
+  margin-left: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+  flex: none;
+}
+.inspect-zoom button {
+  width: 38px;
+  display: grid;
+  place-items: center;
+  height: 35px;
+  color: var(--text);
+}
+.inspect-zoom button:enabled:hover {
+  color: var(--accent-ink);
+  background: var(--tint);
+}
+.inspect-zoom .fit {
+  width: 56px;
+  height: 25px;
+  color: var(--ink);
+  font-size: 13px;
+  border-inline: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.inspect-zoom button:focus-visible {
+  outline-offset: -3px;
+}
+.art-port {
+  overflow: auto;
+  display: flex;
   width: 100%;
-  object-fit: contain;
+  height: clamp(140px, calc(94dvh - 207px), 900px);
+  border-radius: 8px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.art-port img,
+.art-port .retry-art {
+  flex: none;
+  margin: auto;
+  max-width: none;
+  max-height: none;
+}
+.art-port img {
+  cursor: zoom-in;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.magnified .art-port img {
+  cursor: grab;
+}
+.magnified .art-port img:active {
+  cursor: grabbing;
+}
+.art-port[aria-busy] img {
+  opacity: 0;
+}
+.art-port[aria-busy]::before {
+  content: '正在读取原图…';
+  color: var(--muted);
+  font-size: 13px;
+  flex: none;
+  width: 100%;
+  align-self: center;
+}
+@media (max-width: 670px) {
+  .inspect-controls {
+    padding: 10px 12px;
+    gap: 5px;
+  }
+  .inspect-hint {
+    font-size: 0;
+  }
+  .inspect-hint:first-child::after {
+    content: '点图片放大';
+    font-size: 13px;
+  }
+  .compare-source + .inspect-hint {
+    display: none;
+  }
+  .compare-source {
+    font-size: 0;
+    gap: 0;
+    flex: 1;
+    min-width: 0;
+  }
+  .compare-source select {
+    width: 100%;
+    max-width: 100%;
+    padding-left: 9px;
+    font-size: 13px;
+  }
+  .inspect-zoom button {
+    width: 34px;
+  }
+  .inspect-zoom .fit {
+    width: 48px;
+  }
+}
+@media (max-width: 545px) and (orientation: portrait) {
+  .art-compare.paired {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .paired .art-port {
+    height: clamp(110px, calc(47dvh - 116px), 465px);
+  }
 }
 .art-compare figcaption {
   font-size: 13px;
@@ -1196,9 +1339,6 @@
     gap: 9px;
     padding: 8px;
   }
-  .art-compare.paired img {
-    height: min(46dvh, 380px);
-  }
 }
 @media (max-width: 390px) {
   .net-post,
@@ -1585,4 +1725,79 @@
   .role-preview .used-method {
     margin-right: 9px;
   }
+}
+
+.skipped-roles {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  padding: 14px 23px;
+}
+.skipped-roles .net-column {
+  display: block;
+}
+.skipped-roles h3 {
+  display: none;
+}
+.skipped-roles .net-posts {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: start;
+}
+.skipped-roles .net-post {
+  width: auto;
+  padding: 5px 12px;
+  min-height: 32px;
+  font-size: 13px;
+}
+@media (max-width: 700px) {
+  .skipped-roles {
+    display: block;
+    padding: 14px;
+  }
+  .skipped-roles .net-posts {
+    margin-top: 8px;
+    gap: 7px;
+  }
+}
+
+.evidence-photos strong {
+  display: block;
+  font-size: 12px;
+  color: #156255;
+  font-weight: 500;
+  margin-top: 6px;
+}
+.method-proof,
+.other-matches {
+  grid-column: 1/-1;
+}
+.method-proof summary {
+  display: flex;
+  cursor: pointer;
+  align-items: center;
+  gap: 4px;
+  justify-content: start;
+  color: var(--accent-ink);
+  min-height: 38px;
+  font-size: 14px;
+}
+.method-proof[open] summary svg {
+  transform: rotate(180deg);
+}
+.method-evidence {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+.method-evidence > p {
+  margin-bottom: 14px;
+}
+.other-matches[open] summary {
+  margin-bottom: 9px;
 }

@@ -389,7 +389,10 @@ class Catalog:
                 },
                 "pictures": len(self.rows),
                 "methods": [self._method(k) for k in self.methods],
-                "posts": [{k: v[k] for k in ("id", "name", "layer")} for v in self.net.posts.values()],
+                "posts": [
+                    {k: v[k] for k in ("id", "name", "layer", "job", "owns")}
+                    for v in self.net.posts.values()
+                ],
                 "ways": list(WAYS),
                 "sources": {
                     k: SOURCES.get(k, k) for k in sorted({v["source"] for v in self.rows.values()})

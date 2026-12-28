@@ -338,7 +338,33 @@ async function main() {
     await saved()
     assert.match(await p.inputValue('[name=topic]'), /重新附上照片/)
     assert.equal(generation().length, 3)
+    // 信息题只经过一次图形标注岗，在盲读前交稿。
+    await click('[data-tab=create]')
+    await p.fill('#request','给店里画一张价目表')
+    await p.selectOption('[name=ratio]','3:4')
+    await p.selectOption('[name=n]','1')
+    await click('.start-go')
+    await open('.result-sheet')
+    const paths=()=>p.locator('.diagram [data-node]').evaluateAll(n=>n.map(b=>b.dataset.node))
+    assert.deepEqual(await paths(),['intake','sources','read','E5','blind-1','P1','rank'])
+    await act('journey-all')
+    assert.equal(await p.locator('.net-column:is([data-layer="1"],[data-layer="3"],[data-layer="4"]) .net-post').count(),16)
+    await click('[data-node=D1]')
+    assert.match(await p.innerText('#role-detail'), /岗位职责/)
+    await layout()
+    await act('journey-all')
+    await click('.from-start')
+    const flow=[]
+    for(let i=0;i<9;i++){
+      flow.push(await p.getAttribute('.net-post[aria-pressed=true]','data-node'))
+      if(!await p.locator('.node-pager [aria-label^="下一步"]').count())break
+      await click('.node-pager [aria-label^="下一步"]')
+    }
+    assert.deepEqual(flow,await paths())
+    assert.equal(generation().length,4)
+    assert.equal(count('paint'),2)
     assert.deepEqual(errors, [])
+    console.log('手稿历史、改题保护、素材失效恢复和说明题按真实分工回放通过。')
     console.log('从首页上传和调整主图、导入介绍、照片起稿、连同生图、校对、修改前后对比与下载原图通过。')
   } catch (error) {
     console.error((await p.locator('body').innerText()).slice(-580), errors)

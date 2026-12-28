@@ -250,6 +250,8 @@ class Application(unittest.TestCase):
         self.assertGreaterEqual(info["pictures"], 2127)
         self.assertEqual(len(info["methods"]), 96)
         self.assertEqual(len(self.lib.net.posts), 16)
+        self.assertTrue(all(p["owns"] and p["job"] for p in info["posts"]))
+        self.assertTrue(all("how" not in p for p in info["posts"]))
         self.assertEqual(len(self.lib.net.links), 81)
         self.assertEqual(set(self.lib.net.conditions.index), set(self.lib.methods))
         self.assertEqual(len(self.lib.references), 1313)

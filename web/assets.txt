@@ -17,5 +17,6 @@ create.js
 materials.js
 network.js
 artwork.js
+inspection.js
 journey.js
 journey.css
