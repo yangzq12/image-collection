@@ -10,6 +10,17 @@ import {
   submitMethod,
 } from './knowledge.js'
 import { here, goTo, remember, visit, leaveDetails } from './navigation.js'
+import {
+  frame,
+  neighbours,
+  expanded,
+  magnified,
+  expandPhoto,
+  collapsePhoto,
+  scalePhoto,
+  installViewer,
+  retryOriginal,
+} from './viewer.js'
 import { combine } from './picker.js'
 import { methodField } from './methods.js'
 import {
@@ -25,7 +36,6 @@ import {
   close,
   state,
   media,
-  thumb,
   api,
   copy,
   encode,
@@ -56,8 +66,9 @@ let searchTimer,
   layout = read('layout', 'natural'),
   editing = null
 let selection = null
-let photoList = [],
-  photoPointer = -1
+let photoPointer = -1,
+  totalPictures = 0
+const siblings = () => stack.at(-1)?.group || state.images.map((p) => p.id)
 const isMethods = () => state.view === 'methods' || (state.view === 'saved' && savedMethods)
 const isGallery = () => ['home', 'methods', 'saved'].includes(state.view)
 const visibleFilter = () =>
@@ -292,7 +303,7 @@ function methodCard(m) {
    ${heart(m.id, 'method')}
  </article>`
 }
-function arrange() {
+function arrange(start = 0) {
   const wall = $('#wall')
   if (!wall) return
   wall.classList.toggle('square', layout === 'square')
@@ -300,13 +311,21 @@ function arrange() {
   const n = +style.getPropertyValue('--columns')
   const w = (wall.clientWidth - (n - 1) * parseFloat(style.columnGap)) / n
   const footer = parseFloat(style.getPropertyValue('--card-rest'))
-  for (const card of wall.children) {
+  for (let i = start; i < wall.children.length; i++) {
+    const card = wall.children[i]
     const r = layout === 'square' ? 1 : +card.dataset.ratio
     const extra = card.classList.contains('with-evidence') ? 22 : 0
     card.style.gridRowEnd = 'span ' + Math.ceil((w * r + footer + extra) / 4)
   }
 }
-const resize = new ResizeObserver(() => arrange())
+// 新增图片只排新增部分，宽度变化时下一帧重排。高度由卡片决定，避免触发自身观察器。
+let previousWidth, resizeFrame
+const resize = new ResizeObserver(([entry]) => {
+  if (entry.contentRect.width === previousWidth) return
+  previousWidth = entry.contentRect.width
+  cancelAnimationFrame(resizeFrame)
+  resizeFrame = requestAnimationFrame(() => arrange())
+})
 resize.observe(main)
 async function loadPage(append = false) {
   if (!isGallery() || (append && (!more || loading))) return
@@ -339,6 +358,7 @@ async function loadPage(append = false) {
     if (signal.aborted) return
     more = !!page.more
     const total = methods ? page.methods.length : page.total
+    if (!methods) totalPictures = total
     $('#count').textContent = number(total) + (methods ? ' 种方法' : ' 张图片')
     if (bookmarks) {
       const size = saved(methods ? 'method' : 'image').length
@@ -359,6 +379,7 @@ async function loadPage(append = false) {
           : '<button class="btn plain" data-act="clear-all">清除条件</button>',
       )
     } else if (methods) {
+      state.images = []
       listing.innerHTML = `<div class="method-grid">${page.methods.map(methodCard).join('')}</div>`
     } else {
       if (!append) {
@@ -367,7 +388,7 @@ async function loadPage(append = false) {
       }
       state.images.push(...page.pictures)
       $('#wall').insertAdjacentHTML('beforeend', page.pictures.map((p, i) => imageCard(p, offset + i)).join(''))
-      arrange()
+      arrange(offset)
     }
     if (bookmarks) syncSelection()
     saveBrowse()
@@ -381,13 +402,17 @@ async function loadPage(append = false) {
     if (append) {
       end.innerHTML = '<button class="btn plain" data-act="more">重试</button>'
       toast(err.message)
-    } else
+    } else {
+      more = false
+      state.images = []
+      end.replaceChildren()
       listing.innerHTML = empty(
         'search',
         '暂时无法加载',
         err.message,
         '<button class="btn plain" data-act="reload">重试</button>',
       )
+    }
   } finally {
     if (!signal.aborted) {
       loading = false
@@ -445,12 +470,7 @@ function photoDetail(p) {
     n = p.note
   editing = p
   const tags = [...new Set([...(r.tags || []), ...(n?.tags || '').split(/[\s,，、]+/)].filter(Boolean))]
-  const pageNav = photoPointer >= 0 && photoList.length > 1
-  const frame = `<div class="detail-image">
-   <button class="photo-main" data-act="expand" ${p.hasImage ? 'aria-label="放大图片"' : 'disabled'}>${media(p, { full: true, eager: true })}</button>
-   ${pageNav ? `<div class="image-arrows">${iconBtn('left', '上一张', 'prev', photoPointer === 0 ? 'disabled' : '')}<span>${photoPointer + 1} / ${photoList.length}</span>${iconBtn('right', '下一张', 'next', photoPointer === photoList.length - 1 ? 'disabled' : '')}</div>` : ''}
-   ${p.hasImage ? `<div class="zoom-action">${iconBtn('expand', '查看大图', 'expand')}</div>` : ''}
- </div>`
+  const count = stack.at(-1)?.group?.length ?? totalPictures
   const primary = applyAction('images', p.id, '加入方案')
   const previous = stack.at(-2)
   const example = p.methods.find((m) => previous?.kind === 'method' && previous.key === m.id && m.evidence)
@@ -463,9 +483,9 @@ function photoDetail(p) {
   }
   distinct(p.title)
   show(
-    `${frame}
+    `${frame(p, photoPointer, count)}
  <section class="detail-side">
-  <div class="detail-top">${backBtn()}<div class="tiny-tags"><span>${e(wayLabel[p.way] || p.way)}</span><span>${e(state.info.sources[p.source] || p.source)}</span></div>${sourceLink('photo', p.id)}${panelClose}</div>
+  <div class="detail-top">${backBtn()}<div class="tiny-tags"><span>${e(wayLabel[p.way] || p.way)}</span><span>${e(state.info.sources[p.source] || p.source)}</span></div>${sourceLink('photo', p.id)}</div>
   <div class="detail-scroll">
    <h2 id="panel-name">${e(p.title)}</h2>
    ${example && distinct(example.evidence) ? `<div class="key-question"><b>${e(example.name)}</b><p>${e(example.evidence)}</p></div>` : ''}
@@ -545,36 +565,46 @@ function methodDetail(m) {
     'method-detail',
   )
 }
-async function openDetail(kind, key, replace = false, restored = null) {
+async function openDetail(kind, key, replace = false, restored = null, group = null) {
   const seq = ++detailSerial
   const scroll = $('.detail-scroll, .method-body', panel)?.scrollTop || panel.scrollTop
-  const entry = restored || visit(kind, key, replace, scroll)
+  const stayLarge = replace && expanded()
+  const entry = restored || visit(kind, key, replace, scroll, group)
   stack = entry.trail
-  if (kind === 'photo') {
-    photoList = state.images.map((p) => p.id)
-    photoPointer = photoList.indexOf(key)
-  }
+  if (kind === 'photo') photoPointer = siblings().indexOf(key)
   if (!panel.open) show('<div class="loading" id="panel-name">正在打开…</div>')
   try {
     const data = await api(kind + '/' + encode(key))
     if (seq !== detailSerial || !panel.open) return
-    if (kind === 'photo') photoDetail(data)
-    else methodDetail(data)
+    if (kind === 'photo') {
+      photoDetail(data)
+      if (stayLarge && data.hasImage) expandPhoto()
+    } else methodDetail(data)
     const region = $('.detail-scroll, .method-body', panel)
     if (region) region.scrollTop = stack.at(-1).top
     if (panel.scrollHeight > panel.clientHeight) panel.scrollTop = stack.at(-1).top
     document.title = (data.title || data.name) + ' · 图片知识库'
   } catch (err) {
-    if (seq === detailSerial) {
-      history.back()
-      toast(err.message)
+    if (seq === detailSerial && panel.open) {
+      show(`<div class="dialog-bar">${backBtn()}<h2 id="panel-name">未能打开${kind === 'photo' ? '图片' : '方法'}</h2>${panelClose}</div>
+      <div class="form-pad"><p>${e(err.message)}</p>${err.status === 404 ? '' : '<button type="button" class="btn plain" data-act="retry-detail">重新加载</button>'}</div>`)
     }
   }
 }
-function stepPhoto(delta) {
-  const id = photoList[photoPointer + delta]
-  if (id) return openDetail('photo', id, true)
+async function stepPhoto(delta) {
+  if (photoPointer < 0 || !panel.open) return
+  const index = photoPointer + delta
+  const group = stack.at(-1)?.group
+  if (!group && index === state.images.length && more && !loading) {
+    const seq = detailSerial
+    await loadPage(true)
+    if (seq !== detailSerial || !panel.open) return
+  }
+  const id = siblings()[index]
+  if (id) return openDetail('photo', id, true, null, group)
 }
+installViewer((delta) => stepPhoto(delta).catch(report))
+
 async function writeNote(form, remove) {
   const result = await submitNote(form, remove)
   if (form.isConnected) clearUpload()
@@ -656,18 +686,20 @@ async function runAction(btn) {
     if (state.view === 'saved') loadPage()
     return
   }
-  if (act === 'photo' || act === 'method') return openDetail(act, key)
-  if (act === 'prev' || act === 'next') return stepPhoto(act === 'prev' ? -1 : 1)
-  if (act === 'detail-back') return history.back()
-  if (act === 'expand') {
-    show(
-      `<div class="zoom-top"><span id="panel-name">${e(editing.title)}</span>${iconBtn('close', '返回详情', 'collapse')}</div>
-      <button data-act="collapse" class="zoom-full"><img src="${thumb(editing, true)}" alt="${e(editing.title)}"></button>`,
-      'large-image',
-    )
+  if (act === 'photo' || act === 'method')
+    return openDetail(act, key, false, null, act === 'photo' ? neighbours(btn) : null)
+  if (act === 'retry-detail') {
+    const entry = here(),
+      target = entry.trail.at(-1)
+    if (target) return openDetail(target.kind, target.key, false, entry)
     return
   }
-  if (act === 'collapse') return photoDetail(editing)
+  if (act === 'retry-original') return retryOriginal(editing)
+  if (act === 'prev' || act === 'next') return stepPhoto(act === 'prev' ? -1 : 1)
+  if (act === 'detail-back') return history.back()
+  if (act === 'expand') return expandPhoto(btn)
+  if (act === 'collapse') return collapsePhoto()
+  if (act === 'scale') return scalePhoto()
   if (act === 'use-image' || act === 'use-method')
     return attach({ [act === 'use-image' ? 'images' : 'methods']: [key] }, isGallery() ? current.query : '')
   if (act === 'tag') {
@@ -770,12 +802,6 @@ panel.addEventListener('click', (event) => {
   )
     close()
 })
-panel.addEventListener('cancel', (event) => {
-  if (panel.classList.contains('large-image')) {
-    event.preventDefault()
-    photoDetail(editing)
-  }
-})
 panel.addEventListener('close', () => {
   if (!panel.open) {
     detailSerial++
@@ -791,31 +817,24 @@ document.addEventListener('keydown', (ev) => {
     selection = null
     return syncSelection()
   }
+  if (panel.open && expanded() && ['+', '=', '-', '0'].includes(ev.key)) {
+    ev.preventDefault()
+    if (magnified() !== ['+', '='].includes(ev.key)) scalePhoto()
+    return
+  }
   if (ev.key === '/' && !panel.open && $('#query') && !$('#query').closest('[hidden]')) {
     ev.preventDefault()
     $('#query').focus()
   } else if (
     panel.open &&
     panel.classList.contains('photo-detail') &&
+    !magnified() &&
     ['ArrowLeft', 'ArrowRight'].includes(ev.key)
   ) {
     ev.preventDefault()
     stepPhoto(ev.key === 'ArrowLeft' ? -1 : 1).catch(report)
   }
 })
-document.addEventListener(
-  'error',
-  (event) => {
-    const img = event.target
-    if (img.tagName === 'IMG' && !img.src.startsWith('blob:')) {
-      const fallback = document.createElement('span')
-      fallback.className = 'no-photo'
-      fallback.textContent = '暂无图片'
-      img.replaceWith(fallback)
-    }
-  },
-  true,
-)
 $('.skip').addEventListener('click', (e) => {
   e.preventDefault()
   main.focus()
@@ -867,6 +886,7 @@ async function route() {
   }
   if (target) return openDetail(target.kind, target.key, false, entry)
   if (panel.open) close()
+  if (isGallery() && state.images.length > (entry.browse?.count || 0)) saveBrowse()
 }
 async function init() {
   try {

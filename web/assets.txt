@@ -2,6 +2,7 @@ app.css
 app.js
 ui.js
 navigation.js
+viewer.js
 picker.js
 studio.js
 writing.js

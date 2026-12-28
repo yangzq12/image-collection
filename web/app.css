@@ -870,7 +870,7 @@ dialog::backdrop {
   font-size: 19px;
 }
 .dialog-bar .icon,
-.detail-top > .icon {
+.photo-detail > .icon {
   background: var(--bg);
   margin-left: auto;
 }
@@ -970,37 +970,53 @@ label select {
   display: grid;
   grid-template-columns: minmax(0, 1.26fr) minmax(400px, 1fr);
 }
+.photo-detail > .icon {
+  position: absolute;
+  z-index: 3;
+  top: 17px;
+  right: 18px;
+}
 .detail-image {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) 60px;
   background: #f1f2f5;
   position: relative;
   min-height: 0;
   min-width: 0;
+}
+.photo-pan {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
 }
 .photo-main {
   display: block;
   cursor: zoom-in;
   width: 100%;
   height: 100%;
-  position: absolute;
-  inset: 0;
+  touch-action: pan-y pinch-zoom;
 }
 .photo-main img {
   width: 100%;
   height: 100%;
   object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.photo-tools {
+  position: relative;
+  display: grid;
+  place-items: center;
 }
 .image-arrows,
-.zoom-action {
-  position: absolute;
-  bottom: 18px;
+.zoom-action,
+.retry-original {
   background: #ffffffee;
   color: #495064;
   box-shadow: 0 2px 10px #0001;
   border-radius: 28px;
 }
 .image-arrows {
-  left: 50%;
-  transform: translateX(-50%);
   gap: 2px;
   font-size: 12px;
   font-weight: 600;
@@ -1012,7 +1028,17 @@ label select {
   text-align: center;
 }
 .zoom-action {
-  right: 18px;
+  position: absolute;
+  right: 16px;
+}
+.retry-original {
+  position: absolute;
+  padding: 8px 14px;
+  font-size: 13px;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 68px;
+  white-space: nowrap;
 }
 .detail-side {
   background: white;
@@ -1022,7 +1048,7 @@ label select {
   min-width: 0;
 }
 .detail-top {
-  padding: 17px 24px 9px;
+  padding: 17px 63px 9px 24px;
   border: none;
   gap: 14px;
 }
@@ -1283,35 +1309,79 @@ summary {
   overflow: hidden;
   margin-top: 7px;
 }
-dialog.large-image {
+.zoom-top {
+  display: none;
+}
+dialog.photo-detail.large-image[open] {
+  margin: 0;
+  display: block;
   max-width: none;
-  width: 100vw;
+  width: 100%;
   height: 100dvh;
   max-height: none;
   border: none;
+  overflow: hidden;
   background: #0e1017;
   border-radius: 0;
   color: white;
 }
-.zoom-top {
-  padding: 14px 24px;
-  justify-content: space-between;
-  background: #12141b;
+.large-image > .icon,
+.large-image .detail-side,
+.large-image .zoom-action {
+  display: none;
 }
-.zoom-top .icon {
-  background: #fff2;
+.large-image .detail-image {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  background: #0e1017;
+}
+.large-image .zoom-top {
+  display: flex;
+  padding: 10px clamp(12px, 2vw, 28px);
+  padding-top: max(10px, env(safe-area-inset-top));
+  background: #161821;
+}
+.zoom-top span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  margin-right: auto;
+}
+.zoom-top button {
+  flex: none;
   color: white;
 }
-.zoom-full {
-  width: 100%;
-  height: calc(100% - 64px);
-  cursor: zoom-out;
-  display: block;
+.zoom-top .icon,
+.zoom-top button:hover {
+  background: #ffffff1f;
+  color: white;
 }
-.zoom-full img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
+.large-image .photo-tools:has(.image-arrows) {
+  padding: 10px 0 max(10px, env(safe-area-inset-bottom));
+}
+.large-image .image-arrows {
+  background: #232636;
+  color: #f2f3fa;
+}
+.large-image .image-arrows .icon {
+  color: inherit;
+}
+.large-image .image-arrows .icon:hover {
+  background: #ffffff1f;
+}
+.magnified .photo-pan {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.magnified .photo-main {
+  cursor: grab;
+  touch-action: manipulation;
+}
+.magnified .photo-main:active {
+  cursor: grabbing;
 }
 
 /* 创作空间 */
@@ -2404,7 +2474,7 @@ body.first-plan .bar-actions {
     gap: 18px;
   }
   .detail-top {
-    padding-inline: 18px;
+    padding-left: 18px;
   }
   .detail-scroll {
     padding-inline: 20px;
@@ -2621,47 +2691,6 @@ body.first-plan .bar-actions {
     --card-rest: 53;
     column-gap: 14px;
   }
-  .photo-detail[open] {
-    display: block;
-    overflow: auto;
-    position: fixed;
-    width: 100%;
-    height: auto;
-    max-height: 94dvh;
-    max-width: calc(100% - 20px);
-  }
-  .detail-image {
-    height: 42dvh;
-    min-height: 260px;
-  }
-  .detail-side {
-    display: contents;
-  }
-  .detail-top {
-    padding: 17px 17px 9px;
-  }
-  .detail-top > .icon {
-    position: absolute;
-    top: 12px;
-    right: 12px;
-    z-index: 2;
-    background: #fffffff2;
-    box-shadow: 0 1px 8px #0001;
-  }
-  .detail-scroll {
-    overflow: visible;
-    padding: 3px 18px 22px;
-  }
-  .detail-scroll h2,
-  .method-body h2 {
-    font-size: 21px;
-  }
-  .photo-detail .dialog-foot {
-    position: sticky;
-    bottom: 0;
-    z-index: 2;
-    padding: 12px 17px;
-  }
   .dialog-foot {
     padding: 14px 18px;
   }
@@ -2709,11 +2738,10 @@ body.first-plan .bar-actions {
   }
 
   .image-arrows {
-    bottom: 12px;
+    padding: 0;
   }
   .zoom-action {
-    bottom: 12px;
-    right: 13px;
+    right: 10px;
   }
   .search-related {
     gap: 7px;
@@ -2806,6 +2834,81 @@ body.first-plan .bar-actions {
   }
   .when > div + div h3 {
     margin-top: 4px;
+  }
+}
+/* 手机横屏时，图片和观察并排，底栏不会盖住翻图按钮。 */
+@media (max-width: 599px), (max-width: 700px) and (min-height: 501px) {
+  .photo-detail[open] {
+    display: block;
+    overflow: auto;
+    position: fixed;
+    width: 100%;
+    height: auto;
+    max-height: 94dvh;
+    max-width: calc(100% - 20px);
+  }
+  .detail-image {
+    height: calc(42dvh + 42px);
+    padding-top: 4px;
+    min-height: min(245px, calc(94dvh - 78px));
+    grid-template-rows: minmax(0, 1fr) 50px;
+  }
+  .detail-side {
+    display: contents;
+  }
+  .detail-top {
+    padding: 17px 17px 9px;
+  }
+  .photo-detail > .icon {
+    position: sticky;
+    top: 6px;
+    margin: 0 8px -36px auto;
+    right: 8px;
+    background: #fffffff2;
+    box-shadow: 0 1px 8px #0001;
+  }
+  .detail-scroll {
+    overflow: visible;
+    padding: 3px 18px 22px;
+  }
+  .detail-scroll h2,
+  .method-body h2 {
+    font-size: 21px;
+  }
+  .photo-detail .dialog-foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding: 12px 17px;
+  }
+}
+@media (min-width: 600px) and (max-height: 500px) {
+  .photo-detail[open] {
+    grid-template-columns: minmax(0, 1fr) minmax(310px, 0.95fr);
+  }
+  .photo-detail .dialog-foot {
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .detail-top {
+    padding-block: 9px 5px;
+  }
+  .photo-detail > .icon {
+    top: 9px;
+  }
+  .detail-image {
+    grid-template-rows: minmax(0, 1fr) 46px;
+  }
+  .zoom-action {
+    right: 6px;
+  }
+}
+@media (max-height: 500px) {
+  .large-image .zoom-top {
+    padding-block: 4px;
+  }
+  .large-image .photo-tools:has(.image-arrows) {
+    padding-block: 4px;
   }
 }
 @media (max-width: 480px) {
@@ -2936,21 +3039,6 @@ body.first-plan .bar-actions {
   }
 }
 
-/* 为图片导航预留独立空间，原图上的署名和横排文字保持可见。 */
-.detail-image {
-  padding-bottom: 60px;
-}
-.photo-main {
-  bottom: 60px;
-  height: calc(100% - 60px);
-}
-.image-arrows,
-.zoom-action {
-  bottom: 10px;
-}
-.zoom-action {
-  bottom: 12px;
-}
 .panel-text {
   min-width: 0;
 }
@@ -3057,28 +3145,6 @@ body.first-plan .bar-actions {
   }
   :root:has(body[data-view='plan']) {
     scroll-padding-top: 85px;
-  }
-
-  .detail-image {
-    height: calc(42dvh + 42px);
-  }
-  .photo-main {
-    top: 4px;
-    height: calc(100% - 54px);
-  }
-  .image-arrows,
-  .zoom-action {
-    bottom: 7px;
-  }
-  .image-arrows {
-    padding: 0;
-  }
-  .detail-top > .icon {
-    top: 6px;
-    right: 8px;
-  }
-  .detail-top {
-    margin-right: 0;
   }
 }
 @media (max-width: 480px) {

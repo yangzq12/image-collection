@@ -29,9 +29,9 @@ export function renamePage(base) {
 }
 
 export function remember(browse) {
-  if (!valid() || history.state.trail.length) return
+  if (!valid() || (history.state.trail.length && !browse)) return
   const entry = { ...history.state }
-  entry.top = window.scrollY
+  if (!entry.trail.length) entry.top = window.scrollY
   if (browse) entry.browse = browse
   history.replaceState(entry, '', location.href)
 }
@@ -48,7 +48,7 @@ window.addEventListener(
 window.addEventListener('pagehide', () => remember())
 window.addEventListener('popstate', () => clearTimeout(timer))
 
-export function visit(kind, key, replace = false, previousTop = 0) {
+export function visit(kind, key, replace = false, previousTop = 0, group = null) {
   remember()
   const entry = structuredClone(here())
   const current = kind + '/' + encode(key)
@@ -59,7 +59,7 @@ export function visit(kind, key, replace = false, previousTop = 0) {
     trail.at(-1).top = previousTop
     history.replaceState(entry, '', location.href)
   }
-  trail.push({ kind, key, top: 0 })
+  trail.push({ kind, key, top: 0, group })
   entry.current = current
   history[swap ? 'replaceState' : 'pushState'](entry, '', url(entry))
   return entry
