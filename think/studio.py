@@ -8,6 +8,7 @@ from copy import copy
 
 import materials
 from catalog import clean, integer, strings
+from quality import production_slots
 from revision import RATIOS, proof
 from runtime import ACTIVE, Busy
 from storage import pack
@@ -68,7 +69,7 @@ def proposal(result, number):
     idea = next((i for i in result["ideas"] if i["编号"] == result["session"] + "-" + str(number)), None)
     if not idea:
         raise ValueError("没有找到所选稿件")
-    lines = [v["岗位"] + "　" + v["决定"] for k in ("元素", "表现") for v in idea[k].values()]
+    lines = [v["岗位"] + "　" + v["决定"] for v in production_slots(idea)]
     return {
         "picture": idea["创意"]["画面"],
         "line": idea["创意"]["主要的一句字"],

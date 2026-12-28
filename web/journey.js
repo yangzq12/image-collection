@@ -24,7 +24,7 @@ import { originalPhotos, position, network, connect, disconnect } from './networ
 import { inspectPhoto, focusIntroduction } from './materials.js'
 import { enlarge, findArt, paintForm, phases, pictureFrame, proofCard, productionNotes } from './artwork.js'
 import { useExample } from './create.js'
-import { previewProposal } from './proposal.js'
+import { previewProposal, typesetCopy, productionSlots } from './proposal.js'
 
 let current
 const code = /^[a-f0-9]{32}$/
@@ -222,7 +222,7 @@ function compareIdeas(m) {
       const recommended = order[0].no === no
       return `<article class="idea-column ${recommended ? 'recommended' : ''}">
       <div><strong>方向 ${no} · ${e(position(path.post))}</strong>${recommended ? '<em>推荐</em>' : ''}</div>
-      <h3>${e(line || '以画面为主')}</h3>
+      <h3>${typesetCopy(line || '以画面为主')}</h3>
       <dl>
       ${row('主画面', picture)}
       ${row(method ? '切入点 · ' + method : '切入点', truth)}
@@ -241,10 +241,11 @@ function compareIdeas(m) {
 }
 
 function production(m, idea) {
-  const slots = [...Object.values(idea['元素']), ...Object.values(idea['表现'])]
+  const slots = productionSlots(idea)
   const index = m.job.result.ideas.indexOf(idea)
   const notes = m.job.result.preflight?.drafts?.[index]?.notes || []
   const remarks = idea['发布前核对']
+  if (!slots.length && !notes.length && !remarks) return ''
   return `<details class="make-steps"><summary>${icon('plan', 16)} 制作细节${remarks || notes.length ? '与核对项' : ''} ${icon('down', 16)}</summary>
     ${slots.map((v) => `<div><b>${e(v['岗位'])}</b><p>${e(v['决定'])}</p></div>`).join('')}
     ${remarks ? `<div><b>制作前核对</b><p>${e(remarks)}</p></div>` : ''}
@@ -278,7 +279,7 @@ function outcome(m) {
     ${frame}
     <article class="proposal">
       <div class="proposal-body">
-       <h2>${e(headline || (j ? '主画面' : '手稿成图'))}</h2>
+       <h2>${typesetCopy(headline || (j ? '主画面' : '手稿成图'))}</h2>
        <p class="main-idea">${e(c ? c['画面'] : hand.picture)}</p>
        ${rank ? `<div class="ranking"><b>${j.network.order.length > 1 && j.network.order[0].no === no ? '推荐理由' : '画面看点'}</b><p>${e(rank.interest)}</p></div>` : ''}
       </div>

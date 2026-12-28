@@ -82,6 +82,17 @@
   color: #141e3a;
   text-wrap: balance;
 }
+/* 同时供方向对比、当前稿和单文件提案使用。 */
+.copy-lines {
+  display: block;
+  margin-top: 0.5em;
+  font-size: 0.68em;
+  line-height: 1.65;
+  font-weight: 500;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-wrap: wrap;
+}
 .proposal-paper section {
   margin-top: 18px;
 }

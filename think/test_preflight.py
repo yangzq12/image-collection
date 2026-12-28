@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from preflight import claims, shared, with_checks
-from quality import added_claims
+from quality import added_claims, rendering
 
 
 def draft(text, line="", element="", style=""):
@@ -27,6 +27,17 @@ class PreflightTest(unittest.TestCase):
         self.assertTrue(keys, first)
         for term in rest:
             self.assertEqual(keys, claims(term).keys(), term)
+
+    def test_identical_multiline_copy_printed_once(self):
+        line = "周末旧书交换会\n青桐图书馆\n无需报名"
+        idea = draft("两本旧书交换", line, line, "左对齐")
+        text = rendering("活动海报", idea)
+        self.assertEqual(text.count(line), 1)
+        self.assertIn("左对齐", text)
+        self.assertEqual(idea["元素"]["E4"]["决定"], line)
+        for extra in (line + "，末行加粗", line.replace("\n", " "), "主标题放在页顶"):
+            self.assertIn("文案方面，" + extra, rendering("活动海报", draft("旧书", line, extra)))
+        self.assertIn("无需报名", rendering("旧书", draft("封面", "", line)))
 
     def test_clock(self):
         self.equivalent("凌晨三点", "03:00", "三点钟", "3点")

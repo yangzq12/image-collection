@@ -238,6 +238,26 @@ class CreativeSpace(unittest.TestCase):
             self.post("discard-material", {"id": key, "confirmed": True}, 409)
             self.assertEqual(self.a.get("/api/material/" + key).status_code, 200)
 
+    def test_questions_are_not_repeated_as_confirmed_facts(self):
+        def echo(task):
+            answer = example(task)
+            if task["id"] in ("intake", "read"):
+                answer["facts"] = ["失物招领", "领取时间？", "领取时间在周末"]
+            return answer
+
+        self.reply = echo
+        request = self.request(self.plan(intro="失物招领，领取时间在周末"))
+        self.post("generate", request)
+        done = self.wait(request)
+        self.assertEqual(done["state"], "done", done["error"])
+        self.assertEqual(done["network"]["intake"]["unknown"], ["领取时间"])
+        for section in (done["network"]["intake"], done["read"]):
+            self.assertEqual(section["facts"], ["失物招领", "领取时间在周末"])
+        for task, _, _ in self.calls:
+            if task["stage"] == "创意":
+                self.assertIn("未知，不得自行编造　领取时间", task["input"])
+                self.assertNotIn("领取时间？", task["input"])
+
     def test_independent_roles_and_real_retrieval(self):
         pic = next(iter(self.lib.featured))
         p = self.plan(images=[pic])

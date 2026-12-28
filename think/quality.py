@@ -66,6 +66,16 @@ def publication_check(read, confirm):
     return " ".join(notes)
 
 
+def production_slots(idea):
+    """文案岗逐字交付主文案时只排一次。分行或补充指示有区别时，保留两项。"""
+    line = idea["创意"]["主要的一句字"].strip()
+    for layer in ("元素", "表现"):
+        for key, slot in idea[layer].items():
+            if key == "E4" and line and line == slot["决定"].strip():
+                continue
+            yield slot
+
+
 def rendering(topic, idea, ratio="", adjustment=""):
     """将已确定的单条方案整理成可交付的文生图说明。只带题目和画面决定。"""
     core = idea["创意"]
@@ -81,9 +91,8 @@ def rendering(topic, idea, ratio="", adjustment=""):
         parts.append("资料未齐时预留对应空间，不自行填数，也不印占位字。")
     if core["主要的一句字"]:
         parts.append("画面主文案写作「" + core["主要的一句字"] + "」。")
-    for layer in ("元素", "表现"):
-        for slot in idea[layer].values():
-            parts.append(slot["岗位"] + "方面，" + slot["决定"])
+    for slot in production_slots(idea):
+        parts.append(slot["岗位"] + "方面，" + slot["决定"])
     if not core["主要的一句字"] and "E4" not in idea["元素"]:
         parts.append("本图无需额外添加文案。")
     parts.append("只呈现已明确指定的文字。未给出的品牌、数据、认证、折扣和功效不得补造。")

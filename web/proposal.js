@@ -2,6 +2,22 @@
 import { $, panel, show, icon, panelClose, escape as e, toast } from './ui.js'
 import { picture } from './artwork.js'
 
+// 活动详情和价目表按作者的分行阅读，首行作为标题，其余行用正文大小。
+export function typesetCopy(value) {
+  const [title, ...lines] = value.split(/\r?\n/)
+  return e(title) + (lines.length ? `\n<span class="copy-lines">${e(lines.join('\n'))}</span>` : '')
+}
+
+// 同一份文案保留在文案岗记录中。排版用一份，带有额外指示的决定仍完整显示。
+export function productionSlots(idea) {
+  const title = idea['创意']['主要的一句字'].trim()
+  return [idea['元素'], idea['表现']].flatMap((layer) =>
+    Object.entries(layer)
+      .filter(([key, item]) => key !== 'E4' || !title || item['决定'].trim() !== title)
+      .map(([, item]) => item),
+  )
+}
+
 const paragraph = (title, value) =>
   value?.trim() ? `<section><h3>${e(title)}</h3><p>${e(value)}</p></section>` : ''
 
@@ -17,7 +33,7 @@ function proposal({ art, record, job, selected }, idea) {
   const method = creative?.['知识编号'] && creative['用的知识']
   const details = idea
     ? (method ? paragraph('设计方法', '「' + method + '」' + (creative['适用判断'] || '')) : '') +
-      [...Object.values(idea['元素']), ...Object.values(idea['表现'])]
+      productionSlots(idea)
         .map((item) => paragraph(item['岗位'], item['决定']))
         .join('')
     : paragraph('构图与表现', hand.design)
@@ -29,7 +45,7 @@ function proposal({ art, record, job, selected }, idea) {
       ${image}
       <div>
         ${subject && subject !== caption ? `<strong>${e(subject)}</strong>` : ''}
-        <h2>${e(caption)}</h2>
+        <h2>${typesetCopy(caption)}</h2>
         ${paragraph('创意切入点', creative?.['靠的真相'])}
         ${paragraph('画面构想', creative ? creative['画面'] : hand.picture)}
         ${paragraph('画面看点', pick?.interest)}

@@ -342,7 +342,7 @@ function editor() {
           </div>
           <div id="progress"></div><div id="mobile-references"></div>
           <label>主画面<textarea name="picture" rows="3" maxlength="1000" placeholder="画面里有谁，正在做什么？哪些细节说明了主题？">${e(draft.picture)}</textarea></label>
-          <label>主文案<input name="line" maxlength="500" placeholder="画面上最重要的一句话，可留空" value="${e(draft.line)}"></label>
+          <label>主文案<textarea name="line" maxlength="500" rows="${Math.min(8, Math.max(2, draft.line.split('\n').length))}" placeholder="要印在画面上的文字，可换行或留空">${e(draft.line)}</textarea></label>
           <details class="spec" ${draft.design || draft.confirm ? 'open' : ''}>
             <summary>构图、表现与制作核对 ${icon('down', 16)}</summary>
             <label>构图与表现<textarea name="design" maxlength="1800" rows="3" placeholder="视角、位置、色彩、字形与阅读顺序">${e(draft.design)}</textarea></label>

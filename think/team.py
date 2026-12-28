@@ -1,7 +1,7 @@
 """把一次自动委托分给独立的岗位。分步手填仍沿用同一套选岗和验收规则。"""
 
 from flow import Flow, L, S, T, brief, evidence, task
-from quality import added_claims
+from quality import added_claims, compact
 from reference_search import references
 from storage import pack
 
@@ -17,7 +17,7 @@ search 给一至三个适合检索真实图库的中文短词。第一个只写�
 READ = """
 图中可见的包装和造型可供设计使用。建议的场景不算已知事实。若没有明确卖点，目标可以只是让人认出并记住这款产品。
 资料少的海报也要从主体、名称或形状中找到至少一个可行角度。只有纯查阅或操作型任务才走信息图路径。
-未知受众留作未说明，不得将假设包装为客户的承诺。"""
+未知受众留作未说明，不得将假设包装为客户的承诺。未知和待核对事项不放进 facts。"""
 IDEA = """
 你只负责标明的这一个方向。优先让观众认出本次主体，尽量用它特有的外形、标记或事实构造一个鲜明的画面。
 可以设计想象场景，不能把想象说成已经发生的事实，不虚构功能。资料很少也可以只表达产品名与特征。
@@ -87,6 +87,13 @@ def intake(s):
         source += "\n用户提供的介绍\n" + m["intro"]
     schema = S(subject=T, facts=L(T, 8), visible=L(T, 8), unknown=L(T, 3), direction=T, search=L(T, 3))
     return task("intake", "资料", INTAKE, source, schema)
+
+
+def separate_facts(data, unknown):
+    """前一岗提出的问题只能留在未知项。按整条匹配，避免删掉只在措辞上相近的事实。"""
+    pending = {compact(v).rstrip("?。") for v in unknown}
+    facts = [v for v in data["facts"] if compact(v).rstrip("?。") not in pending]
+    return {**data, "facts": facts}
 
 
 def validate_intake(s, data):
@@ -170,10 +177,12 @@ class TeamFlow(Flow):
             data = answers["intake"]
             if errors := validate_intake(s, data):
                 return errors
-            s.update(intake=data, stage="审题")
+            s.update(intake=separate_facts(data, data["unknown"]), stage="审题")
             return []
         # 各岗独立交付，由程序按原先派工的编号归并。岗位无权更改分工。
-        if stage == "创意":
+        if stage == "审题":
+            answers = {**answers, "read": separate_facts(answers["read"], s["intake"]["unknown"])}
+        elif stage == "创意":
             result = {}
             for path in s["paths"]:
                 key = self._packet(path)
